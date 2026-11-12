@@ -404,15 +404,21 @@ public:
 		JP_TRACE("char[]");
 		jvalue res;
 
-		// bytes are decoded as UTF-8 here, but JArray(JChar)(b) widens each
-		// byte to one char.  Warn from convert() rather than matches() so
-		// overload resolution does not warn for candidates that lose.
 		if (PyBytes_Check(match.object))
 		{
-			if (PyErr_WarnEx(_JDeprecationWarning,
-					"Implicit conversion of bytes to char[] is deprecated and "
-					"will be removed; pass bytes.decode(<encoding>) instead", 1) < 0)
-				JP_PY_CHECK();
+			// Bytes are Latin-1 code points, as for a single char and for
+			// JArray(JChar)(bytes); they are not decoded as UTF-8.
+			char *buffer = nullptr;
+			Py_ssize_t size = 0;
+			if (PyBytes_AsStringAndSize(match.object, &buffer, &size) == -1)
+				JP_RAISE_PYTHON();
+			std::vector<jchar> chars(static_cast<size_t>(size));
+			for (Py_ssize_t i = 0; i < size; ++i)
+				chars[i] = (unsigned char) buffer[i];
+			jcharArray array = frame->NewCharArray((jsize) size);
+			frame->SetCharArrayRegion(array, 0, (jsize) size, chars.data());
+			res.l = array;
+			return res;
 		}
 
 		// Convert to a string
