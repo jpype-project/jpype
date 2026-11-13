@@ -404,25 +404,32 @@ public:
 		JP_TRACE("char[]");
 		jvalue res;
 
+		// bytes are decoded as UTF-8 here, but JArray(JChar)(b) widens each
+		// byte to one char.  Warn from convert() rather than matches() so
+		// overload resolution does not warn for candidates that lose.
 		if (PyBytes_Check(match.object))
 		{
-			// Bytes are Latin-1 code points, as for a single char and for
-			// JArray(JChar)(bytes); they are not decoded as UTF-8.
-			char *buffer = nullptr;
-			Py_ssize_t size = 0;
-			if (PyBytes_AsStringAndSize(match.object, &buffer, &size) == -1)
-				JP_RAISE_PYTHON();
-			std::vector<jchar> chars(static_cast<size_t>(size));
-			for (Py_ssize_t i = 0; i < size; ++i)
-				chars[i] = (unsigned char) buffer[i];
-			jcharArray array = frame->NewCharArray((jsize) size);
-			frame->SetCharArrayRegion(array, 0, (jsize) size, chars.data());
-			res.l = array;
-			return res;
+			if (PyErr_WarnEx(_JDeprecationWarning,
+					"Implicit conversion of bytes to char[] is deprecated and "
+					"will be removed; pass bytes.decode(<encoding>) instead", 1) < 0)
+				JP_PY_CHECK();
 		}
 
 		// Convert to a string
-		string str = JPPyString::asStringUTF8(match.object);
+		string str;
+		if (PyBytes_Check(match.object))
+		{
+			// Bytes are decoded as UTF-8.  Decode strictly so that invalid
+			// input raises rather than being silently cut short.
+			char *buffer = nullptr;
+			Py_ssize_t size = 0;
+			if (PyBytes_AsStringAndSize(match.object, &buffer, &size) == -1)
+				JP_RAISE_PYTHON();  // GCOVR_EXCL_LINE
+			JPPyObject decoded = JPPyObject::call(
+					PyUnicode_DecodeUTF8(buffer, size, nullptr));
+			str = JPPyString::asStringUTF8(decoded.get());
+		} else
+			str = JPPyString::asStringUTF8(match.object);
 
 		// Convert to new java string
 		jstring jstr = frame->fromStringUTF8(str);
