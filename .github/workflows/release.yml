@@ -31,6 +31,11 @@ on:
         description: "Wheel build tag; set (1, 2, ...) only to re-upload wheels of a version already on PyPI"
         required: false
         default: ""
+      extra_platforms:
+        description: "Also build wheels that are never published: musllinux, ppc64le/s390x (QEMU)"
+        type: choice
+        options: [none, musl, exotic, all]
+        default: none
 
 permissions:
   contents: read
@@ -131,6 +136,57 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: dist-${{ matrix.runner.os }}-cibuildwheel-${{ matrix.cibuildwheel.version }}
+          path: wheelhouse/*.whl
+          if-no-files-found: error
+
+  extra-wheels:
+    # Test builds, as the musl and exotic_arch profiles of the Azure pipeline:
+    # the artifacts are named extra-*, so check and publish never see them.
+    # Pull requests build all of them.
+    name: Extra wheels ${{ matrix.platform.name }} (not published)
+    needs: sdist
+    if: github.event_name == 'pull_request' || inputs.extra_platforms != 'none'
+    runs-on: ${{ matrix.platform.os }}
+    timeout-minutes: 360
+    strategy:
+      fail-fast: false
+      matrix:
+        platform:
+          - {name: musllinux x86_64, group: musl, os: ubuntu-24.04, archs: x86_64, build: "cp3*-musllinux_*", skip: "*-manylinux_*"}
+          - {name: musllinux aarch64, group: musl, os: ubuntu-24.04-arm, archs: aarch64, build: "cp3*-musllinux_*", skip: "*-manylinux_*"}
+          - {name: manylinux ppc64le, group: exotic, os: ubuntu-24.04, archs: ppc64le, build: "cp3*-manylinux_*", skip: "*-musllinux_*"}
+          - {name: manylinux s390x, group: exotic, os: ubuntu-24.04, archs: s390x, build: "cp3*-manylinux_*", skip: "*-musllinux_*"}
+    env:
+      WANTED: >-
+        ${{ github.event_name == 'pull_request' || inputs.extra_platforms == 'all' ||
+            inputs.extra_platforms == matrix.platform.group }}
+    steps:
+      - uses: actions/download-artifact@v8
+        if: env.WANTED == 'true'
+        with:
+          name: dist-sdist
+          path: sdist
+      - uses: docker/setup-qemu-action@v3
+        if: env.WANTED == 'true' && matrix.platform.group == 'exotic'
+        with:
+          platforms: ${{ matrix.platform.archs }}
+      - uses: actions/setup-python@v6
+        if: env.WANTED == 'true'
+        with:
+          python-version: "3.12"
+      - name: Build and test wheels
+        if: env.WANTED == 'true'
+        env:
+          CIBW_ARCHS: ${{ matrix.platform.archs }}
+          CIBW_BUILD: ${{ matrix.platform.build }}
+          CIBW_SKIP: ${{ matrix.platform.skip }}
+        run: |
+          python -m pip install "cibuildwheel==4.3.5"
+          python -m cibuildwheel --output-dir wheelhouse sdist/*.tar.gz
+      - uses: actions/upload-artifact@v7
+        if: env.WANTED == 'true'
+        with:
+          name: extra-${{ matrix.platform.archs }}-${{ matrix.platform.group }}
           path: wheelhouse/*.whl
           if-no-files-found: error
 

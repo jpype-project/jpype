@@ -5,7 +5,7 @@ which then installs the wheel and runs this script from a temporary
 directory, with the unpacked sdist as the only argument (test-command in
 [tool.cibuildwheel], pyproject.toml)::
 
-    python {project}/.github/scripts/run_wheel_tests.py {project}
+    python {project}/.github/scripts/run_wheel_tests.py {project} [--smoke-only]
 
 Needs java, javac and ant on PATH.  On the first call it builds the Java
 test harness (test/classes) and fetches the test jars with ivy (lib/) in
@@ -75,6 +75,9 @@ print("testing", origin.parent, flush=True)
 
 if run(sys.executable, "-c", SMOKE):
     sys.exit("smoke test failed")
+if "--smoke-only" in sys.argv[2:]:
+    # ppc64le and s390x run under QEMU, too slow for the full suite.
+    sys.exit(0)
 
 if not (project / "test" / "classes").is_dir():
     if run(tool("ant"), "-f", project / "test" / "build.xml"):
