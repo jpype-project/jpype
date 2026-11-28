@@ -43,8 +43,23 @@ if command -v apk >/dev/null 2>&1; then
     apk add --no-cache openjdk11-jdk apache-ant || apk add --no-cache openjdk17-jdk apache-ant
     export JAVA_HOME=$(ls -d /usr/lib/jvm/java-11-openjdk* /usr/lib/jvm/java-17-openjdk* 2>/dev/null | head -n 1)
 else
-    # AlmaLinux 8 serves i686 packages only from vault.almalinux.org; retry
-    # and show name resolution if it is unreachable.
+    # AlmaLinux 8 serves i686 packages only from vault.almalinux.org, which the
+    # Azure agents cannot resolve, not even through 1.1.1.1 or 8.8.8.8 (builds
+    # 2475 to 2483).  Resolve it over DNS-over-HTTPS, addressed by IP so that
+    # no DNS lookup is needed, and pin the result in /etc/hosts.
+    if [[ "$PLAT" == *_i686 ]] && ! getent hosts vault.almalinux.org; then
+        doh=$(curl -fsS --max-time 20 "https://8.8.8.8/resolve?name=vault.almalinux.org&type=A" \
+              || curl -fsS --max-time 20 -H 'accept: application/dns-json' \
+                      "https://1.1.1.1/dns-query?name=vault.almalinux.org&type=A" || true)
+        ip=$(echo "$doh" | grep -oE '"data": ?"[0-9]+(\.[0-9]+){3}"' | grep -oE '[0-9]+(\.[0-9]+){3}' | head -n1 || true)
+        if [ -n "$ip" ]; then
+            echo "$ip vault.almalinux.org" >> /etc/hosts
+            echo "Pinned vault.almalinux.org to $ip (DNS-over-HTTPS)"
+        else
+            echo "DNS-over-HTTPS lookup of vault.almalinux.org failed: $doh"
+        fi
+    fi
+    # Retry, and show name resolution if it is still unreachable.
     for attempt in 1 2 3 4 5; do
         yum install -y java-11-openjdk-devel ant && break
         getent hosts vault.almalinux.org || cat /etc/resolv.conf
