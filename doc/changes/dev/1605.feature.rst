@@ -1,0 +1,3 @@
+Release wheels are built and published to PyPI by the GitHub Actions workflow
+``release.yml`` (cibuildwheel, Trusted Publishing with attestations) instead
+of the Azure ``jpype.release`` pipeline.
