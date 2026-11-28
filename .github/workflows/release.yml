@@ -6,10 +6,10 @@
 # PyPI, through Trusted Publishing (no API token) with attestations, after
 # approval in the "pypi" environment.
 #
-# org.jpype.jar, the Java test harness and the ivy test jars are built once
-# and copied into every wheel build, so the wheel builds need no JDK.  Each
-# wheel then runs the full test suite (.github/scripts/run_wheel_tests.py)
-# with a JDK 11.
+# One shared job builds the sdist; every wheel is built from that sdist, so
+# each wheel build compiles org.jpype.jar itself (CMake runs ant) and the
+# sdist is proven complete.  Each wheel is then tested with the test suite of
+# the sdist (test/run_wheel_tests.py, JDK 11).
 
 name: Release
 
@@ -18,8 +18,7 @@ on:
     paths:
       - .bumpversion.cfg
       - .github/workflows/release.yml
-      - .github/scripts/wheel_smoke_test.py
-      - .github/scripts/run_wheel_tests.py
+      - test/run_wheel_tests.py
   workflow_dispatch:
     inputs:
       publish:
@@ -35,36 +34,6 @@ permissions:
   contents: read
 
 jobs:
-  java:
-    name: Build org.jpype.jar and the test harness
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-java@v5
-        with:
-          distribution: temurin
-          java-version: "11"
-      - run: sudo apt-get update && sudo apt-get install -y ant
-      - run: ant -f native/build.xml
-      - run: ant -f test/build.xml
-      - name: Resolve Java test dependencies
-        run: |
-          wget -q "https://repo1.maven.org/maven2/org/apache/ivy/ivy/2.5.3/ivy-2.5.3.jar" -P lib
-          java -jar lib/ivy-2.5.3.jar -ivy ivy.xml -retrieve 'lib/[artifact]-[revision](-[classifier]).[ext]'
-      - uses: actions/upload-artifact@v7
-        with:
-          name: jar
-          path: native/build/lib/org.jpype.jar
-          if-no-files-found: error
-      - uses: actions/upload-artifact@v7
-        with:
-          name: testdeps
-          path: |
-            test/classes
-            test/jars
-            lib
-          if-no-files-found: error
-
   sdist:
     name: Build sdist
     runs-on: ubuntu-24.04
@@ -85,7 +54,7 @@ jobs:
 
   wheels:
     name: Wheels ${{ matrix.name }}
-    needs: java
+    needs: sdist
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -104,27 +73,27 @@ jobs:
           - {name: legacy-windows-amd64, os: windows-2022, archs: AMD64, cibw: "3.4.1", build: "cp38-*"}
           - {name: legacy-macos-universal2, os: macos-15, archs: universal2, cibw: "3.4.1", build: "cp38-*"}
     steps:
-      - uses: actions/checkout@v6
-
       - uses: actions/download-artifact@v8
         with:
-          name: jar
-          path: .
-      # CMake takes org.jpype.jar from the source root when it is there.
-      - run: ls -l org.jpype.jar
-        shell: bash
-      - uses: actions/download-artifact@v8
-        with:
-          name: testdeps
-          path: .
+          name: dist-sdist
+          path: sdist
 
-      # JDK for the tests on Windows and macOS (Linux installs one in the
-      # build container, see CIBW_BEFORE_ALL_LINUX).
+      # JDK and ant to build org.jpype.jar and the test harness on Windows
+      # and macOS (Linux installs both in the build container, see
+      # CIBW_BEFORE_ALL_LINUX).
       - uses: actions/setup-java@v5
         if: runner.os != 'Linux'
         with:
           distribution: temurin
           java-version: "11"
+      - name: Check for ant
+        if: runner.os != 'Linux'
+        shell: bash
+        run: |
+          if ! command -v ant; then
+            if [ "$RUNNER_OS" = macOS ]; then brew install ant; else choco install -y ant; fi
+          fi
+          ant -version
 
       # cibuildwheel itself needs Python 3.11 or later.
       - uses: actions/setup-python@v6
@@ -148,16 +117,16 @@ jobs:
           CIBW_SKIP: "*-musllinux_* cp31?t-win* cp31?t-macos*"
           CIBW_ENVIRONMENT_PASS_LINUX: SKBUILD_WHEEL_BUILD_TAG
           CIBW_ENVIRONMENT_MACOS: MACOSX_DEPLOYMENT_TARGET=11.0
-          CIBW_BEFORE_ALL_LINUX: yum install -y java-11-openjdk-devel || yum install -y java-17-openjdk-devel
-          # Smoke test, then the full test suite against the installed wheel.
-          CIBW_TEST_COMMAND: python "{project}/.github/scripts/run_wheel_tests.py" "{project}"
+          CIBW_BEFORE_ALL_LINUX: yum install -y java-11-openjdk-devel ant
+          # Building from the sdist, {project} is the unpacked sdist.
+          CIBW_TEST_COMMAND: python "{project}/test/run_wheel_tests.py" "{project}"
           # An arm64 runner would test the x86_64 half under Rosetta, which
           # needs an x86_64 JDK.
           CIBW_TEST_SKIP: "*-macosx_universal2:x86_64"
           CIBW_VERSION: ${{ matrix.cibw }}
         run: |
           python -m pip install "cibuildwheel==$CIBW_VERSION"
-          python -m cibuildwheel --output-dir wheelhouse
+          python -m cibuildwheel --output-dir wheelhouse sdist/*.tar.gz
 
       - uses: actions/upload-artifact@v7
         with:

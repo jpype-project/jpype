@@ -1,0 +1,94 @@
+"""Test an installed JPype wheel against the test suite of its sdist.
+
+The release workflow builds every wheel from the sdist with cibuildwheel,
+which then installs the wheel and runs this script from a temporary
+directory, with the unpacked sdist as the only argument::
+
+    python {project}/test/run_wheel_tests.py {project}
+
+Needs java, javac and ant on PATH.  On the first call it builds the Java
+test harness (test/classes) and fetches the test jars with ivy (lib/) in
+the unpacked sdist; later calls in the same job reuse them.
+"""
+import importlib
+import importlib.util
+import pathlib
+import shutil
+import subprocess
+import sys
+import urllib.request
+
+IVY = "https://repo1.maven.org/maven2/org/apache/ivy/ivy/2.5.3/ivy-2.5.3.jar"
+SMOKE = """
+import jpype
+import jpype.imports
+jpype.startJVM()
+from java.lang import Integer, NumberFormatException, String
+try:
+    Integer.parseInt("not a number")
+except NumberFormatException:
+    pass
+else:
+    raise SystemExit("expected NumberFormatException")
+assert str(String("ok").toUpperCase()) == "OK"
+print("JVM start and exception round trip OK")
+"""
+
+project = pathlib.Path(sys.argv[1]).resolve()
+
+
+def run(*args, cwd=None):
+    print("+", " ".join(map(str, args)), flush=True)
+    return subprocess.call([str(a) for a in args], cwd=cwd)
+
+
+def tool(name):
+    path = shutil.which(name)
+    if path is None:
+        sys.exit(f"{name} not found on PATH")
+    return path
+
+
+# The wheel, not the sdist, must be under test, and it must ship the jar
+# its build compiled.
+spec = importlib.util.find_spec("jpype")
+origin = pathlib.Path(spec.origin).resolve() if spec and spec.origin else None
+if origin is None or project in origin.parents:
+    sys.exit(f"jpype is not imported from the installed wheel: {spec}")
+site = origin.parent.parent
+if not (site / "org.jpype.jar").is_file():
+    sys.exit(f"org.jpype.jar is missing from the wheel (looked in {site})")
+print("testing", origin.parent, flush=True)
+
+if run(sys.executable, "-c", SMOKE):
+    sys.exit("smoke test failed")
+
+if not (project / "test" / "classes").is_dir():
+    if run(tool("ant"), "-f", project / "test" / "build.xml"):
+        sys.exit("building the test harness failed")
+
+lib = project / "lib"
+if not any(p.name != "ivy.jar" for p in lib.glob("*.jar")):
+    lib.mkdir(exist_ok=True)
+    print("+ download", IVY, flush=True)
+    urllib.request.urlretrieve(IVY, lib / "ivy.jar")
+    if run(tool("java"), "-jar", lib / "ivy.jar", "-ivy", "ivy.xml", "-retrieve",
+           "lib/[artifact]-[revision](-[classifier]).[ext]", cwd=project):
+        sys.exit("fetching the test jars with ivy failed")
+
+# Optional test dependencies (numpy, pandas, polars, ...) have no wheels
+# for some targets (i686, new or free-threaded Pythons).  Never build them
+# from source here; their tests skip when the module is missing.
+reqs = [line.strip() for line in
+        (project / "test-requirements.txt").read_text().splitlines()
+        if line.strip() and not line.lstrip().startswith("#")]
+for req in reqs:
+    if run(sys.executable, "-m", "pip", "install", "--only-binary", ":all:", req):
+        print(f"::warning::Could not install {req}; its tests will skip", flush=True)
+
+importlib.invalidate_caches()
+args = [sys.executable, "-m", "pytest", project / "test" / "jpypetest",
+        "--checkjni", "-p", "no:cacheprovider"]
+if importlib.util.find_spec("xdist") is not None:
+    args += ["-n", "2", "--dist", "loadfile"]
+sys.exit(run(*args))

@@ -104,6 +104,8 @@ sdist.include = [
     "doc/*",
     "test/**",
     "org.jpype.jar",
+    # Sources of a jar test/build.xml builds for the test harness.
+    "project/jars/latedriver/**",
 ]
 
 sdist.exclude = [
