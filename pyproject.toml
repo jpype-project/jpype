@@ -139,6 +139,10 @@ test-skip = "*-macosx_universal2:x86_64"
 # javac and ant build org.jpype.jar and the test harness; Windows and
 # macOS get them from the workflow.
 before-all = "yum install -y java-11-openjdk-devel ant"
+# ant pulls in Java 8, which the alternatives then make the default, and javac 8
+# rejects target 9 (native/build.xml).  Use JDK 11 for the build and the tests, as the Azure
+# release pipeline did.
+environment = { JAVA_HOME = "/usr/lib/jvm/java-11-openjdk", PATH = "/usr/lib/jvm/java-11-openjdk/bin:$PATH" }
 environment-pass = ["SKBUILD_WHEEL_BUILD_TAG"]
 
 [tool.cibuildwheel.macos]

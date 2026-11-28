@@ -14,6 +14,7 @@ the unpacked sdist; later calls in the same job reuse them.
 import importlib
 import importlib.util
 import pathlib
+import platform
 import shutil
 import subprocess
 import sys
@@ -90,6 +91,12 @@ for req in reqs:
 importlib.invalidate_caches()
 args = [sys.executable, "-m", "pytest", project / "test" / "jpypetest",
         "--checkjni", "-p", "no:cacheprovider"]
+if sys.platform == "darwin" and platform.machine() == "arm64":
+    # The sqlite-jdbc pinned in ivy.xml (3.27.2.1) has no native library for
+    # macOS arm64.
+    print("::warning::Skipping test_sql_sqlite.py: sqlite-jdbc from ivy.xml "
+          "has no macOS arm64 library", flush=True)
+    args += ["--ignore", project / "test" / "jpypetest" / "test_sql_sqlite.py"]
 if importlib.util.find_spec("xdist") is not None:
     args += ["-n", "2", "--dist", "loadfile"]
 sys.exit(run(*args))
