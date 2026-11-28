@@ -13,6 +13,7 @@ the unpacked sdist; later calls in the same job reuse them.
 """
 import importlib
 import importlib.util
+import os
 import pathlib
 import platform
 import shutil
@@ -37,6 +38,16 @@ print("JVM start and exception round trip OK")
 """
 
 project = pathlib.Path(sys.argv[1]).resolve()
+
+# The x86_64 half of a universal2 wheel runs under Rosetta on the arm64 Mac
+# runner and can't load an arm64 libjvm; the workflow installs an x86_64 JDK
+# as well.
+if sys.platform == "darwin" and platform.machine() == "x86_64":
+    jdk = os.environ.get("JAVA_HOME_11_X64")
+    if jdk:
+        os.environ["JAVA_HOME"] = jdk
+        os.environ["PATH"] = os.path.join(jdk, "bin") + os.pathsep + os.environ["PATH"]
+print("JAVA_HOME:", os.environ.get("JAVA_HOME"), "machine:", platform.machine(), flush=True)
 
 
 def run(*args, cwd=None):
@@ -93,7 +104,7 @@ args = [sys.executable, "-m", "pytest", project / "test" / "jpypetest",
         "--checkjni", "-p", "no:cacheprovider"]
 if sys.platform == "darwin" and platform.machine() == "arm64":
     # The sqlite-jdbc pinned in ivy.xml (3.27.2.1) has no native library for
-    # macOS arm64.
+    # macOS arm64 (the x86_64 half under Rosetta runs them).
     print("::warning::Skipping test_sql_sqlite.py: sqlite-jdbc from ivy.xml "
           "has no macOS arm64 library", flush=True)
     args += ["--ignore", project / "test" / "jpypetest" / "test_sql_sqlite.py"]
