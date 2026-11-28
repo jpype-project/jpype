@@ -155,7 +155,9 @@ environment-pass = ["SKBUILD_WHEEL_BUILD_TAG"]
 # process; link against the system runtime instead (doc/release.rst).
 select = "*-musllinux_*"
 before-all = "apk add --no-cache openjdk11-jdk apache-ant || apk add --no-cache openjdk17-jdk apache-ant"
-environment = { JAVA_HOME = "/usr/lib/jvm/default-jvm", PATH = "/usr/lib/jvm/default-jvm/bin:$PATH" }
+# musl doesn't match the libjvm.so that JPype loads by path to the one
+# libjava.so needs by name; users on Alpine need the same LD_LIBRARY_PATH.
+environment = { JAVA_HOME = "/usr/lib/jvm/default-jvm", PATH = "/usr/lib/jvm/default-jvm/bin:$PATH", LD_LIBRARY_PATH = "/usr/lib/jvm/default-jvm/lib/server" }
 repair-wheel-command = "auditwheel repair --exclude libstdc++.so.6 --exclude libgcc_s.so.1 -w {dest_dir} {wheel}"
 
 [[tool.cibuildwheel.overrides]]
