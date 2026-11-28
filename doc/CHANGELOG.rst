@@ -7,7 +7,7 @@ Latest Changes:
 
 .. towncrier release notes start
 
-- **1.7.2 - 2026-11-27**
+- **1.7.2 - 2026-11-28**
 
   - Features
 
@@ -71,6 +71,24 @@ Latest Changes:
       fallback path. (`#1491 <https://github.com/jpype-project/jpype/issues/1491>`__)
 
     - Added Python 3.15 to the test and release matrix. (`#1492 <https://github.com/jpype-project/jpype/issues/1492>`__)
+
+    - Binary wheels for more platforms.  New in this release:
+
+      - Python 3.15 for Linux (x86_64, aarch64, i686), Windows (amd64) and
+        macOS (universal2), and free-threaded Python 3.15t for Linux;
+      - Python 3.8 and 3.9 for Linux aarch64 and i686 (before: x86_64 only).
+
+      macOS now gets only the universal2 wheels (macOS 11 and later, Apple
+      Silicon and Intel); the separate ``macosx_14_0_x86_64`` wheels are gone,
+      pip installs the universal2 wheel on Intel Macs as well.  Every wheel is
+      now tested with the test suite before upload; before, the Linux wheels
+      were only checked to import. (`#1605 <https://github.com/jpype-project/jpype/issues/1605>`__)
+
+    - The release files are now built by GitHub Actions and published to PyPI
+      as a Trusted Publisher, without an API token.  Each file carries an
+      attestation (PEP 740) that links it to the ``jpype-project/jpype``
+      workflow run that built it; PyPI shows this provenance on the file's
+      page. (`#1605 <https://github.com/jpype-project/jpype/issues/1605>`__)
 
     - Added :obj:`jpype.JPypeDeprecationWarning`, the category for JPype deprecations.  It derives from :obj:`FutureWarning` so that it is shown by default, also when JPype is called from inside a library; :obj:`DeprecationWarning` is hidden there.  The existing deprecations (``attachThreadToJVM``, ``detachThreadFromJVM``, ``isThreadAttachedToJVM``, and :obj:`JObject <jpype.JObject>` with a Python type) now use it and are therefore visible.  Silence only JPype's deprecations with ``warnings.filterwarnings("ignore", category=jpype.JPypeDeprecationWarning)``. (`#1599 <https://github.com/jpype-project/jpype/issues/1599>`__)
 
