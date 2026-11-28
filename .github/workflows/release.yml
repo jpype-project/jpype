@@ -9,7 +9,7 @@
 # One shared job builds the sdist; every wheel is built from that sdist, so
 # each wheel build compiles org.jpype.jar itself (CMake runs ant) and the
 # sdist is proven complete.  Each wheel is then tested with the test suite of
-# the sdist (test/run_wheel_tests.py, JDK 11).
+# the sdist, run by .github/scripts/run_wheel_tests.py (JDK 11).
 
 name: Release
 
@@ -18,7 +18,7 @@ on:
     paths:
       - .bumpversion.cfg
       - .github/workflows/release.yml
-      - test/run_wheel_tests.py
+      - .github/scripts/run_wheel_tests.py
       - pyproject.toml
   workflow_dispatch:
     inputs:
@@ -73,6 +73,11 @@ jobs:
           # cibuildwheel 4 dropped CPython 3.8 and 3.13t, both shipped with 1.7.1.
           - {version: "3.4.1", build: "cp38-* cp313t-*", enable: cpython-freethreading}
     steps:
+      # Only for .github/scripts/run_wheel_tests.py; the wheels are built
+      # from the sdist.
+      - uses: actions/checkout@v6
+        with:
+          sparse-checkout: .github
       - uses: actions/download-artifact@v8
         with:
           name: dist-sdist
@@ -114,6 +119,10 @@ jobs:
           CIBW_BUILD: ${{ matrix.cibuildwheel.build }}
           CIBW_ENABLE: ${{ matrix.cibuildwheel.enable }}
           CIBW_VERSION: ${{ matrix.cibuildwheel.version }}
+          # {project} is the unpacked sdist, which has no .github/.  The
+          # Linux build container sees the runner's filesystem under /host.
+          CIBW_TEST_COMMAND: python "${{ github.workspace }}/.github/scripts/run_wheel_tests.py" "{project}"
+          CIBW_TEST_COMMAND_LINUX: python "/host${{ github.workspace }}/.github/scripts/run_wheel_tests.py" "{project}"
         run: |
           python -m pip install "cibuildwheel==$CIBW_VERSION"
           python -m cibuildwheel --output-dir wheelhouse sdist/*.tar.gz
