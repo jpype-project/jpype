@@ -124,6 +124,27 @@ BUILD_TEST_HARNESS = "OFF"
 
 # towncrier assembles doc/CHANGELOG.rst from the news fragments in
 # doc/changes/.  See CONTRIBUTING.rst for usage.
+# Release wheels, built from the sdist by .github/workflows/release.yml.
+# The workflow sets only what differs per runner (archs) and per
+# cibuildwheel version (build, enable).
+[tool.cibuildwheel]
+# No musllinux wheels yet; free-threaded wheels only on Linux, as in 1.7.1.
+skip = ["*-musllinux_*", "cp31?t-win*", "cp31?t-macos*"]
+# Run from the unpacked sdist: the smoke test, then the full test suite.
+test-command = 'python "{project}/test/run_wheel_tests.py" "{project}"'
+# On an arm64 Mac the x86_64 half would run under Rosetta and needs an
+# x86_64 JDK.
+test-skip = "*-macosx_universal2:x86_64"
+
+[tool.cibuildwheel.linux]
+# javac and ant build org.jpype.jar and the test harness; Windows and
+# macOS get them from the workflow.
+before-all = "yum install -y java-11-openjdk-devel ant"
+environment-pass = ["SKBUILD_WHEEL_BUILD_TAG"]
+
+[tool.cibuildwheel.macos]
+environment = { MACOSX_DEPLOYMENT_TARGET = "11.0" }
+
 [tool.towncrier]
 directory = "doc/changes"
 filename = "doc/CHANGELOG.rst"

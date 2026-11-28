@@ -19,6 +19,7 @@ on:
       - .bumpversion.cfg
       - .github/workflows/release.yml
       - test/run_wheel_tests.py
+      - pyproject.toml
   workflow_dispatch:
     inputs:
       publish:
@@ -53,25 +54,24 @@ jobs:
           if-no-files-found: error
 
   wheels:
-    name: Wheels ${{ matrix.name }}
+    # cibuildwheel settings shared by all builds: [tool.cibuildwheel] in
+    # pyproject.toml.
+    name: Wheels ${{ matrix.runner.os }}, cibuildwheel ${{ matrix.cibuildwheel.version }}
     needs: sdist
-    runs-on: ${{ matrix.os }}
+    runs-on: ${{ matrix.runner.os }}
     strategy:
       fail-fast: false
       matrix:
-        include:
-          # cibuildwheel 4 builds CPython 3.9 to 3.15, including 3.14t/3.15t.
-          - {name: linux-x86_64, os: ubuntu-24.04, archs: x86_64, cibw: "4.3.5", build: "cp3*"}
-          - {name: linux-i686, os: ubuntu-24.04, archs: i686, cibw: "4.3.5", build: "cp3*"}
-          - {name: linux-aarch64, os: ubuntu-24.04-arm, archs: aarch64, cibw: "4.3.5", build: "cp3*"}
-          - {name: windows-amd64, os: windows-2022, archs: AMD64, cibw: "4.3.5", build: "cp3*"}
-          - {name: macos-universal2, os: macos-15, archs: universal2, cibw: "4.3.5", build: "cp3*"}
+        runner:
+          - {os: ubuntu-24.04, archs: "x86_64 i686"}
+          - {os: ubuntu-24.04-arm, archs: aarch64}
+          - {os: windows-2022, archs: AMD64}
+          - {os: macos-15, archs: universal2}
+        cibuildwheel:
+          # CPython 3.9 to 3.15, including 3.14t/3.15t.
+          - {version: "4.3.5", build: "cp3*"}
           # cibuildwheel 4 dropped CPython 3.8 and 3.13t, both shipped with 1.7.1.
-          - {name: legacy-linux-x86_64, os: ubuntu-24.04, archs: x86_64, cibw: "3.4.1", build: "cp38-* cp313t-*", enable: cpython-freethreading}
-          - {name: legacy-linux-i686, os: ubuntu-24.04, archs: i686, cibw: "3.4.1", build: "cp313t-*", enable: cpython-freethreading}
-          - {name: legacy-linux-aarch64, os: ubuntu-24.04-arm, archs: aarch64, cibw: "3.4.1", build: "cp313t-*", enable: cpython-freethreading}
-          - {name: legacy-windows-amd64, os: windows-2022, archs: AMD64, cibw: "3.4.1", build: "cp38-*"}
-          - {name: legacy-macos-universal2, os: macos-15, archs: universal2, cibw: "3.4.1", build: "cp38-*"}
+          - {version: "3.4.1", build: "cp38-* cp313t-*", enable: cpython-freethreading}
     steps:
       - uses: actions/download-artifact@v8
         with:
@@ -80,7 +80,7 @@ jobs:
 
       # JDK and ant to build org.jpype.jar and the test harness on Windows
       # and macOS (Linux installs both in the build container, see
-      # CIBW_BEFORE_ALL_LINUX).
+      # [tool.cibuildwheel.linux] in pyproject.toml).
       - uses: actions/setup-java@v5
         if: runner.os != 'Linux'
         with:
@@ -110,27 +110,17 @@ jobs:
       - name: Build and test wheels
         shell: bash
         env:
-          CIBW_BUILD: ${{ matrix.build }}
-          CIBW_ARCHS: ${{ matrix.archs }}
-          CIBW_ENABLE: ${{ matrix.enable }}
-          # No musllinux wheels yet; free-threaded wheels only on Linux, as in 1.7.1.
-          CIBW_SKIP: "*-musllinux_* cp31?t-win* cp31?t-macos*"
-          CIBW_ENVIRONMENT_PASS_LINUX: SKBUILD_WHEEL_BUILD_TAG
-          CIBW_ENVIRONMENT_MACOS: MACOSX_DEPLOYMENT_TARGET=11.0
-          CIBW_BEFORE_ALL_LINUX: yum install -y java-11-openjdk-devel ant
-          # Building from the sdist, {project} is the unpacked sdist.
-          CIBW_TEST_COMMAND: python "{project}/test/run_wheel_tests.py" "{project}"
-          # An arm64 runner would test the x86_64 half under Rosetta, which
-          # needs an x86_64 JDK.
-          CIBW_TEST_SKIP: "*-macosx_universal2:x86_64"
-          CIBW_VERSION: ${{ matrix.cibw }}
+          CIBW_ARCHS: ${{ matrix.runner.archs }}
+          CIBW_BUILD: ${{ matrix.cibuildwheel.build }}
+          CIBW_ENABLE: ${{ matrix.cibuildwheel.enable }}
+          CIBW_VERSION: ${{ matrix.cibuildwheel.version }}
         run: |
           python -m pip install "cibuildwheel==$CIBW_VERSION"
           python -m cibuildwheel --output-dir wheelhouse sdist/*.tar.gz
 
       - uses: actions/upload-artifact@v7
         with:
-          name: dist-${{ matrix.name }}
+          name: dist-${{ matrix.runner.os }}-cibuildwheel-${{ matrix.cibuildwheel.version }}
           path: wheelhouse/*.whl
           if-no-files-found: error
 
