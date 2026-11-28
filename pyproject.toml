@@ -131,10 +131,11 @@ BUILD_TEST_HARNESS = "OFF"
 skip = ["*-musllinux_*", "cp31?t-win*", "cp31?t-macos*"]
 # {project} is the unpacked sdist: the smoke test, then the full test suite.
 test-command = 'python "{project}/.github/scripts/run_wheel_tests.py" "{project}"'
-# On the arm64 Mac runner both halves of universal2 are tested, x86_64 under
-# Rosetta with an x86_64 JDK.  cibuildwheel can't test the arm64 half of cp38
-# (x86_64-only CPython installer); its x86_64 half is tested.
-test-skip = "cp38-macosx_*:arm64"
+# On the arm64 Mac runner both halves of universal2 are tested: arm64 for
+# every Python, x86_64 (under Rosetta, with an x86_64 JDK) for the oldest and
+# newest only, cp38 and cp315, as Rosetta takes twice as long.  cibuildwheel
+# can't test the arm64 half of cp38 (x86_64-only CPython installer).
+test-skip = "cp38-macosx_*:arm64 cp39-macosx_*:x86_64 cp310-macosx_*:x86_64 cp311-macosx_*:x86_64 cp312-macosx_*:x86_64 cp313-macosx_*:x86_64 cp314-macosx_*:x86_64"
 
 [tool.cibuildwheel.linux]
 # javac and ant build org.jpype.jar and the test harness; Windows and
