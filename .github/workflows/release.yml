@@ -153,7 +153,8 @@ jobs:
     needs: sdist
     if: github.event_name == 'pull_request' || inputs.extra_platforms != 'none'
     runs-on: ${{ matrix.platform.os }}
-    timeout-minutes: 360
+    # QEMU builds take about 45 minutes; a hung test must not hold the run for 6 h.
+    timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:

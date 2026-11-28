@@ -107,13 +107,21 @@ importlib.invalidate_caches()
 args = [sys.executable, "-m", "pytest", project / "test" / "jpypetest",
         "--checkjni", "-p", "no:cacheprovider"]
 tests = project / "test" / "jpypetest"
+musl = "musl" in (sysconfig.get_config_var("HOST_GNU_TYPE") or "")
+no_sqlite = None
 if sys.platform == "darwin" and platform.machine() == "arm64":
     # The sqlite-jdbc pinned in ivy.xml (3.27.2.1) has no native library for
     # macOS arm64; the x86_64 half under Rosetta runs these tests.
+    no_sqlite = "has no macOS arm64 library"
+elif musl and platform.machine() == "x86_64":
+    # Its Linux x86_64 library is built for glibc and segfaults on musl
+    # (test_sql_sqlite.py testFloat); pytest-xdist then hangs.
+    no_sqlite = "segfaults on musl x86_64"
+if no_sqlite:
     for f in sorted(tests.glob("test_*.py")):
         if "sqlite" in f.read_text(encoding="utf-8"):
             print(f"::warning::Skipping {f.name}: sqlite-jdbc from ivy.xml "
-                  "has no macOS arm64 library", flush=True)
+                  f"{no_sqlite}", flush=True)
             args += ["--ignore", f]
 deselect = []
 if sysconfig.get_config_var("Py_GIL_DISABLED"):
@@ -122,7 +130,7 @@ if sysconfig.get_config_var("Py_GIL_DISABLED"):
     print("::warning::Deselecting the GC memory trigger test on free-threaded "
           "Python (known failure)", flush=True)
     deselect.append("testGrowthRunsJavaCollection")
-if "musl" in (sysconfig.get_config_var("HOST_GNU_TYPE") or ""):
+if musl:
     # musl starts threads with a 128 KiB stack, which a JDBC connect from a
     # ThreadPoolExecutor thread can overflow (java.lang.StackOverflowError);
     # on Alpine, raise it with threading.stack_size().
