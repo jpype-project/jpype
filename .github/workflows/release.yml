@@ -1,0 +1,185 @@
+# Build the release wheels and the sdist, and publish them to PyPI.
+#
+# Runs on pull requests that change the version or this workflow (build
+# only), and from the Actions tab ("Release" -> Run workflow) on a
+# releases/* branch.  Only a manual run with "publish" ticked uploads to
+# PyPI, through Trusted Publishing (no API token) with attestations, after
+# approval in the "pypi" environment.
+#
+# org.jpype.jar is built once and copied into every wheel build, so the wheel
+# builds need no JDK; one is installed only for the smoke test of each wheel.
+
+name: Release
+
+on:
+  pull_request:
+    paths:
+      - .bumpversion.cfg
+      - .github/workflows/release.yml
+      - .github/scripts/wheel_smoke_test.py
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: "Upload to PyPI after the build (needs approval in the pypi environment)"
+        type: boolean
+        default: false
+      build_tag:
+        description: "Wheel build tag; set (1, 2, ...) only to re-upload wheels of a version already on PyPI"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  jar:
+    name: Build org.jpype.jar
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "11"
+      - run: sudo apt-get update && sudo apt-get install -y ant
+      - run: ant -f native/build.xml
+      - uses: actions/upload-artifact@v7
+        with:
+          name: jar
+          path: native/build/lib/org.jpype.jar
+          if-no-files-found: error
+
+  sdist:
+    name: Build sdist
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - run: |
+          python -m pip install build twine
+          python -m build --sdist
+          twine check dist/*
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dist-sdist
+          path: dist/*.tar.gz
+          if-no-files-found: error
+
+  wheels:
+    name: Wheels ${{ matrix.name }}
+    needs: jar
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # cibuildwheel 4 builds CPython 3.9 to 3.15, including 3.14t/3.15t.
+          - {name: linux-x86_64, os: ubuntu-24.04, archs: x86_64, cibw: "4.3.5", build: "cp3*"}
+          - {name: linux-i686, os: ubuntu-24.04, archs: i686, cibw: "4.3.5", build: "cp3*"}
+          - {name: linux-aarch64, os: ubuntu-24.04-arm, archs: aarch64, cibw: "4.3.5", build: "cp3*"}
+          - {name: windows-amd64, os: windows-2022, archs: AMD64, cibw: "4.3.5", build: "cp3*"}
+          - {name: macos-universal2, os: macos-15, archs: universal2, cibw: "4.3.5", build: "cp3*"}
+          # cibuildwheel 4 dropped CPython 3.8 and 3.13t, both shipped with 1.7.1.
+          - {name: legacy-linux-x86_64, os: ubuntu-24.04, archs: x86_64, cibw: "3.4.1", build: "cp38-* cp313t-*", enable: cpython-freethreading}
+          - {name: legacy-linux-i686, os: ubuntu-24.04, archs: i686, cibw: "3.4.1", build: "cp313t-*", enable: cpython-freethreading}
+          - {name: legacy-linux-aarch64, os: ubuntu-24.04-arm, archs: aarch64, cibw: "3.4.1", build: "cp313t-*", enable: cpython-freethreading}
+          - {name: legacy-windows-amd64, os: windows-2022, archs: AMD64, cibw: "3.4.1", build: "cp38-*"}
+          - {name: legacy-macos-universal2, os: macos-15, archs: universal2, cibw: "3.4.1", build: "cp38-*"}
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: jar
+          path: .
+      # CMake takes org.jpype.jar from the source root when it is there.
+      - run: ls -l org.jpype.jar
+        shell: bash
+
+      # JDK for the smoke test on Windows and macOS (Linux installs one in
+      # the build container, see CIBW_BEFORE_ALL_LINUX).
+      - uses: actions/setup-java@v5
+        if: runner.os != 'Linux'
+        with:
+          distribution: temurin
+          java-version: "11"
+
+      # cibuildwheel itself needs Python 3.11 or later.
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: Set wheel build tag
+        if: inputs.build_tag != ''
+        shell: bash
+        env:
+          BUILD_TAG: ${{ inputs.build_tag }}
+        run: echo "SKBUILD_WHEEL_BUILD_TAG=$BUILD_TAG" >> "$GITHUB_ENV"
+
+      - name: Build and test wheels
+        shell: bash
+        env:
+          CIBW_BUILD: ${{ matrix.build }}
+          CIBW_ARCHS: ${{ matrix.archs }}
+          CIBW_ENABLE: ${{ matrix.enable }}
+          # No musllinux wheels yet; free-threaded wheels only on Linux, as in 1.7.1.
+          CIBW_SKIP: "*-musllinux_* cp31?t-win* cp31?t-macos*"
+          CIBW_ENVIRONMENT_PASS_LINUX: SKBUILD_WHEEL_BUILD_TAG
+          CIBW_ENVIRONMENT_MACOS: MACOSX_DEPLOYMENT_TARGET=11.0
+          CIBW_BEFORE_ALL_LINUX: yum install -y java-11-openjdk-headless || yum install -y java-17-openjdk-headless
+          CIBW_TEST_COMMAND: python {project}/.github/scripts/wheel_smoke_test.py
+          # An arm64 runner would test the x86_64 half under Rosetta, which
+          # needs an x86_64 JDK.
+          CIBW_TEST_SKIP: "*-macosx_universal2:x86_64"
+          CIBW_VERSION: ${{ matrix.cibw }}
+        run: |
+          python -m pip install "cibuildwheel==$CIBW_VERSION"
+          python -m cibuildwheel --output-dir wheelhouse
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dist-${{ matrix.name }}
+          path: wheelhouse/*.whl
+          if-no-files-found: error
+
+  check:
+    name: Check distribution files
+    needs: [sdist, wheels]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: dist-*
+          path: dist
+          merge-multiple: true
+      - run: |
+          ls -l dist
+          echo "$(ls dist | wc -l) files"
+          python -m pip install twine
+          twine check --strict dist/*
+          # All files must carry one version.
+          versions=$(ls dist | sed -E 's/^jpype1-([^-]+)(-|\.tar).*/\1/' | sort -u)
+          echo "versions: $versions"
+          [ "$(echo "$versions" | wc -l)" = 1 ]
+
+  publish:
+    name: Publish to PyPI
+    needs: check
+    if: >-
+      github.event_name == 'workflow_dispatch' && inputs.publish &&
+      startsWith(github.ref, 'refs/heads/releases/')
+    runs-on: ubuntu-24.04
+    environment:
+      name: pypi
+      url: https://pypi.org/project/JPype1/
+    permissions:
+      id-token: write  # Trusted Publishing
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: dist-*
+          path: dist
+          merge-multiple: true
+      - uses: pypa/gh-action-pypi-publish@v1.14.3
