@@ -4,7 +4,8 @@
 # only), and from the Actions tab ("Release" -> Run workflow) on a
 # releases/* branch.  Only a manual run with "publish" ticked uploads to
 # PyPI, through Trusted Publishing (no API token) with attestations, after
-# approval in the "pypi" environment.
+# approval in the "pypi" environment, and then drafts the GitHub release
+# with the same files.
 #
 # One shared job builds the sdist; every wheel is built from that sdist, so
 # each wheel build compiles org.jpype.jar itself (CMake runs ant) and the
@@ -172,3 +173,25 @@ jobs:
           path: dist
           merge-multiple: true
       - uses: pypa/gh-action-pypi-publish@v1.14.3
+
+  github-release:
+    # As with the Azure pipeline: a draft release with all files attached.
+    # Publishing the draft creates the tag.
+    name: Draft GitHub release
+    needs: publish
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: dist-*
+          path: dist
+          merge-multiple: true
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(ls dist/*.tar.gz | sed -E 's/.*jpype1-(.*)\.tar\.gz/\1/')
+          gh release create "v$version" dist/* --draft --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" --title "JPype $version" \
+            --notes "See https://jpype.readthedocs.io/en/latest/CHANGELOG.html"
