@@ -6,8 +6,10 @@
 # PyPI, through Trusted Publishing (no API token) with attestations, after
 # approval in the "pypi" environment.
 #
-# org.jpype.jar is built once and copied into every wheel build, so the wheel
-# builds need no JDK; one is installed only for the smoke test of each wheel.
+# org.jpype.jar, the Java test harness and the ivy test jars are built once
+# and copied into every wheel build, so the wheel builds need no JDK.  Each
+# wheel then runs the full test suite (.github/scripts/run_wheel_tests.py)
+# with a JDK 11.
 
 name: Release
 
@@ -17,6 +19,7 @@ on:
       - .bumpversion.cfg
       - .github/workflows/release.yml
       - .github/scripts/wheel_smoke_test.py
+      - .github/scripts/run_wheel_tests.py
   workflow_dispatch:
     inputs:
       publish:
@@ -32,8 +35,8 @@ permissions:
   contents: read
 
 jobs:
-  jar:
-    name: Build org.jpype.jar
+  java:
+    name: Build org.jpype.jar and the test harness
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v6
@@ -43,10 +46,23 @@ jobs:
           java-version: "11"
       - run: sudo apt-get update && sudo apt-get install -y ant
       - run: ant -f native/build.xml
+      - run: ant -f test/build.xml
+      - name: Resolve Java test dependencies
+        run: |
+          wget -q "https://repo1.maven.org/maven2/org/apache/ivy/ivy/2.5.3/ivy-2.5.3.jar" -P lib
+          java -jar lib/ivy-2.5.3.jar -ivy ivy.xml -retrieve 'lib/[artifact]-[revision](-[classifier]).[ext]'
       - uses: actions/upload-artifact@v7
         with:
           name: jar
           path: native/build/lib/org.jpype.jar
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        with:
+          name: testdeps
+          path: |
+            test/classes
+            test/jars
+            lib
           if-no-files-found: error
 
   sdist:
@@ -69,7 +85,7 @@ jobs:
 
   wheels:
     name: Wheels ${{ matrix.name }}
-    needs: jar
+    needs: java
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -97,9 +113,13 @@ jobs:
       # CMake takes org.jpype.jar from the source root when it is there.
       - run: ls -l org.jpype.jar
         shell: bash
+      - uses: actions/download-artifact@v8
+        with:
+          name: testdeps
+          path: .
 
-      # JDK for the smoke test on Windows and macOS (Linux installs one in
-      # the build container, see CIBW_BEFORE_ALL_LINUX).
+      # JDK for the tests on Windows and macOS (Linux installs one in the
+      # build container, see CIBW_BEFORE_ALL_LINUX).
       - uses: actions/setup-java@v5
         if: runner.os != 'Linux'
         with:
@@ -128,8 +148,9 @@ jobs:
           CIBW_SKIP: "*-musllinux_* cp31?t-win* cp31?t-macos*"
           CIBW_ENVIRONMENT_PASS_LINUX: SKBUILD_WHEEL_BUILD_TAG
           CIBW_ENVIRONMENT_MACOS: MACOSX_DEPLOYMENT_TARGET=11.0
-          CIBW_BEFORE_ALL_LINUX: yum install -y java-11-openjdk-headless || yum install -y java-17-openjdk-headless
-          CIBW_TEST_COMMAND: python {project}/.github/scripts/wheel_smoke_test.py
+          CIBW_BEFORE_ALL_LINUX: yum install -y java-11-openjdk-devel || yum install -y java-17-openjdk-devel
+          # Smoke test, then the full test suite against the installed wheel.
+          CIBW_TEST_COMMAND: python "{project}/.github/scripts/run_wheel_tests.py" "{project}"
           # An arm64 runner would test the x86_64 half under Rosetta, which
           # needs an x86_64 JDK.
           CIBW_TEST_SKIP: "*-macosx_universal2:x86_64"
