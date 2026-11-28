@@ -40,6 +40,12 @@ on:
 permissions:
   contents: read
 
+# A new push to a pull request cancels its older build; manual runs are never
+# cancelled.
+concurrency:
+  group: release-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   sdist:
     name: Build sdist
@@ -209,6 +215,24 @@ jobs:
           versions=$(ls dist | sed -E 's/^jpype1-([^-]+)(-|\.tar).*/\1/' | sort -u)
           echo "versions: $versions"
           [ "$(echo "$versions" | wc -l)" = 1 ]
+          # A universal2 wheel must hold both architectures.
+          python - dist/*universal2.whl <<'PY'
+          import struct, sys, zipfile
+          CPU = {0x01000007: "x86_64", 0x0100000C: "arm64"}
+          for whl in sys.argv[1:]:
+              with zipfile.ZipFile(whl) as z:
+                  for name in z.namelist():
+                      if name.endswith(".so"):
+                          data = z.read(name)
+                          if struct.unpack(">I", data[:4])[0] != 0xCAFEBABE:
+                              sys.exit(f"{whl}: {name} is not a universal binary")
+                          n = struct.unpack(">I", data[4:8])[0]
+                          archs = {CPU.get(struct.unpack(">I", data[8 + 20 * i:12 + 20 * i])[0])
+                                   for i in range(n)}
+                          if archs != {"x86_64", "arm64"}:
+                              sys.exit(f"{whl}: {name} has {archs}")
+                          print(whl, name, sorted(archs))
+          PY
 
   publish:
     name: Publish to PyPI
