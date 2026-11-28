@@ -2,10 +2,10 @@
 
 The release workflow builds every wheel from the sdist with cibuildwheel,
 which then installs the wheel and runs this script from a temporary
-directory.  The script comes from the checkout (on Linux through the /host
-mount of the build container); its only argument is the unpacked sdist::
+directory, with the unpacked sdist as the only argument (test-command in
+[tool.cibuildwheel], pyproject.toml)::
 
-    python <checkout>/.github/scripts/run_wheel_tests.py {project}
+    python {project}/.github/scripts/run_wheel_tests.py {project}
 
 Needs java, javac and ant on PATH.  On the first call it builds the Java
 test harness (test/classes) and fetches the test jars with ivy (lib/) in
