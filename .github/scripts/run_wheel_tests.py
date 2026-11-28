@@ -115,12 +115,23 @@ if sys.platform == "darwin" and platform.machine() == "arm64":
             print(f"::warning::Skipping {f.name}: sqlite-jdbc from ivy.xml "
                   "has no macOS arm64 library", flush=True)
             args += ["--ignore", f]
+deselect = []
 if sysconfig.get_config_var("Py_GIL_DISABLED"):
     # Known to fail on free-threaded Python; fixed with the free-threading
     # work in 1.8.
     print("::warning::Deselecting the GC memory trigger test on free-threaded "
           "Python (known failure)", flush=True)
-    args += ["-k", "not testGrowthRunsJavaCollection"]
+    deselect.append("testGrowthRunsJavaCollection")
+if "musl" in (sysconfig.get_config_var("HOST_GNU_TYPE") or ""):
+    # musl starts threads with a 128 KiB stack, which a JDBC connect from a
+    # ThreadPoolExecutor thread can overflow (java.lang.StackOverflowError);
+    # on Alpine, raise it with threading.stack_size().
+    print("::warning::Deselecting the thread pool JDBC test on musl "
+          "(small default thread stack)", flush=True)
+    deselect.append("test_concurrent_futures_separate_connections")
+if deselect:
+    # pytest takes only the last -k, so join them.
+    args += ["-k", " and ".join(f"not {name}" for name in deselect)]
 if importlib.util.find_spec("xdist") is not None:
     args += ["-n", "2", "--dist", "loadfile"]
 sys.exit(run(*args))
