@@ -1,11 +1,12 @@
 # Build the release wheels and the sdist, and publish them to PyPI.
 #
-# Runs on pull requests that change the version or this workflow (build
-# only), and from the Actions tab ("Release" -> Run workflow) on a
-# releases/* branch.  Only a manual run with "publish" ticked uploads to
-# PyPI, through Trusted Publishing (no API token) with attestations, after
-# approval in the "pypi" environment, and then drafts the GitHub release
-# with the same files.
+# Runs on pull requests into a releases/* branch (build only), and from the
+# Actions tab ("Release" -> Run workflow).  Pull requests against master don't
+# run it; to test a change to this workflow, run it manually on the PR branch
+# (without "publish").  Only a manual run on a releases/* branch with
+# "publish" ticked uploads to PyPI, through Trusted Publishing (no API token)
+# with attestations, after approval in the "pypi" environment, and then
+# drafts the GitHub release with the same files.
 #
 # One shared job builds org.jpype.jar and the sdist that ships it; every wheel
 # is built from that sdist, so all wheels carry the same jar and the sdist is
@@ -16,11 +17,7 @@ name: Release
 
 on:
   pull_request:
-    paths:
-      - .bumpversion.cfg
-      - .github/workflows/release.yml
-      - .github/scripts/run_wheel_tests.py
-      - pyproject.toml
+    branches: ["releases/**"]
   workflow_dispatch:
     inputs:
       publish:
