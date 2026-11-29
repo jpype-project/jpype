@@ -540,6 +540,10 @@ Latest Changes:
 
       - The macOS release wheels are now built on the ``macos-15`` Azure Pipelines image instead of ``macos-14``, which is retired on 2026-11-23.  The test leg that used ``macos-14`` moved to ``macos-15`` too.  The wheels still target macOS 11.0 and later. (`#1579 <https://github.com/jpype-project/jpype/issues/1579>`__)
 
+      - The documentation builds on Azure and Read the Docs now render all news fragments into the changelog as an "unreleased" section, so each PR's documentation artifact and RTD preview show the pending changes, and on Azure a fragment with broken RST fails the build. (`#1600 <https://github.com/jpype-project/jpype/issues/1600>`__)
+
+      - The release workflow builds the musllinux and ppc64le/s390x test wheels in one job per Python version (pull requests: oldest and newest only) and installs only a Java runtime under QEMU; Windows builds compile the native sources in parallel (``/MP``). (`#1608 <https://github.com/jpype-project/jpype/issues/1608>`__)
+
     - Bug fixes
 
       - Fixed releasing a Java array buffer leaving a Python error set when the release failed, so the next unrelated call raised ``SystemError: ... returned a result with an exception set``.  Re-enabled the fault tests that were disabled with FIXME notes. (`#1571 <https://github.com/jpype-project/jpype/issues/1571>`__)
