@@ -444,6 +444,12 @@ Latest Changes:
       ``__module__``. Previously the decorated type was given a new name ``proxy.<name>``, now
       it retains the original class name.
 
+    - The source distribution ships ``org.jpype.jar`` again, as it did up to
+      1.6.0.  The 1.7.0 and 1.7.1 sdists lacked it, so building JPype from them
+      (for example ``pip install`` on platforms without a binary wheel, such as
+      Alpine) needed a JDK and Ant to compile the jar.  Now a C++ compiler and
+      the Python headers are enough; all wheels carry the jar from the sdist. (`#1605 <https://github.com/jpype-project/jpype/issues/1605>`__)
+
   - Deprecations and removals
 
     - Passing :obj:`bytes` where a Java method takes a ``char[]`` now emits a
