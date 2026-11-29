@@ -104,12 +104,13 @@ sdist.include = [
     "doc/*",
     "test/**",
     "org.jpype.jar",
+    # Sources of a jar test/build.xml builds for the test harness.
+    "project/jars/latedriver/**",
 ]
 
 sdist.exclude = [
     "test/classes/**",
     ".azure",
-    ".github",
     "project/",
 ]
 # keep debug info
@@ -119,6 +120,52 @@ install.strip = false
 [tool.scikit-build.cmake.define]
 ENABLE_BUILD_JAR = "OFF"
 BUILD_TEST_HARNESS = "OFF"
+
+# Release wheels, built from the sdist by .github/workflows/release.yml.
+# The workflow sets only what differs per runner (archs) and per
+# cibuildwheel version (build, enable).
+[tool.cibuildwheel]
+# No musllinux wheels yet; free-threaded wheels only on Linux, as in 1.7.1.
+skip = ["*-musllinux_*", "cp31?t-win*", "cp31?t-macos*"]
+# {project} is the unpacked sdist: the smoke test, then the full test suite.
+test-command = 'python "{project}/.github/scripts/run_wheel_tests.py" "{project}"'
+# On the arm64 Mac runner both halves of universal2 are tested: arm64 for
+# every Python, x86_64 (under Rosetta, with an x86_64 JDK) for the oldest and
+# newest only, cp38 and cp315, as Rosetta takes twice as long.  cibuildwheel
+# can't test the arm64 half of cp38 (x86_64-only CPython installer).
+test-skip = "cp38-macosx_*:arm64 cp39-macosx_*:x86_64 cp310-macosx_*:x86_64 cp311-macosx_*:x86_64 cp312-macosx_*:x86_64 cp313-macosx_*:x86_64 cp314-macosx_*:x86_64"
+
+[tool.cibuildwheel.linux]
+# JDK and ant for the test harness (org.jpype.jar comes from the sdist);
+# Windows and macOS get them from the workflow.
+before-all = "yum install -y java-11-openjdk-devel ant"
+# ant pulls in Java 8, which the alternatives then make the default, and javac 8
+# rejects target 9 (native/build.xml).  Use JDK 11 for the build and the tests, as the Azure
+# release pipeline did.
+environment = { JAVA_HOME = "/usr/lib/jvm/java-11-openjdk", PATH = "/usr/lib/jvm/java-11-openjdk/bin:$PATH" }
+environment-pass = ["SKBUILD_WHEEL_BUILD_TAG"]
+
+# musllinux and ppc64le/s390x: built only on request ("extra_platforms" in
+# release.yml) and never published.
+
+[[tool.cibuildwheel.overrides]]
+# Alpine: JDK and ant from apk.  auditwheel would bundle a private libstdc++
+# and libgcc_s while libjvm.so loads the system ones, two C++ runtimes in one
+# process; link against the system runtime instead (doc/release.rst).
+select = "*-musllinux_*"
+before-all = "apk add --no-cache openjdk11-jdk apache-ant || apk add --no-cache openjdk17-jdk apache-ant"
+# musl doesn't match the libjvm.so that JPype loads by path to the one
+# libjava.so needs by name; users on Alpine need the same LD_LIBRARY_PATH.
+environment = { JAVA_HOME = "/usr/lib/jvm/default-jvm", PATH = "/usr/lib/jvm/default-jvm/bin:$PATH", LD_LIBRARY_PATH = "/usr/lib/jvm/default-jvm/lib/server" }
+repair-wheel-command = "auditwheel repair --exclude libstdc++.so.6 --exclude libgcc_s.so.1 -w {dest_dir} {wheel}"
+
+[[tool.cibuildwheel.overrides]]
+# Under QEMU: the smoke test only (Azure ran an import check).
+select = "*-manylinux_ppc64le *-manylinux_s390x"
+test-command = 'python "{project}/.github/scripts/run_wheel_tests.py" "{project}" --smoke-only'
+
+[tool.cibuildwheel.macos]
+environment = { MACOSX_DEPLOYMENT_TARGET = "11.0" }
 
 # towncrier assembles doc/CHANGELOG.rst from the news fragments in
 # doc/changes/.  See CONTRIBUTING.rst for usage.

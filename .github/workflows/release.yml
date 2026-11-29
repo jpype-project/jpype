@@ -1,0 +1,346 @@
+# Build the release wheels and the sdist, and publish them to PyPI.
+#
+# Runs on pull requests that change the version or this workflow (build
+# only), and from the Actions tab ("Release" -> Run workflow) on a
+# releases/* branch.  Only a manual run with "publish" ticked uploads to
+# PyPI, through Trusted Publishing (no API token) with attestations, after
+# approval in the "pypi" environment, and then drafts the GitHub release
+# with the same files.
+#
+# One shared job builds org.jpype.jar and the sdist that ships it; every wheel
+# is built from that sdist, so all wheels carry the same jar and the sdist is
+# proven complete.  Each wheel is then tested with the test suite of
+# the sdist, run by .github/scripts/run_wheel_tests.py (JDK 11).
+
+name: Release
+
+on:
+  pull_request:
+    paths:
+      - .bumpversion.cfg
+      - .github/workflows/release.yml
+      - .github/scripts/run_wheel_tests.py
+      - pyproject.toml
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: "Upload to PyPI after the build (needs approval in the pypi environment)"
+        type: boolean
+        default: false
+      build_tag:
+        description: "Wheel build tag; set (1, 2, ...) only to re-upload wheels of a version already on PyPI"
+        required: false
+        default: ""
+      only:
+        description: "Build only the wheels whose cibuildwheel identifiers match these patterns, e.g. '*-macosx_*' or 'cp38-* cp39-*' (empty: all)"
+        required: false
+        default: ""
+      extra_platforms:
+        description: "Also build wheels that are never published: musllinux, ppc64le/s390x (QEMU)"
+        type: choice
+        options: [none, musl, exotic, all]
+        default: none
+
+permissions:
+  contents: read
+
+# A new push to a pull request cancels its older build.  Manual runs get a
+# group of their own, so none cancels or blocks another (e.g. one waiting for
+# approval in the pypi environment).
+concurrency:
+  group: release-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  sdist:
+    name: Build sdist
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+      # The sdist ships org.jpype.jar (as up to 1.6.0), so building from it
+      # needs neither a JDK nor ant.  JDK 11, as for the wheel tests.
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "11"
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Build org.jpype.jar
+        run: |
+          command -v ant || { sudo apt-get update && sudo apt-get install -y ant; }
+          ant -f native/build.xml jar
+          # CMake uses ./org.jpype.jar when it exists (sdist.include lists it).
+          cp native/build/lib/org.jpype.jar .
+          rm -rf native/build
+      - run: |
+          python -m pip install build twine
+          python -m build --sdist
+          twine check dist/*
+          tar tzf dist/*.tar.gz | grep -x 'jpype1-[^/]*/org.jpype.jar'
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dist-sdist
+          path: dist/*.tar.gz
+          if-no-files-found: error
+
+  wheels:
+    # cibuildwheel settings shared by all builds: [tool.cibuildwheel] in
+    # pyproject.toml.
+    name: Wheels ${{ matrix.runner.os }}, cibuildwheel ${{ matrix.cibuildwheel.version }}
+    needs: sdist
+    runs-on: ${{ matrix.runner.os }}
+    # The longest job takes about 25 minutes; a hung test must not hold a
+    # release for the default 6 h.
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        runner:
+          - {os: ubuntu-24.04, archs: "x86_64 i686"}
+          - {os: ubuntu-24.04-arm, archs: aarch64}
+          - {os: windows-2022, archs: AMD64}
+          - {os: macos-15, archs: universal2}
+        cibuildwheel:
+          # CPython 3.9 to 3.15, including 3.14t/3.15t.
+          - {version: "4.3.5", build: "cp3*"}
+          # cibuildwheel 4 dropped CPython 3.8 and 3.13t, both shipped with 1.7.1.
+          - {version: "3.4.1", build: "cp38-* cp313t-*", enable: cpython-freethreading}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: dist-sdist
+          path: sdist
+
+      # JDK and ant to build the test harness on Windows and macOS (Linux installs both in the build container, see
+      # [tool.cibuildwheel.linux] in pyproject.toml).
+      # x86_64 JDK for the x86_64 half of universal2, tested under Rosetta
+      # (JAVA_HOME_11_X64, picked by run_wheel_tests.py).  The arm64 JDK after
+      # it is the default.
+      - uses: actions/setup-java@v5
+        if: runner.os == 'macOS'
+        with:
+          distribution: temurin
+          java-version: "11"
+          architecture: x64
+      - uses: actions/setup-java@v5
+        if: runner.os != 'Linux'
+        with:
+          distribution: temurin
+          java-version: "11"
+      - name: Check for ant
+        if: runner.os != 'Linux'
+        shell: bash
+        run: |
+          if ! command -v ant; then
+            if [ "$RUNNER_OS" = macOS ]; then brew install ant; else choco install -y ant; fi
+          fi
+          ant -version
+
+      # cibuildwheel itself needs Python 3.11 or later.
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: Set wheel build tag
+        if: inputs.build_tag != ''
+        shell: bash
+        env:
+          BUILD_TAG: ${{ inputs.build_tag }}
+        run: |
+          # A wheel build tag starts with a digit (PEP 427).
+          [[ $BUILD_TAG =~ ^[0-9][A-Za-z0-9_]*$ ]] || { echo "::error::invalid build_tag: $BUILD_TAG"; exit 1; }
+          echo "SKBUILD_WHEEL_BUILD_TAG=$BUILD_TAG" >> "$GITHUB_ENV"
+
+      - name: Build and test wheels
+        shell: bash
+        env:
+          CIBW_ARCHS: ${{ matrix.runner.archs }}
+          CIBW_BUILD: ${{ matrix.cibuildwheel.build }}
+          CIBW_ENABLE: ${{ matrix.cibuildwheel.enable }}
+          CIBW_VERSION: ${{ matrix.cibuildwheel.version }}
+          ONLY: ${{ inputs.only }}
+        run: |
+          python -m pip install "cibuildwheel==$CIBW_VERSION"
+          if [ -n "$ONLY" ]; then
+            # Narrow this job's selection to the identifiers that also match
+            # "only"; a job with none left builds nothing.
+            CIBW_BUILD=$(python -m cibuildwheel --print-build-identifiers sdist/*.tar.gz |
+              python -c 'import fnmatch, os, sys
+          pats = os.environ["ONLY"].split()
+          print(" ".join(i for i in sys.stdin.read().split()
+                         if any(fnmatch.fnmatch(i, p) for p in pats)))')
+            if [ -z "$CIBW_BUILD" ]; then
+              echo "::notice::No wheels of this job match \"$ONLY\""
+              exit 0
+            fi
+            echo "Building only: $CIBW_BUILD"
+            export CIBW_BUILD
+          fi
+          python -m cibuildwheel --output-dir wheelhouse sdist/*.tar.gz
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dist-${{ matrix.runner.os }}-cibuildwheel-${{ matrix.cibuildwheel.version }}
+          path: wheelhouse/*.whl
+          # With "only", a job may have nothing to build.
+          if-no-files-found: ${{ inputs.only != '' && 'ignore' || 'error' }}
+
+  extra-wheels:
+    # Test builds, as the musl and exotic_arch profiles of the Azure pipeline:
+    # the artifacts are named extra-*, so check and publish never see them.
+    # Pull requests build all of them.
+    name: Extra wheels ${{ matrix.platform.name }} (not published)
+    needs: sdist
+    if: github.event_name == 'pull_request' || inputs.extra_platforms != 'none'
+    runs-on: ${{ matrix.platform.os }}
+    # QEMU builds take about 45 minutes; a hung test must not hold the run for 6 h.
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        platform:
+          - {name: musllinux x86_64, group: musl, os: ubuntu-24.04, archs: x86_64, build: "cp3*-musllinux_*", skip: "*-manylinux_*"}
+          - {name: musllinux aarch64, group: musl, os: ubuntu-24.04-arm, archs: aarch64, build: "cp3*-musllinux_*", skip: "*-manylinux_*"}
+          - {name: manylinux ppc64le, group: exotic, os: ubuntu-24.04, archs: ppc64le, build: "cp3*-manylinux_*", skip: "*-musllinux_*"}
+          - {name: manylinux s390x, group: exotic, os: ubuntu-24.04, archs: s390x, build: "cp3*-manylinux_*", skip: "*-musllinux_*"}
+    env:
+      WANTED: >-
+        ${{ github.event_name == 'pull_request' || inputs.extra_platforms == 'all' ||
+            inputs.extra_platforms == matrix.platform.group }}
+    steps:
+      - uses: actions/download-artifact@v8
+        if: env.WANTED == 'true'
+        with:
+          name: dist-sdist
+          path: sdist
+      - uses: docker/setup-qemu-action@v3
+        if: env.WANTED == 'true' && matrix.platform.group == 'exotic'
+        with:
+          platforms: ${{ matrix.platform.archs }}
+      - uses: actions/setup-python@v6
+        if: env.WANTED == 'true'
+        with:
+          python-version: "3.12"
+      - name: Build and test wheels
+        if: env.WANTED == 'true'
+        env:
+          CIBW_ARCHS: ${{ matrix.platform.archs }}
+          CIBW_BUILD: ${{ matrix.platform.build }}
+          CIBW_SKIP: ${{ matrix.platform.skip }}
+        run: |
+          python -m pip install "cibuildwheel==4.3.5"
+          python -m cibuildwheel --output-dir wheelhouse sdist/*.tar.gz
+      - uses: actions/upload-artifact@v7
+        if: env.WANTED == 'true'
+        with:
+          name: extra-${{ matrix.platform.archs }}-${{ matrix.platform.group }}
+          path: wheelhouse/*.whl
+          if-no-files-found: error
+
+  check:
+    name: Check distribution files
+    needs: [sdist, wheels]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: dist-*
+          path: dist
+          merge-multiple: true
+      - run: |
+          ls -l dist
+          echo "$(ls dist | wc -l) files"
+          python -m pip install twine
+          twine check --strict dist/*
+          # All files must carry one version.
+          versions=$(ls dist | sed -E 's/^jpype1-([^-]+)(-|\.tar).*/\1/' | sort -u)
+          echo "versions: $versions"
+          [ "$(echo "$versions" | wc -l)" = 1 ]
+          # A universal2 wheel must hold both architectures.  ("only" may
+          # leave none.)
+          shopt -s nullglob
+          python - dist/*universal2.whl <<'PY'
+          import struct, sys, zipfile
+          CPU = {0x01000007: "x86_64", 0x0100000C: "arm64"}
+          for whl in sys.argv[1:]:
+              with zipfile.ZipFile(whl) as z:
+                  for name in z.namelist():
+                      if name.endswith(".so"):
+                          data = z.read(name)
+                          if struct.unpack(">I", data[:4])[0] != 0xCAFEBABE:
+                              sys.exit(f"{whl}: {name} is not a universal binary")
+                          n = struct.unpack(">I", data[4:8])[0]
+                          archs = {CPU.get(struct.unpack(">I", data[8 + 20 * i:12 + 20 * i])[0])
+                                   for i in range(n)}
+                          if archs != {"x86_64", "arm64"}:
+                              sys.exit(f"{whl}: {name} has {archs}")
+                          print(whl, name, sorted(archs))
+          PY
+
+  publish:
+    name: Publish to PyPI
+    needs: check
+    if: >-
+      github.event_name == 'workflow_dispatch' && inputs.publish &&
+      startsWith(github.ref, 'refs/heads/releases/')
+    runs-on: ubuntu-24.04
+    environment:
+      name: pypi
+      url: https://pypi.org/project/JPype1/
+    permissions:
+      id-token: write  # Trusted Publishing
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: dist-*
+          path: dist
+          merge-multiple: true
+      - name: Check the version against the branch
+        run: |
+          version=$(ls dist/*.tar.gz | sed -E 's/.*jpype1-(.*)\.tar\.gz/\1/')
+          if [ "$version" != "${GITHUB_REF_NAME#releases/}" ]; then
+            echo "::error::version $version does not match the branch $GITHUB_REF_NAME (bumpversion release missing?)"
+            exit 1
+          fi
+      - uses: pypa/gh-action-pypi-publish@v1.14.3
+        with:
+          # A re-upload with a build tag, or one of a few platforms with
+          # "only", meets files already on PyPI: at least the sdist, which
+          # has no build tag.  Keep those and upload the rest.
+          skip-existing: ${{ inputs.build_tag != '' || inputs.only != '' }}
+
+  github-release:
+    # As with the Azure pipeline: a draft release with all files attached.
+    # Publishing the draft creates the tag.  A re-upload adds its new files
+    # to the existing release.
+    name: Draft GitHub release
+    needs: publish
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: dist-*
+          path: dist
+          merge-multiple: true
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(ls dist/*.tar.gz | sed -E 's/.*jpype1-(.*)\.tar\.gz/\1/')
+          if existing=$(gh release view "v$version" --repo "$GITHUB_REPOSITORY" \
+                          --json assets --jq '.assets[].name'); then
+            # A re-upload: add only the new files, so that the release keeps
+            # the same sdist as PyPI (which skipped the rebuilt one).
+            new=()
+            for f in dist/*; do
+              grep -qxF "${f##*/}" <<< "$existing" || new+=("$f")
+            done
+            echo "Adding ${#new[@]} files to the existing release v$version"
+            [ ${#new[@]} = 0 ] || gh release upload "v$version" "${new[@]}" --repo "$GITHUB_REPOSITORY"
+          else
+            gh release create "v$version" dist/* --draft --repo "$GITHUB_REPOSITORY" \
+              --target "$GITHUB_SHA" --title "JPype $version" \
+              --notes "See https://jpype.readthedocs.io/en/latest/CHANGELOG.html"
+          fi
