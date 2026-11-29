@@ -70,7 +70,7 @@ Full process:
   - ``git checkout -b cycle``
   - ``git merge release``
   - ``bumpversion patch``
-  - Use PR to insert the cycle in master
+  - Use PR to insert the cycle in master; merge it with a merge commit, not squashed, so that master contains the tagged release commit
 
 **Last, update this document with any changes in process that were required.**
 
