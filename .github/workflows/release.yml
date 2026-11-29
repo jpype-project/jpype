@@ -60,7 +60,7 @@ jobs:
       - id: ivy
         run: echo "key=ivy-${{ hashFiles('ivy.xml') }}" >> "$GITHUB_OUTPUT"
       # With org.jpype.jar (as up to 1.6.0), the same sdist as the CI tests.
-      - uses: ./.github/actions/sdist
+      - uses: ./.github/actions/build-sdist
       - uses: actions/upload-artifact@v7
         with:
           name: dist-sdist
