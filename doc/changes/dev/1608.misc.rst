@@ -1,1 +1,0 @@
-The release workflow builds the musllinux and ppc64le/s390x test wheels in one job per Python version (pull requests: oldest and newest only) and installs only a Java runtime under QEMU; Windows builds compile the native sources in parallel (``/MP``).

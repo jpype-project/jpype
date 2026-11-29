@@ -70,7 +70,7 @@ Full process:
   - ``git checkout -b cycle``
   - ``git merge release``
   - ``bumpversion patch``
-  - Use PR to insert the cycle in master
+  - Use PR to insert the cycle in master; merge it with a merge commit, not squashed, so that master contains the tagged release commit
 
 **Last, update this document with any changes in process that were required.**
 
@@ -97,8 +97,11 @@ Release workflow
   uses PyPI Trusted Publishing (no API token) and attaches attestations.
   Then the workflow drafts the GitHub release with the same files.
 
-Pull requests that change ``.bumpversion.cfg``, ``pyproject.toml``, the
-workflow or the test runner build and test everything, without publishing.
+Pull requests into a ``releases/*`` branch build and test everything,
+without publishing.  Pull requests against master don't run the workflow;
+to test a change to the workflow, the test runner or ``[tool.cibuildwheel]``,
+run it manually on the PR branch without "publish"
+(``gh workflow run release.yml --ref <branch>``).
 
 **One-time setup,** needed before the first publish: on pypi.org,
 JPype1 -> Publishing has a GitHub publisher for owner ``jpype-project``,
