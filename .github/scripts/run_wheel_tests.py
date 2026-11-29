@@ -64,7 +64,7 @@ def tool(name):
 
 
 # The wheel, not the sdist, must be under test, and it must ship the jar
-# its build compiled.
+# from the sdist.
 spec = importlib.util.find_spec("jpype")
 origin = pathlib.Path(spec.origin).resolve() if spec and spec.origin else None
 if origin is None or project in origin.parents:

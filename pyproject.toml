@@ -138,8 +138,8 @@ test-command = 'python "{project}/.github/scripts/run_wheel_tests.py" "{project}
 test-skip = "cp38-macosx_*:arm64 cp39-macosx_*:x86_64 cp310-macosx_*:x86_64 cp311-macosx_*:x86_64 cp312-macosx_*:x86_64 cp313-macosx_*:x86_64 cp314-macosx_*:x86_64"
 
 [tool.cibuildwheel.linux]
-# javac and ant build org.jpype.jar and the test harness; Windows and
-# macOS get them from the workflow.
+# JDK and ant for the test harness (org.jpype.jar comes from the sdist);
+# Windows and macOS get them from the workflow.
 before-all = "yum install -y java-11-openjdk-devel ant"
 # ant pulls in Java 8, which the alternatives then make the default, and javac 8
 # rejects target 9 (native/build.xml).  Use JDK 11 for the build and the tests, as the Azure
