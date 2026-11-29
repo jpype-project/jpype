@@ -851,7 +851,7 @@ PyMODINIT_FUNC PyInit__jpype()
 	PyJPModule = module;
 	// No Py_MOD_GIL_NOT_USED: JPype is not safe without the GIL yet, so on a
 	// free-threaded Python the import re-enables the GIL (with a
-	// RuntimeWarning).  Declare it again once free-threading works (1.8).
+	// RuntimeWarning).  Declare it again once free-threading works (1.9).
 // TODO: we should probably pass the version directly from a scikit-build (cmake) defined macro.
 	PyModule_AddStringConstant(module, "__version__", "1.8.0");
 

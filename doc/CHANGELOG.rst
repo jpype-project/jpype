@@ -7,7 +7,7 @@ Latest Changes:
 
 .. towncrier release notes start
 
-- **1.7.2 - 2026-11-28**
+- **1.8.0 - 2026-11-28**
 
   - Features
 
@@ -105,12 +105,12 @@ Latest Changes:
       shipping support that did not work and for the trouble it may have
       caused.
 
-      From 1.7.2 on, importing JPype on a free-threaded Python turns the GIL
+      From 1.8.0 on, importing JPype on a free-threaded Python turns the GIL
       back on (Python prints a ``RuntimeWarning`` about it), so JPype behaves as
       on a regular Python.  Please do not override this with ``PYTHON_GIL=0``.
       If you stay on an older version with a free-threaded Python, start it with
       ``PYTHON_GIL=1`` (or ``python -X gil=1``).  Working free-threading
-      support is planned for JPype 1.8.
+      support is planned for JPype 1.9.
 
     - Fixed ambiguous overload resolution for bytearray between byte[] and char[]. (`#598 <https://github.com/jpype-project/jpype/issues/598>`__)
 

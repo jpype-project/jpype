@@ -265,7 +265,7 @@ Known Bugs/Limitations
 -  Mixing 64 bit Python with 32 bit Java and vice versa crashes on import 
    of the jpype module.
 -  Free-threaded Python (3.13t, 3.14t, 3.15t) is not supported yet; support
-   is planned for JPype 1.8.  From 1.7.2 on, importing JPype on a
+   is planned for JPype 1.9.  From 1.8.0 on, importing JPype on a
    free-threaded Python turns the GIL back on, and Python prints a
    ``RuntimeWarning`` saying so.  JPype then works as on a regular Python.
    Do not override this with ``PYTHON_GIL=0`` or ``-X gil=0``.  JPype 1.5.1
