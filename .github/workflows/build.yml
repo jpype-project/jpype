@@ -89,6 +89,11 @@ jobs:
     name: Coverage
     needs: deps
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      id-token: write  # Codecov upload (OIDC)
+    # A hung test must not hold the run for the default 6 h.
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v6
       - uses: ./.github/actions/setup-python
@@ -110,24 +115,32 @@ jobs:
           gcovr -r . --xml -o coverage.xml --exclude-unreachable-branches --exclude-throw-branches  --gcov-ignore-parse-errors=negative_hits.warn
           java -jar lib/org.jacoco.cli-0.8.5-nodeps.jar report build/coverage/jacoco.exec --classfiles native/build/classes --xml coverage_java.xml --sourcefiles native/jpype_module/src/main/java
       # The uploads never fail the job: a Codecov outage must not turn a green
-      # build red.  The CLI's default plugins are disabled (--plugin noop): the
-      # pycoverage plugin would regenerate coverage.xml and thereby overwrite
-      # the gcovr report of the C++ sources with Python coverage.
+      # build red.  Authenticated with OIDC (no token secret needed); fork pull
+      # requests upload tokenless.  The CLI's default plugins are disabled
+      # (noop): the pycoverage plugin would regenerate coverage.xml and
+      # thereby overwrite the gcovr report of the C++ sources with Python
+      # coverage.
       - name: Upload coverage to Codecov
+        uses: codecov/codecov-action@v5
         continue-on-error: true
-        run: |
-          python -m uv tool run --python 3.12 --from codecov-cli \
-            codecovcli do-upload --report-type coverage \
-              --file coverage.xml --file coverage_py.xml --file coverage_java.xml \
-              --flag coverage --disable-search --plugin noop
+        with:
+          report_type: coverage
+          files: coverage.xml,coverage_py.xml,coverage_java.xml
+          flags: coverage
+          disable_search: true
+          plugins: noop
+          use_oidc: ${{ !github.event.pull_request.head.repo.fork }}
       - name: Upload test results to Codecov
         if: ${{ !cancelled() }}
+        uses: codecov/codecov-action@v5
         continue-on-error: true
-        run: |
-          python -m uv tool run --python 3.12 --from codecov-cli \
-            codecovcli do-upload --report-type test_results \
-              --file test_coverage.xml \
-              --flag coverage --disable-search --plugin noop
+        with:
+          report_type: test_results
+          files: test_coverage.xml
+          flags: coverage
+          disable_search: true
+          plugins: noop
+          use_oidc: ${{ !github.event.pull_request.head.repo.fork }}
 
   tracing:
     name: Tracing
@@ -141,6 +154,9 @@ jobs:
   test:
     name: Test ${{ matrix.name }}
     needs: deps
+    permissions:
+      contents: read
+      id-token: write  # Codecov upload (OIDC)
     runs-on: ${{ matrix.os || 'ubuntu-24.04' }}
     timeout-minutes: 60
     strategy:
@@ -243,9 +259,12 @@ jobs:
 
       - name: Upload test results to Codecov
         if: ${{ !cancelled() }}
+        uses: codecov/codecov-action@v5
         continue-on-error: true
-        run: |
-          python -m uv tool run --python 3.12 --from codecov-cli \
-            codecovcli do-upload --report-type test_results \
-              --file test/test.xml \
-              --flag "$CODECOV_FLAG" --disable-search --plugin noop
+        with:
+          report_type: test_results
+          files: test/test.xml
+          flags: ${{ env.CODECOV_FLAG }}
+          disable_search: true
+          plugins: noop
+          use_oidc: ${{ !github.event.pull_request.head.repo.fork }}

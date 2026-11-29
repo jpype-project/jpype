@@ -23,11 +23,23 @@ runs:
     - name: Resolve
       if: steps.restore.outputs.cache-hit != 'true'
       shell: bash
+      # Maven Central is the one network dependency of the tests; retry a
+      # hiccup, as run_wheel_tests.py does.
       run: |
         mkdir -p lib
-        [ -f lib/ivy-2.5.3.jar ] || curl -fsSL --retry 3 -o lib/ivy-2.5.3.jar \
-          "https://repo1.maven.org/maven2/org/apache/ivy/ivy/2.5.3/ivy-2.5.3.jar"
-        java -jar lib/ivy-2.5.3.jar -ivy ivy.xml -retrieve 'lib/[artifact]-[revision](-[classifier]).[ext]'
+        for attempt in 1 2 3; do
+          if [ -f lib/ivy-2.5.3.jar ] || curl -fsSL -o lib/ivy.part \
+              "https://repo1.maven.org/maven2/org/apache/ivy/ivy/2.5.3/ivy-2.5.3.jar" &&
+              mv lib/ivy.part lib/ivy-2.5.3.jar; then
+            java -jar lib/ivy-2.5.3.jar -ivy ivy.xml -retrieve 'lib/[artifact]-[revision](-[classifier]).[ext]' &&
+              ls lib | grep -v '^ivy-' | grep -q '\.jar$' && exit 0
+          fi
+          [ "$attempt" = 3 ] && break
+          echo "fetching the test jars failed, retrying in 30 s"
+          sleep 30
+        done
+        echo "::error::fetching the test jars with ivy failed"
+        exit 1
     - uses: actions/cache/save@v5
       if: inputs.save == 'true' && steps.restore.outputs.cache-hit != 'true'
       with:
