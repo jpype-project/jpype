@@ -63,6 +63,20 @@ jobs:
         with:
           save: "true"
 
+  # The sdist as published (release.yml builds it the same way); the test
+  # legs install from it.
+  sdist:
+    name: Build sdist
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+      - uses: ./.github/actions/sdist
+      - uses: actions/upload-artifact@v7
+        with:
+          name: sdist
+          path: dist/*.tar.gz
+          if-no-files-found: error
+
   documentation:
     name: Documentation
     runs-on: ubuntu-24.04
@@ -153,7 +167,7 @@ jobs:
 
   test:
     name: Test ${{ matrix.name }}
-    needs: deps
+    needs: [deps, sdist]
     permissions:
       contents: read
       id-token: write  # Codecov upload (OIDC)
@@ -196,11 +210,16 @@ jobs:
           distribution: temurin
           java-version: ${{ matrix.jdk }}
       - uses: ./.github/actions/test-jars
-      - name: Create source distribution
-        run: |
-          pip install build
-          python -m build --sdist
+      - uses: actions/download-artifact@v8
+        with:
+          name: sdist
+          path: dist
+      # As users install it: CMake takes org.jpype.jar from the sdist instead
+      # of building it (CMAKE_ARGS of the workflow is for the builds from git,
+      # Coverage and Tracing).
       - name: Build/install/check module
+        env:
+          CMAKE_ARGS: ""
         run: |
           python -c "import glob, subprocess, sys; subprocess.check_call([sys.executable, '-m', 'uv', 'pip', 'install', '-v', glob.glob('dist/*.tar.gz')[0]])"
           cd ..

@@ -59,27 +59,8 @@ jobs:
       # The key of the test jar cache that the deps job of build.yml fills.
       - id: ivy
         run: echo "key=ivy-${{ hashFiles('ivy.xml') }}" >> "$GITHUB_OUTPUT"
-      # The sdist ships org.jpype.jar (as up to 1.6.0), so building from it
-      # needs neither a JDK nor ant.  JDK 11, as for the wheel tests.
-      - uses: actions/setup-java@v5
-        with:
-          distribution: temurin
-          java-version: "11"
-      - uses: actions/setup-python@v6
-        with:
-          python-version: "3.12"
-      - name: Build org.jpype.jar
-        run: |
-          command -v ant || { sudo apt-get update && sudo apt-get install -y ant; }
-          ant -f native/build.xml jar
-          # CMake uses ./org.jpype.jar when it exists (sdist.include lists it).
-          cp native/build/lib/org.jpype.jar .
-          rm -rf native/build
-      - run: |
-          python -m pip install build twine
-          python -m build --sdist
-          twine check dist/*
-          tar tzf dist/*.tar.gz | grep -x 'jpype1-[^/]*/org.jpype.jar'
+      # With org.jpype.jar (as up to 1.6.0), the same sdist as the CI tests.
+      - uses: ./.github/actions/sdist
       - uses: actions/upload-artifact@v7
         with:
           name: dist-sdist
