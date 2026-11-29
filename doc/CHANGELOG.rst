@@ -96,9 +96,9 @@ Latest Changes:
   - Bug fixes
 
     - **Free-threaded Python: JPype no longer claims to be safe without the
-      GIL.**  JPype 1.7.0 and 1.7.1 declared to free-threaded Python (3.13t,
+      GIL.**  Since 1.5.1, JPype declared to free-threaded Python (3.13t,
       3.14t) that ``_jpype`` can run without the GIL, and we published
-      free-threaded wheels for them.  That was wrong: JPype is not thread safe
+      free-threaded wheels for 1.5.1 to 1.7.1.  That was wrong: JPype is not thread safe
       without the GIL, and using it from several threads at once can crash the
       process or corrupt data.  Our tests did not exercise JPype from many
       threads in parallel, so they did not catch it.  We are sorry for
@@ -108,7 +108,7 @@ Latest Changes:
       From 1.7.2 on, importing JPype on a free-threaded Python turns the GIL
       back on (Python prints a ``RuntimeWarning`` about it), so JPype behaves as
       on a regular Python.  Please do not override this with ``PYTHON_GIL=0``.
-      If you stay on 1.7.0 or 1.7.1 with a free-threaded Python, start it with
+      If you stay on an older version with a free-threaded Python, start it with
       ``PYTHON_GIL=1`` (or ``python -X gil=1``).  Working free-threading
       support is planned for JPype 1.8.
 

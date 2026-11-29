@@ -268,7 +268,7 @@ Known Bugs/Limitations
    is planned for JPype 1.8.  From 1.7.2 on, importing JPype on a
    free-threaded Python turns the GIL back on, and Python prints a
    ``RuntimeWarning`` saying so.  JPype then works as on a regular Python.
-   Do not override this with ``PYTHON_GIL=0`` or ``-X gil=0``.  JPype 1.7.0
-   and 1.7.1 wrongly declared that they are safe without the GIL; with these
+   Do not override this with ``PYTHON_GIL=0`` or ``-X gil=0``.  JPype 1.5.1
+   to 1.7.1 wrongly declared that they are safe without the GIL; with these
    versions, start Python with ``PYTHON_GIL=1`` (or ``python -X gil=1``), or
    upgrade.
