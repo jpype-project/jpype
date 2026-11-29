@@ -854,7 +854,7 @@ PyMODINIT_FUNC PyInit__jpype()
 	// RuntimeWarning).  Declare it again once free-threading works (1.9,
 	// #1515), and drop test_gil.py then.
 // TODO: we should probably pass the version directly from a scikit-build (cmake) defined macro.
-	PyModule_AddStringConstant(module, "__version__", "1.8.0");
+	PyModule_AddStringConstant(module, "__version__", "1.8.1.dev0");
 
 	// Our module will be used for PyFrame object and it is a requirement that
 	// we have a builtins in our dictionary.
