@@ -148,7 +148,7 @@ if no_sqlite:
 deselect = []
 if sysconfig.get_config_var("Py_GIL_DISABLED"):
     # Known to fail on free-threaded Python; fixed with the free-threading
-    # work in 1.8.
+    # work in 1.9 (#1515).
     print("::warning::Deselecting the GC memory trigger test on free-threaded "
           "Python (known failure)", flush=True)
     deselect.append("testGrowthRunsJavaCollection")
