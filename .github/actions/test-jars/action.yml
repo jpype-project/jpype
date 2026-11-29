@@ -1,0 +1,36 @@
+# The jars the tests need (ivy.xml) in lib/, from the cache the deps job of
+# build.yml fills (port of .azure/scripts/ivy.yml and deps.yml).  On a miss
+# they are resolved from Maven Central.  Needs java on PATH.
+#
+# The cache is cross-OS (written on Linux, read on Windows and macOS too).
+# Caches written on master are visible to all branches and pull requests;
+# release.yml restores the same key for the wheel tests.
+name: Test jars
+description: Restore or resolve the test jars of ivy.xml into lib/
+inputs:
+  save:
+    description: Save the cache after resolving (the deps job only)
+    default: "false"
+runs:
+  using: composite
+  steps:
+    - uses: actions/cache/restore@v5
+      id: restore
+      with:
+        path: lib
+        key: ivy-${{ hashFiles('ivy.xml') }}
+        enableCrossOsArchive: true
+    - name: Resolve
+      if: steps.restore.outputs.cache-hit != 'true'
+      shell: bash
+      run: |
+        mkdir -p lib
+        [ -f lib/ivy-2.5.3.jar ] || curl -fsSL --retry 3 -o lib/ivy-2.5.3.jar \
+          "https://repo1.maven.org/maven2/org/apache/ivy/ivy/2.5.3/ivy-2.5.3.jar"
+        java -jar lib/ivy-2.5.3.jar -ivy ivy.xml -retrieve 'lib/[artifact]-[revision](-[classifier]).[ext]'
+    - uses: actions/cache/save@v5
+      if: inputs.save == 'true' && steps.restore.outputs.cache-hit != 'true'
+      with:
+        path: lib
+        key: ivy-${{ hashFiles('ivy.xml') }}
+        enableCrossOsArchive: true

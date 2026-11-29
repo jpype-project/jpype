@@ -27,7 +27,7 @@ build:
     - openjdk-11-jdk
     - ant
   jobs:
-    # Render the pending news fragments into the changelog, like the Azure
+    # Render the pending news fragments into the changelog, like the CI
     # documentation job, so PR previews and "latest" show them.  Tagged
     # releases keep their final changelog.
     pre_build:
