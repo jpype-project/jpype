@@ -160,8 +160,12 @@ environment = { JAVA_HOME = "/usr/lib/jvm/default-jvm", PATH = "/usr/lib/jvm/def
 repair-wheel-command = "auditwheel repair --exclude libstdc++.so.6 --exclude libgcc_s.so.1 -w {dest_dir} {wheel}"
 
 [[tool.cibuildwheel.overrides]]
-# Under QEMU: the smoke test only (Azure ran an import check).
+# Under QEMU: the smoke test only (Azure ran an import check).  That needs no
+# JDK or ant (the jar comes from the sdist, CMake falls back to its bundled
+# jni.h), only a JVM: the JRE installs in a fraction of the time under QEMU.
 select = "*-manylinux_ppc64le *-manylinux_s390x"
+before-all = "yum install -y java-11-openjdk-headless"
+environment = { JAVA_HOME = "/usr/lib/jvm/jre-11-openjdk", PATH = "/usr/lib/jvm/jre-11-openjdk/bin:$PATH" }
 test-command = 'python "{project}/.github/scripts/run_wheel_tests.py" "{project}" --smoke-only'
 
 [tool.cibuildwheel.macos]
