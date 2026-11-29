@@ -150,13 +150,27 @@ Alpine Linux and other musl based distributions
 
 JPype does not publish binary wheels for musl based distributions such as
 Alpine, so pip builds JPype from the source distribution.  Install a C++
-compiler, the Python headers and a JDK first.  The source distribution
-includes the prebuilt JAR, so Ant is not required. ::
+compiler, the Python headers, a JDK and Ant first; the build compiles
+``org.jpype.jar`` with Ant. ::
 
-    apk add build-base python3-dev openjdk17-jdk
+    apk add build-base python3-dev openjdk17-jdk apache-ant
     pip install JPype1
 
 The JDK is needed at runtime anyway, since JPype starts the JVM from it.
+
+On musl the JVM's own libraries cannot find ``libjvm.so`` unless its
+directory is on the library search path, and ``startJVM()`` fails with
+``Error loading shared library libjvm.so: No such file or directory
+(needed by .../lib/libjava.so)``.  Set ``LD_LIBRARY_PATH`` before starting
+Python::
+
+    export JAVA_HOME=/usr/lib/jvm/default-jvm
+    export LD_LIBRARY_PATH=$JAVA_HOME/lib/server
+
+``LD_LIBRARY_PATH`` must be set in the environment that starts Python;
+setting ``os.environ`` from within Python is too late.  It must name the
+same JDK that JPype starts: if you pass ``jvmpath`` to ``startJVM()`` or
+use several JDKs, point it at that JDK's ``lib/server`` directory.
 
 Windows
 :::::::
