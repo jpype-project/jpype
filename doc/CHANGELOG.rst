@@ -538,7 +538,7 @@ Latest Changes:
 
       - CodeQL alerts with an in-source ``codeql[<query-id>]`` comment are now dismissed automatically on master ("won't fix", "Suppressed via SARIF") by the ``advanced-security/dismiss-alerts`` action, and reopened once the comment is removed.  Code scanning ignores the SARIF suppressions that ``AlertSuppression.ql`` (#1574) adds, so those alerts stayed open before. (`#1575 <https://github.com/jpype-project/jpype/issues/1575>`__)
 
-      - The macOS release wheels are now built on the ``macos-15`` Azure Pipelines image instead of ``macos-14``, which is retired on 2026-11-23.  The test leg that used ``macos-14`` moved to ``macos-15`` too.  The wheels still target macOS 11.0 and later. (`#1579 <https://github.com/jpype-project/jpype/issues/1579>`__)
+      - The Azure Pipelines test leg that used the ``macos-14`` image, which is retired on 2026-11-23, moved to ``macos-15``. (`#1579 <https://github.com/jpype-project/jpype/issues/1579>`__)
 
       - The documentation builds on Azure and Read the Docs now render all news fragments into the changelog as an "unreleased" section, so each PR's documentation artifact and RTD preview show the pending changes, and on Azure a fragment with broken RST fails the build. (`#1600 <https://github.com/jpype-project/jpype/issues/1600>`__)
 
@@ -550,19 +550,10 @@ Latest Changes:
 
       - The Azure Pipelines jobs for Python 3.8 and 3.9 now get a uv-managed interpreter of the requested architecture, because ``UsePythonVersion`` can no longer download these versions.  Without this, the test jobs silently ran on the agent's system Python and failed.  A new check fails any job whose interpreter is not the requested version.  Windows and macOS now also test the oldest and newest supported Python (3.8 and 3.15). (`#1591 <https://github.com/jpype-project/jpype/issues/1591>`__)
 
-      - The release pipeline can build Windows and macOS wheels again: ``wheels.yml`` called ``uv pip wheel``, which uv does not have, and ``release.yml`` did not set ``UV_SYSTEM_PYTHON``, so ``uv pip install`` found no environment to install into. (`#1593 <https://github.com/jpype-project/jpype/issues/1593>`__)
-
       - ``testForcedCollectionsAreThrottled`` no longer fails at random on slow or busy agents: it now times only the Python collections that Java forces, which are the ones the throttle limits, instead of every collection during the test. #1592 (`#1595 <https://github.com/jpype-project/jpype/issues/1595>`__)
 
       - The subprocess test runner now reports the child's real exception, a crash
         (with exit code) or a hang, instead of a generic timeout after 20 seconds. (`#1596 <https://github.com/jpype-project/jpype/issues/1596>`__)
-
-      - The release pipeline jobs for musllinux, ppc64le and s390x failed before
-        compiling.  musllinux now uses the ``musllinux_1_2`` images and installs the
-        JDK with ``apk``; ppc64le and s390x now get QEMU emulation.  The Linux wheels
-        now carry the same build tag as the Windows and macOS ones.  musllinux wheels
-        remain a test build and are not published (`#1602
-        <https://github.com/jpype-project/jpype/issues/1602>`__).
 
 - **1.7.1 - 2026-05-06**
 
