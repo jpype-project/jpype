@@ -31,6 +31,10 @@ on:
         description: "Wheel build tag; set (1, 2, ...) only to re-upload wheels of a version already on PyPI"
         required: false
         default: ""
+      only:
+        description: "Build only the wheels whose cibuildwheel identifiers match these patterns, e.g. '*-macosx_*' or 'cp38-* cp39-*' (empty: all)"
+        required: false
+        default: ""
       extra_platforms:
         description: "Also build wheels that are never published: musllinux, ppc64le/s390x (QEMU)"
         type: choice
@@ -40,10 +44,11 @@ on:
 permissions:
   contents: read
 
-# A new push to a pull request cancels its older build; manual runs are never
-# cancelled.
+# A new push to a pull request cancels its older build.  Manual runs get a
+# group of their own, so none cancels or blocks another (e.g. one waiting for
+# approval in the pypi environment).
 concurrency:
-  group: release-${{ github.event_name }}-${{ github.ref }}
+  group: release-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -63,7 +68,7 @@ jobs:
           python-version: "3.12"
       - name: Build org.jpype.jar
         run: |
-          command -v ant || sudo apt-get install -y ant
+          command -v ant || { sudo apt-get update && sudo apt-get install -y ant; }
           ant -f native/build.xml jar
           # CMake uses ./org.jpype.jar when it exists (sdist.include lists it).
           cp native/build/lib/org.jpype.jar .
@@ -85,6 +90,9 @@ jobs:
     name: Wheels ${{ matrix.runner.os }}, cibuildwheel ${{ matrix.cibuildwheel.version }}
     needs: sdist
     runs-on: ${{ matrix.runner.os }}
+    # The longest job takes about 25 minutes; a hung test must not hold a
+    # release for the default 6 h.
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -139,7 +147,10 @@ jobs:
         shell: bash
         env:
           BUILD_TAG: ${{ inputs.build_tag }}
-        run: echo "SKBUILD_WHEEL_BUILD_TAG=$BUILD_TAG" >> "$GITHUB_ENV"
+        run: |
+          # A wheel build tag starts with a digit (PEP 427).
+          [[ $BUILD_TAG =~ ^[0-9][A-Za-z0-9_]*$ ]] || { echo "::error::invalid build_tag: $BUILD_TAG"; exit 1; }
+          echo "SKBUILD_WHEEL_BUILD_TAG=$BUILD_TAG" >> "$GITHUB_ENV"
 
       - name: Build and test wheels
         shell: bash
@@ -148,15 +159,32 @@ jobs:
           CIBW_BUILD: ${{ matrix.cibuildwheel.build }}
           CIBW_ENABLE: ${{ matrix.cibuildwheel.enable }}
           CIBW_VERSION: ${{ matrix.cibuildwheel.version }}
+          ONLY: ${{ inputs.only }}
         run: |
           python -m pip install "cibuildwheel==$CIBW_VERSION"
+          if [ -n "$ONLY" ]; then
+            # Narrow this job's selection to the identifiers that also match
+            # "only"; a job with none left builds nothing.
+            CIBW_BUILD=$(python -m cibuildwheel --print-build-identifiers sdist/*.tar.gz |
+              python -c 'import fnmatch, os, sys
+          pats = os.environ["ONLY"].split()
+          print(" ".join(i for i in sys.stdin.read().split()
+                         if any(fnmatch.fnmatch(i, p) for p in pats)))')
+            if [ -z "$CIBW_BUILD" ]; then
+              echo "::notice::No wheels of this job match \"$ONLY\""
+              exit 0
+            fi
+            echo "Building only: $CIBW_BUILD"
+            export CIBW_BUILD
+          fi
           python -m cibuildwheel --output-dir wheelhouse sdist/*.tar.gz
 
       - uses: actions/upload-artifact@v7
         with:
           name: dist-${{ matrix.runner.os }}-cibuildwheel-${{ matrix.cibuildwheel.version }}
           path: wheelhouse/*.whl
-          if-no-files-found: error
+          # With "only", a job may have nothing to build.
+          if-no-files-found: ${{ inputs.only != '' && 'ignore' || 'error' }}
 
   extra-wheels:
     # Test builds, as the musl and exotic_arch profiles of the Azure pipeline:
@@ -229,7 +257,9 @@ jobs:
           versions=$(ls dist | sed -E 's/^jpype1-([^-]+)(-|\.tar).*/\1/' | sort -u)
           echo "versions: $versions"
           [ "$(echo "$versions" | wc -l)" = 1 ]
-          # A universal2 wheel must hold both architectures.
+          # A universal2 wheel must hold both architectures.  ("only" may
+          # leave none.)
+          shopt -s nullglob
           python - dist/*universal2.whl <<'PY'
           import struct, sys, zipfile
           CPU = {0x01000007: "x86_64", 0x0100000C: "arm64"}
@@ -266,11 +296,24 @@ jobs:
           pattern: dist-*
           path: dist
           merge-multiple: true
+      - name: Check the version against the branch
+        run: |
+          version=$(ls dist/*.tar.gz | sed -E 's/.*jpype1-(.*)\.tar\.gz/\1/')
+          if [ "$version" != "${GITHUB_REF_NAME#releases/}" ]; then
+            echo "::error::version $version does not match the branch $GITHUB_REF_NAME (bumpversion release missing?)"
+            exit 1
+          fi
       - uses: pypa/gh-action-pypi-publish@v1.14.3
+        with:
+          # A re-upload with a build tag, or one of a few platforms with
+          # "only", meets files already on PyPI: at least the sdist, which
+          # has no build tag.  Keep those and upload the rest.
+          skip-existing: ${{ inputs.build_tag != '' || inputs.only != '' }}
 
   github-release:
     # As with the Azure pipeline: a draft release with all files attached.
-    # Publishing the draft creates the tag.
+    # Publishing the draft creates the tag.  A re-upload adds its new files
+    # to the existing release.
     name: Draft GitHub release
     needs: publish
     runs-on: ubuntu-24.04
@@ -286,6 +329,18 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           version=$(ls dist/*.tar.gz | sed -E 's/.*jpype1-(.*)\.tar\.gz/\1/')
-          gh release create "v$version" dist/* --draft --repo "$GITHUB_REPOSITORY" \
-            --target "$GITHUB_SHA" --title "JPype $version" \
-            --notes "See https://jpype.readthedocs.io/en/latest/CHANGELOG.html"
+          if existing=$(gh release view "v$version" --repo "$GITHUB_REPOSITORY" \
+                          --json assets --jq '.assets[].name'); then
+            # A re-upload: add only the new files, so that the release keeps
+            # the same sdist as PyPI (which skipped the rebuilt one).
+            new=()
+            for f in dist/*; do
+              grep -qxF "${f##*/}" <<< "$existing" || new+=("$f")
+            done
+            echo "Adding ${#new[@]} files to the existing release v$version"
+            [ ${#new[@]} = 0 ] || gh release upload "v$version" "${new[@]}" --repo "$GITHUB_REPOSITORY"
+          else
+            gh release create "v$version" dist/* --draft --repo "$GITHUB_REPOSITORY" \
+              --target "$GITHUB_SHA" --title "JPype $version" \
+              --notes "See https://jpype.readthedocs.io/en/latest/CHANGELOG.html"
+          fi

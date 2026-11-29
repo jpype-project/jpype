@@ -121,8 +121,6 @@ install.strip = false
 ENABLE_BUILD_JAR = "OFF"
 BUILD_TEST_HARNESS = "OFF"
 
-# towncrier assembles doc/CHANGELOG.rst from the news fragments in
-# doc/changes/.  See CONTRIBUTING.rst for usage.
 # Release wheels, built from the sdist by .github/workflows/release.yml.
 # The workflow sets only what differs per runner (archs) and per
 # cibuildwheel version (build, enable).
@@ -169,6 +167,8 @@ test-command = 'python "{project}/.github/scripts/run_wheel_tests.py" "{project}
 [tool.cibuildwheel.macos]
 environment = { MACOSX_DEPLOYMENT_TARGET = "11.0" }
 
+# towncrier assembles doc/CHANGELOG.rst from the news fragments in
+# doc/changes/.  See CONTRIBUTING.rst for usage.
 [tool.towncrier]
 directory = "doc/changes"
 filename = "doc/CHANGELOG.rst"

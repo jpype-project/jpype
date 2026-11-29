@@ -20,6 +20,7 @@ import shutil
 import subprocess
 import sys
 import sysconfig
+import time
 import urllib.request
 
 IVY = "https://repo1.maven.org/maven2/org/apache/ivy/ivy/2.5.3/ivy-2.5.3.jar"
@@ -85,12 +86,31 @@ if not (project / "test" / "classes").is_dir():
         sys.exit("building the test harness failed")
 
 lib = project / "lib"
-if not any(p.name != "ivy.jar" for p in lib.glob("*.jar")):
+
+
+def have_jars():
+    return any(p.name != "ivy.jar" for p in lib.glob("*.jar"))
+
+
+# Maven Central is the one network dependency of the tests; retry a hiccup.
+if not have_jars():
     lib.mkdir(exist_ok=True)
-    print("+ download", IVY, flush=True)
-    urllib.request.urlretrieve(IVY, lib / "ivy.jar")
-    if run(tool("java"), "-jar", lib / "ivy.jar", "-ivy", "ivy.xml", "-retrieve",
-           "lib/[artifact]-[revision](-[classifier]).[ext]", cwd=project):
+    for attempt in range(3):
+        if attempt:
+            print("fetching the test jars failed, retrying in 30 s", flush=True)
+            time.sleep(30)
+        try:
+            if not (lib / "ivy.jar").is_file():
+                print("+ download", IVY, flush=True)
+                urllib.request.urlretrieve(IVY, lib / "ivy.jar")
+        except OSError as e:
+            print("download failed:", e, flush=True)
+            continue
+        run(tool("java"), "-jar", lib / "ivy.jar", "-ivy", "ivy.xml", "-retrieve",
+            "lib/[artifact]-[revision](-[classifier]).[ext]", cwd=project)
+        if have_jars():
+            break
+    else:
         sys.exit("fetching the test jars with ivy failed")
 
 # Optional test dependencies (numpy, pandas, polars, ...) have no wheels
@@ -104,8 +124,10 @@ for req in reqs:
         print(f"::warning::Could not install {req}; its tests will skip", flush=True)
 
 importlib.invalidate_caches()
+# -p no:faulthandler: as in [tool.pytest] in pyproject.toml, which the pytest
+# 8 of cp38/cp39 doesn't read (the plugin's handler breaks JVM shutdown).
 args = [sys.executable, "-m", "pytest", project / "test" / "jpypetest",
-        "--checkjni", "-p", "no:cacheprovider"]
+        "--checkjni", "-p", "no:cacheprovider", "-p", "no:faulthandler"]
 tests = project / "test" / "jpypetest"
 musl = "musl" in (sysconfig.get_config_var("HOST_GNU_TYPE") or "")
 no_sqlite = None
@@ -119,7 +141,7 @@ elif musl and platform.machine() == "x86_64":
     no_sqlite = "segfaults on musl x86_64"
 if no_sqlite:
     for f in sorted(tests.glob("test_*.py")):
-        if "sqlite" in f.read_text(encoding="utf-8"):
+        if "jdbc:sqlite" in f.read_text(encoding="utf-8"):
             print(f"::warning::Skipping {f.name}: sqlite-jdbc from ivy.xml "
                   f"{no_sqlite}", flush=True)
             args += ["--ignore", f]
