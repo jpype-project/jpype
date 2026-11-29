@@ -75,7 +75,8 @@ Latest Changes:
     - Binary wheels for more platforms.  New in this release:
 
       - Python 3.15 for Linux (x86_64, aarch64, i686), Windows (amd64) and
-        macOS (universal2), and free-threaded Python 3.15t for Linux;
+        macOS (universal2), and free-threaded Python 3.15t for Linux (where
+        importing JPype turns the GIL back on, see the bug fixes);
       - Python 3.8 and 3.9 for Linux aarch64 and i686 (before: x86_64 only).
 
       macOS now gets only the universal2 wheels (macOS 11 and later, Apple
@@ -93,6 +94,23 @@ Latest Changes:
     - Added :obj:`jpype.JPypeDeprecationWarning`, the category for JPype deprecations.  It derives from :obj:`FutureWarning` so that it is shown by default, also when JPype is called from inside a library; :obj:`DeprecationWarning` is hidden there.  The existing deprecations (``attachThreadToJVM``, ``detachThreadFromJVM``, ``isThreadAttachedToJVM``, and :obj:`JObject <jpype.JObject>` with a Python type) now use it and are therefore visible.  Silence only JPype's deprecations with ``warnings.filterwarnings("ignore", category=jpype.JPypeDeprecationWarning)``. (`#1599 <https://github.com/jpype-project/jpype/issues/1599>`__)
 
   - Bug fixes
+
+    - **Free-threaded Python: JPype no longer claims to be safe without the
+      GIL.**  JPype 1.7.0 and 1.7.1 declared to free-threaded Python (3.13t,
+      3.14t) that ``_jpype`` can run without the GIL, and we published
+      free-threaded wheels for them.  That was wrong: JPype is not thread safe
+      without the GIL, and using it from several threads at once can crash the
+      process or corrupt data.  Our tests did not exercise JPype from many
+      threads in parallel, so they did not catch it.  We are sorry for
+      shipping support that did not work and for the trouble it may have
+      caused.
+
+      From 1.7.2 on, importing JPype on a free-threaded Python turns the GIL
+      back on (Python prints a ``RuntimeWarning`` about it), so JPype behaves as
+      on a regular Python.  Please do not override this with ``PYTHON_GIL=0``.
+      If you stay on 1.7.0 or 1.7.1 with a free-threaded Python, start it with
+      ``PYTHON_GIL=1`` (or ``python -X gil=1``).  Working free-threading
+      support is planned for JPype 1.8.
 
     - Fixed ambiguous overload resolution for bytearray between byte[] and char[]. (`#598 <https://github.com/jpype-project/jpype/issues/598>`__)
 
