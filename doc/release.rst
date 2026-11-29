@@ -116,7 +116,8 @@ the new wheels are added to PyPI and to the existing GitHub release.
 also builds musllinux x86_64/aarch64 wheels (full test suite) and
 manylinux ppc64le/s390x wheels (under QEMU, smoke test only).  They are
 test builds: their artifacts are named ``extra-*`` and are never uploaded.
-Pull requests build all of them.
+Each Python gets a job of its own; pull requests build the oldest and
+newest Python only.
 
 
 musllinux wheels
