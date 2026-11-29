@@ -7,7 +7,7 @@ Latest Changes:
 
 .. towncrier release notes start
 
-- **1.8.0 - 2026-11-28**
+- **1.8.0 - 2026-11-29**
 
   - Features
 
@@ -110,7 +110,7 @@ Latest Changes:
       on a regular Python.  Please do not override this with ``PYTHON_GIL=0``.
       If you stay on an older version with a free-threaded Python, start it with
       ``PYTHON_GIL=1`` (or ``python -X gil=1``).  Working free-threading
-      support is planned for JPype 1.9.
+      support is planned for JPype 1.9 (`#1515 <https://github.com/jpype-project/jpype/pull/1515>`__).
 
     - Fixed ambiguous overload resolution for bytearray between byte[] and char[]. (`#598 <https://github.com/jpype-project/jpype/issues/598>`__)
 

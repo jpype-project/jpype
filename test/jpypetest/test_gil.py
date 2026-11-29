@@ -26,7 +26,8 @@ import unittest
                      "needs a free-threaded Python")
 class FreeThreadedGILTestCase(unittest.TestCase):
     """JPype is not safe without the GIL yet, so _jpype must not declare
-    Py_MOD_GIL_NOT_USED: importing it re-enables the GIL."""
+    Py_MOD_GIL_NOT_USED: importing it re-enables the GIL.  Remove this test
+    when the free-threading work (#1515) declares it again."""
 
     def testImportEnablesGIL(self):
         # A fresh interpreter, as the test process has imported _jpype
