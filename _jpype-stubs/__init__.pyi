@@ -21,10 +21,13 @@ The argument types follow the checks in the C code.  Values coming back from
 Java (method results, field values, casts) are ``Any``: only the JVM knows
 their type.
 
-Java members, and the Python operators the customizers add (``JString +
-str``, ``list[0]``, ``<`` on Comparable, ...), differ per Java class and are
-only known at runtime.  So ``_JObject`` and ``_JClass`` derive from ``Any``:
-what is declared here is checked, anything else falls back to ``Any``.
+The class tree is the one at runtime.  Java fields and methods differ per
+Java class, so ``_JObject`` and ``_JClass`` answer unknown attributes with
+``Any`` (``__getattr__``, ``__setattr__``).  Operators are not looked up that
+way, so a primitive such as ``JChar`` only has the operators declared here.
+The factories in jpype (``JClass(...)``, ``JObject(...)``, ``JString(...)``)
+return ``Any``: they produce classes and objects made at runtime, with the
+operators their customizers add.
 """
 import types
 import typing
@@ -53,7 +56,7 @@ __version__: str
 # ---------------------------------------------------------------------------
 # Types
 
-class _JClass(type, Any):  # type: ignore[misc]
+class _JClass(type):
     """Metaclass of all Java class wrappers."""
     # The java.lang.Class instance
     class_: Any
@@ -76,13 +79,19 @@ class _JClass(type, Any):  # type: ignore[misc]
     def _cast(self, obj: object, /) -> Any: ...
     def _canCast(self, obj: object, /) -> bool: ...
     def _customize(self, name: str, value: object, /) -> None: ...
+    # Static fields, methods and inner classes
+    def __getattr__(self, name: str) -> Any: ...
+    def __setattr__(self, name: str, value: Any) -> None: ...
 
-class _JObject(Any, metaclass=_JClass):  # type: ignore[misc]
+class _JObject(metaclass=_JClass):
     """Base of all Java object wrappers."""
     # Arguments go to the Java constructor.
     def __new__(cls, *args: Any) -> Self: ...
     # internal=True lets JPype itself derive from a Java class wrapper.
     def __init_subclass__(cls, *, internal: bool = ..., **kwargs: Any) -> None: ...
+    # Java fields and methods
+    def __getattr__(self, name: str) -> Any: ...
+    def __setattr__(self, name: str, value: Any) -> None: ...
 
 class _JComparable(_JObject):
     def __lt__(self, other: Any, /) -> bool: ...
@@ -137,9 +146,7 @@ class _JBoolean(int, _JObject):
     def __new__(cls, value: object, /) -> Self: ...
 
 # Arithmetic on a Java char promotes it to int, as in Java.  Adding a str
-# concatenates.  / and % raise TypeError at runtime, but mypy can't be made to
-# reject them: through the Any base a char also passes as an int, so c / 2
-# resolves to int.__rtruediv__.
+# concatenates.  / is not supported; % is str formatting.
 class _JChar(str, _JObject):
     # A one-character str, bytes or bytearray, a code point, or a float
     # (truncated).

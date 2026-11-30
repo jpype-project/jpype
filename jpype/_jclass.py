@@ -15,6 +15,8 @@
 #   See NOTICE file for details.
 #
 # *****************************************************************************
+import typing
+
 import _jpype
 from ._pykeywords import pysafe
 from . import _jcustomizer
@@ -75,7 +77,8 @@ class JClass(_jpype._JClass, metaclass=JClassMeta):
     Raises:
       TypeError: if the component class is invalid or could not be found.
     """
-    def __new__(cls, jc, loader=None, initialize=True):
+    # Returns a wrapper class created at runtime for the Java class.
+    def __new__(cls, jc, loader=None, initialize=True) -> typing.Any:
         if loader and isinstance(jc, str):
             jc = _jpype._java_lang_Class.forName(jc, initialize, loader)
 
@@ -88,9 +91,8 @@ class JClass(_jpype._JClass, metaclass=JClassMeta):
             if acceptParams == 0:
                 raise TypeError(
                     "Java class '%s' does not take parameters" % (ret.__name__))
-            if len(params) > 0:
-                params = params.split(',')
-            if len(params) > 0 and len(params) != len(ret.class_.getTypeParameters()):
+            nparams = len(params.split(',')) if params else 0
+            if nparams > 0 and nparams != acceptParams:
                 raise TypeError(
                     "Java generic class '%s' length mismatch" % (ret.__name__))
             return ret

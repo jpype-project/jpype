@@ -31,7 +31,8 @@ class JString(_jpype._JObject, internal=True):
     using ``isinstance(obj, JString)``.
 
     """
-    def __new__(cls, *args, **kwargs):
+    # Returns a java.lang.String instance.
+    def __new__(cls, *args, **kwargs) -> typing.Any:
         if cls != JString:
             raise TypeError("JString factory cannot be used as base class")
         cls = _jpype.JClass("java.lang.String")
