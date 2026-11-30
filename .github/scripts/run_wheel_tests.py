@@ -7,6 +7,9 @@ directory, with the unpacked sdist as the only argument (test-command in
 
     python {project}/.github/scripts/run_wheel_tests.py {project} [--smoke-only]
 
+Further arguments are passed on to pytest (the Alpine job of build.yml
+gives --junit-xml).
+
 Needs java, javac and ant on PATH.  On the first call it builds the Java
 test harness (test/classes) and fetches the test jars with ivy (lib/) in
 the unpacked sdist; later calls in the same job reuse them.
@@ -77,7 +80,8 @@ print("testing", origin.parent, flush=True)
 
 if run(sys.executable, "-c", SMOKE):
     sys.exit("smoke test failed")
-if "--smoke-only" in sys.argv[2:]:
+extra = sys.argv[2:]
+if "--smoke-only" in extra:
     # ppc64le and s390x run under QEMU, too slow for the full suite.
     sys.exit(0)
 
@@ -163,4 +167,5 @@ if deselect:
     args += ["-k", " and ".join(f"not {name}" for name in deselect)]
 if importlib.util.find_spec("xdist") is not None:
     args += ["-n", "2", "--dist", "loadfile"]
+args += extra
 sys.exit(run(*args))
