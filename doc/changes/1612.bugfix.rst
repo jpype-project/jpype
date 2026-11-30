@@ -1,0 +1,1 @@
+Fixed a segmentation fault on Python 3.10 and 3.11 when an exception raised without an instance, such as ``StopIteration`` from ``next()`` or ``KeyboardInterrupt`` from Ctrl-C, passed through JPype, for example out of a proxy method or a conversion.  This was a regression in 1.8.0.
