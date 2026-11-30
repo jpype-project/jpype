@@ -143,7 +143,7 @@ before-all = "yum install -y java-11-openjdk-devel ant"
 # rejects target 9 (native/build.xml).  Use JDK 11 for the build and the tests, as the Azure
 # release pipeline did.
 environment = { JAVA_HOME = "/usr/lib/jvm/java-11-openjdk", PATH = "/usr/lib/jvm/java-11-openjdk/bin:$PATH" }
-environment-pass = ["SKBUILD_WHEEL_BUILD_TAG"]
+environment-pass = ["SKBUILD_WHEEL_BUILD_TAG", "JPYPE_TEST_JARS"]
 
 # musllinux and ppc64le/s390x: built only on request ("extra_platforms" in
 # release.yml) and never published.
