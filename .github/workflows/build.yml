@@ -8,6 +8,8 @@
 #   versions, as most issues are platform-independent and our primary support
 #   is for Linux.  The oldest runs on Intel (macos-15-intel), the newest on
 #   Apple Silicon (macos-15).
+# - Alpine (musl) is tested on x86_64 and aarch64 with the oldest and the
+#   newest Python, in a docker container (the alpine job).
 # - We only test against LTS JDK releases.
 # - Fast tests are enabled on macOS to avoid long build times, especially for
 #   tests with high overhead (e.g., leak checkers).
@@ -307,6 +309,41 @@ jobs:
           disable_search: true
           plugins: noop
           use_oidc: ${{ !github.event.pull_request.head.repo.fork }}
+      - name: Upload test results
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: Test Results (${{ matrix.name }})
+          path: test/test*.xml
+          if-no-files-found: ignore
+
+  # Alpine (musl): the sdist built and tested in a python:<version>-alpine
+  # container with Alpine's OpenJDK (.github/scripts/test_alpine.sh), on
+  # x86_64 and aarch64, oldest and newest Python.  docker run instead of a
+  # job container: JavaScript actions don't run in Alpine on arm64.
+  alpine:
+    name: Test ${{ matrix.name }}
+    needs: [deps, sdist]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {name: alpine_x86_64_py38_jdk11, os: ubuntu-24.04, python: "3.8", jdk: "11"}
+          - {name: alpine_aarch64_py315_jdk25, os: ubuntu-24.04-arm, python: "3.15", jdk: "25"}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: ./.github/actions/test-jars
+      - uses: actions/download-artifact@v8
+        with:
+          name: sdist
+          path: dist
+      - name: Build/install and test JDK ${{ matrix.jdk }} and Python ${{ matrix.python }}
+        run: >-
+          docker run --rm -v "$PWD:/w" -w /w -e JDK=${{ matrix.jdk }}
+          python:${{ matrix.python }}-alpine
+          sh .github/scripts/test_alpine.sh -v --junit-xml=/w/test/test.xml
       - name: Upload test results
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v7
