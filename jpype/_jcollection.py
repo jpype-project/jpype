@@ -132,13 +132,11 @@ class _JList(object):
     def count(self, obj):
         try:
             jo = _jpype.JObject(obj)
-            c = 0
-            for i in self:
-                if i.equals(jo):
-                    c += 1
-            return c
         except TypeError:
             return 0
+        # Count in Java: calling equals() on the elements from Python fails
+        # for a null element, and for strings under convertStrings=True.
+        return _jclass.JClass("java.util.Collections").frequency(self, jo)
 
     def insert(self, idx, obj):
         if idx < 0:
