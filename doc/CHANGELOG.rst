@@ -7,6 +7,12 @@ Latest Changes:
 
 .. towncrier release notes start
 
+- **1.8.1 - 2026-11-29**
+
+  - Bug fixes
+
+    - Fixed a segmentation fault on Python 3.10 and 3.11 when an exception raised without an instance, such as ``StopIteration`` from ``next()`` or ``KeyboardInterrupt`` from Ctrl-C, passed through JPype, for example out of a proxy method or a conversion.  This was a regression in 1.8.0. (`#1612 <https://github.com/jpype-project/jpype/issues/1612>`__)
+
 - **1.8.0 - 2026-11-29**
 
   - Features
