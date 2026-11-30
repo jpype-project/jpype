@@ -1,0 +1,52 @@
+# Publishes the JUnit results of the CI workflow (build.yml) as a check run
+# with per-test details, as PublishTestResults did on Azure.
+#
+# It runs on workflow_run, so it has a write token even for pull requests
+# from forks, whose CI runs get a read-only one.  It never checks out or runs
+# code from the pull request: it only reads the XML files and the event file
+# that the CI run uploaded.  A workflow_run workflow runs from the default
+# branch, so changes to this file take effect once they are on master.
+
+name: Test Results
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+
+permissions: {}
+
+jobs:
+  test-results:
+    name: Test Results
+    runs-on: ubuntu-24.04
+    if: github.event.workflow_run.conclusion == 'success' || github.event.workflow_run.conclusion == 'failure'
+    permissions:
+      checks: write          # create the check run
+      pull-requests: write   # comment on the pull request
+      actions: read          # download the CI run's artifacts
+    steps:
+      - name: Download event file
+        uses: actions/download-artifact@v8
+        with:
+          name: Event File
+          path: artifacts/event
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ github.token }}
+      - name: Download test results
+        uses: actions/download-artifact@v8
+        with:
+          pattern: Test Results *
+          path: artifacts/results
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ github.token }}
+      - name: Publish test results
+        uses: EnricoMi/publish-unit-test-result-action@v2
+        with:
+          commit: ${{ github.event.workflow_run.head_sha }}
+          event_file: artifacts/event/event.json
+          event_name: ${{ github.event.workflow_run.event }}
+          files: artifacts/results/**/*.xml
+          # The check run always carries the results; comment on the pull
+          # request only when tests fail (Codecov already comments on each).
+          comment_mode: failures

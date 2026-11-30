@@ -50,7 +50,7 @@ Full process:
         changelog.
     - [ ] Send the release to be evaluated
         ``git push``
-    - [ ] Verify CI on Azure  ([Azure](https://dev.azure.com/jpype-project/jpype/_build?definitionId=1))
+    - [ ] Verify CI on GitHub Actions  ([CI](https://github.com/jpype-project/jpype/actions/workflows/build.yml))
 - [ ] Build, test and publish the release (see `Release workflow`_ below)
     - [ ] On GitHub, Actions -> Release -> Run workflow: choose the branch
           ``releases/<version>`` and tick "publish".  Or

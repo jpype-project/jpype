@@ -1,7 +1,8 @@
 #!/bin/sh
 # Render the pending news fragments into doc/CHANGELOG.rst as an "unreleased"
 # section, so documentation built from a PR or from master shows them.  Used
-# by the Azure documentation job and by Read the Docs (.readthedocs.yml).
+# by the documentation job in .github/workflows/build.yml and by Read the
+# Docs (.readthedocs.yml).
 # --keep leaves the fragments in place; the edit is only meant for a CI
 # checkout and must not be committed.
 set -e

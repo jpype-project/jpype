@@ -1,0 +1,316 @@
+# JPype CI: build and test (port of the Azure pipeline .azure/build.yml).
+#
+# - Python comes from .github/actions/setup-python: actions/setup-python for
+#   current versions and pre-releases, uv for 3.8 and 3.9.
+# - Every platform tests the oldest and the newest supported Python; Linux
+#   also covers the versions in between.
+# - macOS coverage is limited to the oldest and newest supported Python/JDK
+#   versions, as most issues are platform-independent and our primary support
+#   is for Linux.  The oldest runs on Intel (macos-15-intel), the newest on
+#   Apple Silicon (macos-15).
+# - We only test against LTS JDK releases.
+# - Fast tests are enabled on macOS to avoid long build times, especially for
+#   tests with high overhead (e.g., leak checkers).
+# - Documentation is built only on Ubuntu, since documentation generation is
+#   OS-agnostic and only needs to be validated for HTML publication.
+
+name: CI
+
+on:
+  push:
+    branches: [master, "releases/**"]
+    paths:
+      - .github/workflows/build.yml
+      - .github/actions/**
+      - pyproject.toml
+      - CMakeLists.txt
+      - doc/**
+      - jpype/**
+      - native/**
+      - test/**
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A new push to a pull request cancels its older run, as on Azure.
+concurrency:
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # default cmake arguments
+  CMAKE_ARGS: >-
+    -DENABLE_BUILD_JAR=ON
+    -DBUILD_TEST_HARNESS=ON
+  # allow uv to install to sys Python dist.
+  UV_SYSTEM_PYTHON: "1"
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  # The JUnit results are published by test-results.yml, a workflow_run
+  # workflow with write access, so that pull requests from forks get them
+  # too.  It needs this run's event file next to the "Test Results (...)"
+  # artifacts.
+  event-file:
+    name: Event file
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Event File
+          path: ${{ github.event_path }}
+
+  deps:
+    name: Deps
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+      # The test jars, resolved once per change of ivy.xml; the test jobs
+      # restore them from the cache.
+      - uses: ./.github/actions/test-jars
+        with:
+          save: "true"
+
+  # The sdist as published (release.yml builds it the same way); the test
+  # legs install from it.
+  sdist:
+    name: Build sdist
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+      - uses: ./.github/actions/build-sdist
+      - uses: actions/upload-artifact@v7
+        with:
+          name: sdist
+          path: dist/*.tar.gz
+          if-no-files-found: error
+
+  documentation:
+    name: Documentation
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+      - uses: ./.github/actions/setup-python
+      - name: Install requirements
+        run: uv pip install -r test-requirements.txt -r doc/requirements.txt
+      # Render all news fragments, including this PR's, into doc/CHANGELOG.rst
+      # as an "unreleased" section, so the documentation artifact shows them
+      # and the -W build below fails on a fragment with broken RST.
+      - name: Render news fragments into the changelog
+        run: |
+          uv pip install pip
+          sh doc/render-unreleased-changelog.sh
+      - name: Check documentation
+        run: python -m sphinx -T -b html -d _build/doctrees-readthedocs -D language=en -W doc build/html
+      - uses: actions/upload-artifact@v7
+        with:
+          name: documentation
+          path: build/html
+
+  coverage:
+    name: Coverage
+    needs: deps
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      id-token: write  # Codecov upload (OIDC)
+    # A hung test must not hold the run for the default 6 h.
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v6
+      - uses: ./.github/actions/setup-python
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "11"
+      - uses: ./.github/actions/test-jars
+      - name: Install requirements
+        run: uv pip install gcovr pytest-cov -r test-requirements.txt numpy
+      - name: Build
+        run: pip install -e . --config-setting cmake.args="-DENABLE_COVERAGE=ON" -vv
+      - name: Build java tests
+        run: ant -f test
+      - name: Test
+        run: python -m pytest -v -s test/jpypetest --junit-xml=test_coverage.xml --cov=jpype --cov-report=xml:coverage_py.xml --classpath="native/build/classes" --jacoco --checkjni
+      - name: Report
+        run: |
+          gcovr -r . --xml -o coverage.xml --exclude-unreachable-branches --exclude-throw-branches  --gcov-ignore-parse-errors=negative_hits.warn
+          java -jar lib/org.jacoco.cli-0.8.5-nodeps.jar report build/coverage/jacoco.exec --classfiles native/build/classes --xml coverage_java.xml --sourcefiles native/jpype_module/src/main/java
+      # The uploads never fail the job: a Codecov outage must not turn a green
+      # build red.  Authenticated with OIDC (no token secret needed); fork pull
+      # requests upload tokenless.  The CLI's default plugins are disabled
+      # (noop): the pycoverage plugin would regenerate coverage.xml and
+      # thereby overwrite the gcovr report of the C++ sources with Python
+      # coverage.
+      - name: Upload coverage to Codecov
+        uses: codecov/codecov-action@v5
+        continue-on-error: true
+        with:
+          report_type: coverage
+          files: coverage.xml,coverage_py.xml,coverage_java.xml
+          flags: coverage
+          disable_search: true
+          plugins: noop
+          use_oidc: ${{ !github.event.pull_request.head.repo.fork }}
+      - name: Upload test results to Codecov
+        if: ${{ !cancelled() }}
+        uses: codecov/codecov-action@v5
+        continue-on-error: true
+        with:
+          report_type: test_results
+          files: test_coverage.xml
+          flags: coverage
+          disable_search: true
+          plugins: noop
+          use_oidc: ${{ !github.event.pull_request.head.repo.fork }}
+      - name: Upload test results
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: Test Results (coverage)
+          path: test_coverage.xml
+          if-no-files-found: ignore
+
+  tracing:
+    name: Tracing
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+      - uses: ./.github/actions/setup-python
+      - name: Build with tracing
+        run: uv pip install -v -e . -C cmake.args="-DENABLE_TRACING=ON"
+
+  test:
+    name: Test ${{ matrix.name }}
+    needs: [deps, sdist]
+    permissions:
+      contents: read
+      id-token: write  # Codecov upload (OIDC)
+    runs-on: ${{ matrix.os || 'ubuntu-24.04' }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Linux
+          - {name: linux_py38_jdk11, python: "3.8", jdk: "11"}
+          - {name: linux_py39_jdk11, python: "3.9", jdk: "11"}
+          - {name: linux_py310_jdk17, python: "3.10", jdk: "17"}
+          - {name: linux_py311_jdk17, python: "3.11", jdk: "17"}
+          - {name: linux_py312_jdk17, python: "3.12", jdk: "17"}
+          - {name: linux_py312_jdk17_no_numpy, python: "3.12", jdk: "17", skip_numpy: true}
+          - {name: linux_py313_jdk17, python: "3.13", jdk: "17"}
+          - {name: linux_py314_jdk11, python: "3.14", jdk: "11"}
+          - {name: linux_py313_jdk25, python: "3.13", jdk: "25"}
+          - {name: linux_py315_jdk25, python: "3.15", jdk: "25"}
+          # Windows
+          - {name: windows_py38_jdk11, os: windows-2022, python: "3.8", jdk: "11"}
+          - {name: windows_py311_jdk17, os: windows-2022, python: "3.11", jdk: "17"}
+          - {name: windows_py312_jdk21, os: windows-2022, python: "3.12", jdk: "21"}
+          - {name: windows_py315_jdk25, os: windows-2022, python: "3.15", jdk: "25"}
+          # macOS
+          - {name: mac_py38_jdk11, os: macos-15-intel, python: "3.8", jdk: "11", fast: true}
+          - {name: mac_py315_jdk25, os: macos-15, arch: arm64, python: "3.15", jdk: "25", fast: true}
+    env:
+      # Codecov flags as on Azure ($(Agent.OS)), so the flag history continues.
+      CODECOV_FLAG: ${{ matrix.os == 'windows-2022' && 'Windows_NT' || startsWith(matrix.os, 'macos') && 'Darwin' || 'Linux' }}-py${{ matrix.python }}-jdk${{ matrix.jdk }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: ./.github/actions/setup-python
+        with:
+          version: ${{ matrix.python }}
+          architecture: ${{ matrix.arch || 'x64' }}
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: ${{ matrix.jdk }}
+      - uses: ./.github/actions/test-jars
+      - uses: actions/download-artifact@v8
+        with:
+          name: sdist
+          path: dist
+      # As users install it: CMake takes org.jpype.jar from the sdist instead
+      # of building it (CMAKE_ARGS of the workflow is for the builds from git,
+      # Coverage and Tracing).
+      - name: Build/install/check module
+        env:
+          CMAKE_ARGS: ""
+        run: |
+          python -c "import glob, subprocess, sys; subprocess.check_call([sys.executable, '-m', 'uv', 'pip', 'install', '-v', glob.glob('dist/*.tar.gz')[0]])"
+          cd ..
+          python -c "import jpype"
+      # Without numpy (and anything that hard-depends on it, e.g. pandas) on
+      # the skip_numpy leg, so it actually exercises jpype's numpy-optional
+      # code paths.
+      - name: Install test requirements
+        env:
+          SKIP_NUMPY: ${{ matrix.skip_numpy && 'true' || 'false' }}
+        run: |
+          if [ "$SKIP_NUMPY" == "true" ]; then
+            grep -vE "^(numpy|pandas)$" test-requirements.txt > test-requirements-no-numpy.txt
+            uv pip install -r test-requirements-no-numpy.txt
+          else
+            uv pip install -r test-requirements.txt
+          fi
+      # building the harness from a source dist via cmake does work!
+      - name: Build test harness
+        run: ant -f test/build.xml
+
+      - name: Setup Linux core dumps
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update && sudo apt-get install -y gdb
+          echo "core.%e.%p" | sudo tee /proc/sys/kernel/core_pattern
+      # cd to test first, so avoid to import jpype from the project working dir.
+      - name: Test JDK ${{ matrix.jdk }} and Python ${{ matrix.python }}
+        if: ${{ !matrix.fast }}
+        run: |
+          [ "$RUNNER_OS" = "Linux" ] && ulimit -c unlimited
+          cd test
+          python -m pytest -v --junit-xml=test.xml jpypetest --checkjni -n2 --dist loadfile
+      - name: Test JDK ${{ matrix.jdk }} and Python ${{ matrix.python }} (fast)
+        if: ${{ matrix.fast }}
+        run: |
+          [ "$RUNNER_OS" = "Linux" ] && ulimit -c unlimited
+          cd test
+          python -m pytest -v --junit-xml=test.xml jpypetest --checkjni --fast
+      - name: Linux post-mortem debug
+        if: failure() && runner.os == 'Linux'
+        run: |
+          CORE_FILE=$(ls test/core.* core.* 2>/dev/null | head -n 1)
+          if [ -n "$CORE_FILE" ]; then
+            echo "::error::Linux Crash Detected! Extracted Stacktrace:"
+            gdb -batch -ex "thread apply all bt" "$(which python)" "$CORE_FILE"
+          fi
+
+      # presence of jpype/ seems to confuse entry_points so `cd` elsewhere
+      - name: Test PyInstaller result
+        if: runner.os == 'Linux' && matrix.python == '3.10'
+        run: |
+          mkdir empty
+          cd empty
+          python -m PyInstaller.utils.run_tests --include_only jpype._pyinstaller.
+
+      - name: Upload test results to Codecov
+        if: ${{ !cancelled() }}
+        uses: codecov/codecov-action@v5
+        continue-on-error: true
+        with:
+          report_type: test_results
+          files: test/test.xml
+          flags: ${{ env.CODECOV_FLAG }}
+          disable_search: true
+          plugins: noop
+          use_oidc: ${{ !github.event.pull_request.head.repo.fork }}
+      - name: Upload test results
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: Test Results (${{ matrix.name }})
+          path: test/test*.xml
+          if-no-files-found: ignore
