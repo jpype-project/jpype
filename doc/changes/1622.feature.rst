@@ -1,0 +1,3 @@
+The ``_jpype`` extension module now ships type stubs (the ``_jpype-stubs``
+package), so type checkers see the argument types its functions and classes
+accept.  ``JArray(JInt)(5)`` and ``JInt[5]`` now type-check.
