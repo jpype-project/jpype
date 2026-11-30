@@ -1,1 +1,1 @@
-The test CI moved from Azure Pipelines to GitHub Actions (``.github/workflows/build.yml``), with the same jobs and test matrix.  The macOS leg for the newest Python now runs on Apple Silicon.
+The test CI moved from Azure Pipelines to GitHub Actions (``.github/workflows/build.yml``), with the same jobs and test matrix.  The macOS leg for the newest Python now runs on Apple Silicon.  The JUnit results of every test leg are published as a "Test Results" check, also for pull requests from forks (``.github/workflows/test-results.yml``).

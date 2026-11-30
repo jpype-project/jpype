@@ -57,6 +57,19 @@ defaults:
     shell: bash
 
 jobs:
+  # The JUnit results are published by test-results.yml, a workflow_run
+  # workflow with write access, so that pull requests from forks get them
+  # too.  It needs this run's event file next to the "Test Results (...)"
+  # artifacts.
+  event-file:
+    name: Event file
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Event File
+          path: ${{ github.event_path }}
+
   deps:
     name: Deps
     runs-on: ubuntu-24.04
@@ -160,6 +173,13 @@ jobs:
           disable_search: true
           plugins: noop
           use_oidc: ${{ !github.event.pull_request.head.repo.fork }}
+      - name: Upload test results
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: Test Results (coverage)
+          path: test_coverage.xml
+          if-no-files-found: ignore
 
   tracing:
     name: Tracing
@@ -315,3 +335,10 @@ jobs:
           disable_search: true
           plugins: noop
           use_oidc: ${{ !github.event.pull_request.head.repo.fork }}
+      - name: Upload test results
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: Test Results (${{ matrix.name }})
+          path: test/test*.xml
+          if-no-files-found: ignore
