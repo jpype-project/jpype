@@ -1,0 +1,1 @@
+The test suite now uses sqlite-jdbc 3.54.1.0 (was 3.27.2.1), which has native libraries for macOS arm64 and musl, so the sqlite and DB-API 2 tests also run on those wheels.
