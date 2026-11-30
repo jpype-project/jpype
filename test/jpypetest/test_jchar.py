@@ -215,6 +215,9 @@ class JCharTestCase(common.JPypeTestCase):
         self.assertEqual(200 % self.nc, 200 % 66)
         self.assertEqual(self.nc % 2.5, 66 % 2.5)
         self.assertEqual(self.nc % JChar('A'), 66 % 65)
+        # A str on the left is still string formatting.
+        self.assertEqual("%s" % self.nc, "B")
+        self.assertEqual("<%s|%r>" % (self.nc, self.nc), "<B|'B'>")
 
     def testPass(self):
         fixture = jpype.JClass('jpype.common.Fixture')()
@@ -331,6 +334,7 @@ class JCharBoxedTestCase(common.JPypeTestCase):
     def testMod(self):
         self.assertEqual(self.nc % 5, 66 % 5)
         self.assertEqual(200 % self.nc, 200 % 66)
+        self.assertEqual("%s" % self.nc, "B")
 
     def testInv(self):
         self.assertEqual(~self.nc, ~66)
@@ -475,6 +479,7 @@ class JCharBoxedNullTestCase(common.JPypeTestCase):
             self.nc % 1
         with self.assertRaises(TypeError):
             1 % self.nc
+        self.assertEqual("%s" % self.nc, "None")
 
     def testInv(self):
         with self.assertRaises(TypeError):

@@ -396,6 +396,9 @@ PyObject* PyJPClass_FromSpecWithBases(PyType_Spec *spec, PyObject *bases, Py_ssi
 			case Py_nb_divmod:
 				heap->as_number.nb_divmod = (binaryfunc) slot->pfunc;
 				break;
+			case Py_nb_remainder:
+				heap->as_number.nb_remainder = (binaryfunc) slot->pfunc;
+				break;
 			case Py_tp_getset:
 				type->tp_getset = (PyGetSetDef*) slot->pfunc;
 				break;

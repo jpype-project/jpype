@@ -526,6 +526,10 @@ static  PyObject *PyJPChar_floordiv(PyObject *first, PyObject *second)
 static  PyObject *PyJPChar_mod(PyObject *first, PyObject *second)
 {
 	JP_PY_TRY("PyJPChar_mod");
+	// JChar is a str subclass, so for "%s" % c CPython tries this slot
+	// before str's.  Leave string formatting to str.
+	if (charOperandClass(first) == nullptr && PyUnicode_Check(first))
+		Py_RETURN_NOTIMPLEMENTED;
 	return apply(first, second, PyNumber_Remainder);
 	JP_PY_CATCH(nullptr);  // GCOVR_EXCL_LINE
 }
