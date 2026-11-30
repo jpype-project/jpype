@@ -1,0 +1,4 @@
+``%`` on a :obj:`jpype.JChar` (and a boxed ``java.lang.Character``) is now
+integer remainder, as in Java, like ``//`` and ``divmod()`` already were.
+It used to fall through to ``str`` formatting, so ``JChar('f') % 3`` raised
+:obj:`TypeError`.

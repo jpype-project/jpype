@@ -208,6 +208,14 @@ class JCharTestCase(common.JPypeTestCase):
         self.assertEqual(self.nc ^ 1, 66 ^ 1)
         self.assertIsInstance(self.nc ^ 1, int)
 
+    def testMod(self):
+        # Integral, as in Java; not str formatting.
+        self.assertEqual(self.nc % 5, 66 % 5)
+        self.assertIsInstance(self.nc % 5, int)
+        self.assertEqual(200 % self.nc, 200 % 66)
+        self.assertEqual(self.nc % 2.5, 66 % 2.5)
+        self.assertEqual(self.nc % JChar('A'), 66 % 65)
+
     def testPass(self):
         fixture = jpype.JClass('jpype.common.Fixture')()
         self.assertEqual(type(fixture.callChar(self.nc)), JChar)
@@ -319,6 +327,10 @@ class JCharBoxedTestCase(common.JPypeTestCase):
     def testDivMod(self):
         self.assertEqual(divmod(self.nc, 3), divmod(66, 3))
         self.assertEqual(divmod(3, self.nc), divmod(3, 66))
+
+    def testMod(self):
+        self.assertEqual(self.nc % 5, 66 % 5)
+        self.assertEqual(200 % self.nc, 200 % 66)
 
     def testInv(self):
         self.assertEqual(~self.nc, ~66)
@@ -458,6 +470,12 @@ class JCharBoxedNullTestCase(common.JPypeTestCase):
         with self.assertRaises(TypeError):
             divmod(1, self.nc)
 
+    def testMod(self):
+        with self.assertRaises(TypeError):
+            self.nc % 1
+        with self.assertRaises(TypeError):
+            1 % self.nc
+
     def testInv(self):
         with self.assertRaises(TypeError):
             ~self.nc
@@ -541,7 +559,8 @@ class JCharTestCase_2(common.JPypeTestCase):
             "java.lang.Integer", "java.lang.Long", "java.lang.Double",
             "java.lang.Boolean")]
         ops = (lambda a, b: a + b, lambda a, b: a - b, lambda a, b: a * b,
-               lambda a, b: a // b, divmod, lambda a, b: a & b,
+               lambda a, b: a // b, divmod, lambda a, b: a % b,
+               lambda a, b: a & b,
                lambda a, b: a | b, lambda a, b: a ^ b,
                lambda a, b: a << b, lambda a, b: a >> b)
         for null in nulls:
