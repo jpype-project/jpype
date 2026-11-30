@@ -1,0 +1,17 @@
+# Variant config for the CI build (linux-64 only), taken from the current
+# conda-forge pinning. CI builds a single variant: the newest Python.
+# Bump these together with conda-forge-pinning.
+python:
+  - 3.14.* *_cp314
+c_compiler:
+  - gcc
+c_compiler_version:
+  - 15
+cxx_compiler:
+  - gxx
+cxx_compiler_version:
+  - 15
+c_stdlib:
+  - sysroot
+c_stdlib_version:
+  - 2.17
