@@ -13,6 +13,11 @@
 #   tests with high overhead (e.g., leak checkers).
 # - Documentation is built only on Ubuntu, since documentation generation is
 #   OS-agnostic and only needs to be validated for HTML publication.
+# - A leg with option_sets runs the suite again once per set of JVM startup
+#   settings (the --interrupt and --jvm-arg options of test/jpypetest/
+#   conftest.py), to catch behaviour that only shows under them.  The sets
+#   are ';'-separated.  The Python 3.11 legs carry them: before 3.12 CPython
+#   keeps pending errors unnormalized, where #1612 hid.
 
 name: CI
 
@@ -181,7 +186,7 @@ jobs:
           - {name: linux_py38_jdk11, python: "3.8", jdk: "11"}
           - {name: linux_py39_jdk11, python: "3.9", jdk: "11"}
           - {name: linux_py310_jdk17, python: "3.10", jdk: "17"}
-          - {name: linux_py311_jdk17, python: "3.11", jdk: "17"}
+          - {name: linux_py311_jdk17, python: "3.11", jdk: "17", option_sets: "--interrupt=false;--jvm-arg=-Xrs;--jvm-arg=-Xint"}
           - {name: linux_py312_jdk17, python: "3.12", jdk: "17"}
           - {name: linux_py312_jdk17_no_numpy, python: "3.12", jdk: "17", skip_numpy: true}
           - {name: linux_py313_jdk17, python: "3.13", jdk: "17"}
@@ -190,7 +195,7 @@ jobs:
           - {name: linux_py315_jdk25, python: "3.15", jdk: "25"}
           # Windows
           - {name: windows_py38_jdk11, os: windows-2022, python: "3.8", jdk: "11"}
-          - {name: windows_py311_jdk17, os: windows-2022, python: "3.11", jdk: "17"}
+          - {name: windows_py311_jdk17, os: windows-2022, python: "3.11", jdk: "17", option_sets: "--interrupt=false;--jvm-arg=-Xrs;--jvm-arg=-Xint"}
           - {name: windows_py312_jdk21, os: windows-2022, python: "3.12", jdk: "21"}
           - {name: windows_py315_jdk25, os: windows-2022, python: "3.15", jdk: "25"}
           # macOS
@@ -259,6 +264,29 @@ jobs:
           [ "$RUNNER_OS" = "Linux" ] && ulimit -c unlimited
           cd test
           python -m pytest -v --junit-xml=test.xml jpypetest --checkjni --fast
+      # One more pass per set of startup settings; every set runs even after
+      # one fails, so the log shows which settings break what.
+      - name: Test with other JVM startup settings
+        if: ${{ matrix.option_sets }}
+        env:
+          OPTION_SETS: ${{ matrix.option_sets }}
+        run: |
+          [ "$RUNNER_OS" = "Linux" ] && ulimit -c unlimited
+          cd test
+          status=0
+          i=0
+          IFS=';' read -ra sets <<< "$OPTION_SETS"
+          for set in "${sets[@]}"; do
+            i=$((i + 1))
+            echo "::group::pytest $set"
+            # $set is unquoted on purpose: a set may hold several options.
+            if ! python -m pytest -v --junit-xml=test-options-$i.xml jpypetest --checkjni -n2 --dist loadfile $set; then
+              echo "::error::Test suite failed with JVM startup settings: $set"
+              status=1
+            fi
+            echo "::endgroup::"
+          done
+          exit $status
       - name: Linux post-mortem debug
         if: failure() && runner.os == 'Linux'
         run: |
