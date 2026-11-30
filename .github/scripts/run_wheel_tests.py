@@ -92,6 +92,20 @@ def have_jars():
     return any(p.name != "ivy.jar" for p in lib.glob("*.jar"))
 
 
+# The jars from the CI cache, restored on the host by release.yml.  In a
+# Linux build container the host's file system is mounted at /host.
+cached = os.environ.get("JPYPE_TEST_JARS")
+if cached and not have_jars():
+    for d in (pathlib.Path(cached), pathlib.Path("/host" + cached)):
+        jars = [p for p in d.glob("*.jar") if not p.name.startswith("ivy-")]
+        if jars:
+            lib.mkdir(exist_ok=True)
+            for p in jars:
+                shutil.copy(p, lib)
+            print(f"test jars from the CI cache: {len(jars)} in {d}", flush=True)
+            break
+
+
 # Maven Central is the one network dependency of the tests; retry a hiccup.
 if not have_jars():
     lib.mkdir(exist_ok=True)
