@@ -147,12 +147,38 @@ class MonitorTestCase(common.JPypeTestCase):
         with self.assertRaises(RuntimeError):
             monitor.__exit__(None, None, None)
 
-    def testFailedReinit(self):
-        monitor = jpype.synchronized(JClass("java.lang.Object")())
+    def testReinitRefused(self):
+        # Replacing the monitor would free it under a thread blocked in
+        # __enter__, so a second __init__ raises and the first one stays.
+        obj = JClass("java.lang.Object")()
+        monitor = jpype.synchronized(obj)
+        with self.assertRaises(RuntimeError):
+            monitor.__init__(JClass("java.lang.Object")())
+        with self.assertRaises(RuntimeError):
+            monitor.__init__(None)
+        with monitor:
+            self.assertTrue(JClass("java.lang.Thread").holdsLock(obj))
+        self.assertFalse(JClass("java.lang.Thread").holdsLock(obj))
+
+    def testReinitInsideWithKeepsLockReleasable(self):
+        obj = JClass("java.lang.Object")()
+        monitor = jpype.synchronized(obj)
+        with monitor:
+            with self.assertRaises(RuntimeError):
+                monitor.__init__(JClass("java.lang.Object")())
+        self.assertFalse(JClass("java.lang.Thread").holdsLock(obj))
+
+    def testFailedInitLeavesUninitialized(self):
+        monitor = _jpype._JMonitor.__new__(_jpype._JMonitor)
         with self.assertRaises(TypeError):
             monitor.__init__(None)
         with self.assertRaises(RuntimeError):
             monitor.__enter__()
+        # A failed init may be retried.
+        obj = JClass("java.lang.Object")()
+        monitor.__init__(obj)
+        with monitor:
+            self.assertTrue(JClass("java.lang.Thread").holdsLock(obj))
 
     def testStillWorks(self):
         obj = JClass("java.lang.Object")()

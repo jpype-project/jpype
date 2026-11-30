@@ -17,6 +17,7 @@
 #include "pyjp.h"
 #include "jp_monitor.h"
 #include "jp_stringtype.h"
+#include <atomic>
 
 #ifdef __cplusplus
 extern "C"
@@ -26,15 +27,20 @@ extern "C"
 struct PyJPMonitor
 {
 	PyObject_HEAD
-	JPMonitor *m_Monitor;
+	// Set once by __init__ and never changed until dealloc.  enter() releases
+	// the GIL while it blocks, so the object must stay valid for as long as
+	// the Python object lives; replacing it would free it under a waiter.
+	std::atomic<JPMonitor*> m_Monitor;
 } ;
 
 static int PyJPMonitor_init(PyJPMonitor *self, PyObject *args)
 {
 	JP_PY_TRY("PyJPMonitor_init");
-	// A repeated __init__ must not leak (or lose) the monitor it replaces.
-	delete self->m_Monitor;
-	self->m_Monitor = nullptr;
+	if (self->m_Monitor.load() != nullptr)
+	{
+		PyErr_SetString(PyExc_RuntimeError, "monitor is already initialized");
+		return -1;
+	}
 	JPContext *context = PyJPModule_getContext();
 	JPJavaFrame frame = JPJavaFrame::outer();
 
@@ -69,7 +75,15 @@ static int PyJPMonitor_init(PyJPMonitor *self, PyObject *args)
 		return -1;
 	}
 
-	self->m_Monitor = new JPMonitor(jval1);
+	auto *monitor = new JPMonitor(jval1);
+	JPMonitor *expected = nullptr;
+	if (!self->m_Monitor.compare_exchange_strong(expected, monitor))
+	{
+		// Another thread initialized it first.
+		delete monitor;
+		PyErr_SetString(PyExc_RuntimeError, "monitor is already initialized");
+		return -1;
+	}
 	return 0;
 	JP_PY_CATCH(-1);
 }
@@ -77,7 +91,7 @@ static int PyJPMonitor_init(PyJPMonitor *self, PyObject *args)
 static void PyJPMonitor_dealloc(PyJPMonitor *self)
 {
 	JP_PY_TRY("PyJPMonitor_dealloc");
-	delete self->m_Monitor;
+	delete self->m_Monitor.load();
 	Py_TYPE(self)->tp_free(self);
 	JP_PY_CATCH(); // GCOVR_EXCL_LINE
 }
@@ -93,12 +107,13 @@ static PyObject *PyJPMonitor_enter(PyJPMonitor *self, PyObject *args)
 {
 	JP_PY_TRY("PyJPMonitor_enter");
 	JPJavaFrame frame = JPJavaFrame::outer();
-	if (self->m_Monitor == nullptr)
+	JPMonitor *monitor = self->m_Monitor.load();
+	if (monitor == nullptr)
 	{
 		PyErr_SetString(PyExc_RuntimeError, "monitor is not initialized");
 		return nullptr;
 	}
-	self->m_Monitor->enter();
+	monitor->enter();
 	Py_RETURN_NONE;
 	JP_PY_CATCH(nullptr);
 }
@@ -107,12 +122,13 @@ static PyObject *PyJPMonitor_exit(PyJPMonitor *self, PyObject *args)
 {
 	JP_PY_TRY("PyJPMonitor_exit");
 	JPJavaFrame frame = JPJavaFrame::outer();
-	if (self->m_Monitor == nullptr)
+	JPMonitor *monitor = self->m_Monitor.load();
+	if (monitor == nullptr)
 	{
 		PyErr_SetString(PyExc_RuntimeError, "monitor is not initialized");
 		return nullptr;
 	}
-	self->m_Monitor->exit();
+	monitor->exit();
 	Py_RETURN_NONE;
 	JP_PY_CATCH(nullptr);
 }
