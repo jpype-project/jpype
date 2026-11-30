@@ -103,7 +103,7 @@ class JClass(_jpype._JClass, metaclass=JClassMeta):
         return JClass("java.lang.Class")[index]
 
 
-class JInterface(_jpype._JObject, internal=True):  # type: ignore[call-arg]
+class JInterface(_jpype._JObject, internal=True):
     """A meta class for all Java Interfaces.
 
     ``JInterface`` is serves as the base class for any Java class that is
