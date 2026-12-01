@@ -1,0 +1,48 @@
+# The jars the tests need (ivy.xml) in lib/, from the cache the deps job of
+# build.yml fills (port of .azure/scripts/ivy.yml and deps.yml).  On a miss
+# they are resolved from Maven Central.  Needs java on PATH.
+#
+# The cache is cross-OS (written on Linux, read on Windows and macOS too).
+# Caches written on master are visible to all branches and pull requests;
+# release.yml restores the same key for the wheel tests.
+name: Test jars
+description: Restore or resolve the test jars of ivy.xml into lib/
+inputs:
+  save:
+    description: Save the cache after resolving (the deps job only)
+    default: "false"
+runs:
+  using: composite
+  steps:
+    - uses: actions/cache/restore@v5
+      id: restore
+      with:
+        path: lib
+        key: ivy-${{ hashFiles('ivy.xml') }}
+        enableCrossOsArchive: true
+    - name: Resolve
+      if: steps.restore.outputs.cache-hit != 'true'
+      shell: bash
+      # Maven Central is the one network dependency of the tests; retry a
+      # hiccup, as run_wheel_tests.py does.
+      run: |
+        mkdir -p lib
+        for attempt in 1 2 3; do
+          if [ -f lib/ivy-2.5.3.jar ] || curl -fsSL -o lib/ivy.part \
+              "https://repo1.maven.org/maven2/org/apache/ivy/ivy/2.5.3/ivy-2.5.3.jar" &&
+              mv lib/ivy.part lib/ivy-2.5.3.jar; then
+            java -jar lib/ivy-2.5.3.jar -ivy ivy.xml -retrieve 'lib/[artifact]-[revision](-[classifier]).[ext]' &&
+              ls lib | grep -v '^ivy-' | grep -q '\.jar$' && exit 0
+          fi
+          [ "$attempt" = 3 ] && break
+          echo "fetching the test jars failed, retrying in 30 s"
+          sleep 30
+        done
+        echo "::error::fetching the test jars with ivy failed"
+        exit 1
+    - uses: actions/cache/save@v5
+      if: inputs.save == 'true' && steps.restore.outputs.cache-hit != 'true'
+      with:
+        path: lib
+        key: ivy-${{ hashFiles('ivy.xml') }}
+        enableCrossOsArchive: true
