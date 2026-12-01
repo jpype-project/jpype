@@ -48,6 +48,7 @@ def jvm_session(request):
     import _jpype
     from pathlib import Path
     import logging
+    import os
     import warnings
     #import faulthandler
 
@@ -89,8 +90,10 @@ def jvm_session(request):
         assert lib_dir.exists()
         jar = (lib_dir / "org.jacoco.agent-0.8.5-runtime.jar").absolute()
         assert jar.exists()
-        args.append(
-            f"-javaagent:{jar}=destfile=build/coverage/jacoco.exec,includes=org.jpype.*")
+        destfile = Path("build/coverage/jacoco.exec").absolute()
+        jacoco_agent = (f"-javaagent:{jar}=destfile={destfile},"
+                        "append=true,includes=org.jpype.*")
+        args.append(jacoco_agent)
         warnings.warn("using JaCoCo")
 
     jpype.addClassPath(root / "../../lib/*")  # jars downloaded by ivy to root lib directory.
@@ -100,3 +103,13 @@ def jvm_session(request):
     _jpype.enableStacktraces(True)
     jpype.startJVM(jvm_path, *args,
                    convertStrings=convertStrings)
+    if jacoco:
+        # JaCoCo writes its data from a shutdown hook that races JPype's own
+        # shutdown, so write it again once JPype's shutdown has finished.
+        jpype.JClass("org.jpype.JPypeContext").getInstance()._addPost(
+            jpype.JClass("jpype.coverage.JacocoDump")())
+        # Tests that start their own JVM in a subprocess (signals, shutdown,
+        # startup options) inherit the agent through the environment.  It is
+        # set only now so this JVM does not load the agent twice.
+        os.environ["JAVA_TOOL_OPTIONS"] = (
+            os.environ.get("JAVA_TOOL_OPTIONS", "") + f" {jacoco_agent}").strip()
