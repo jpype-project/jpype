@@ -296,7 +296,8 @@ public interface Backend
   // Create an empty Python `set`.
   PySet set();
 
-  // Set an attribute on a Python object and return the updated object.
+  // Set an attribute on a Python object and return its previous value (None
+  // when the attribute was absent).
   PyObject setattrReturn(PyObject obj, Object attrName, Object value);
 
   // Set an attribute on a Python object.

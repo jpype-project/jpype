@@ -38,10 +38,9 @@ import org.jpype.annotation.Exported;
 /**
  * Static helpers for multi-dimensional primitive array transfer, called
  * exclusively from C++ (see JPJavaFrame::collectRectangular/assemble/
- * fillMultiArrayFromBuffer/collectMultiArrayToBuffer). Split out of
- * JPypeContext so this can be looked up and invoked as plain static
- * methods (GetStaticMethodID) instead of round-tripping through the
- * context instance.
+ * fillMultiArrayFromBuffer/collectMultiArrayToBuffer). These are plain
+ * static methods (GetStaticMethodID) so native code does not need a
+ * context instance to invoke them.
  */
 class Support
 {
@@ -52,11 +51,7 @@ class Support
 
   /**
    * The directory containing the jar (or class directory) c was loaded
-   * from. Restored from the pre-merge Support.java (was silently dropped
-   * during the array-transfer-phase3/reverse reconciliation - its own
-   * test, SupportNGTest, still referenced it) - not currently called from
-   * C++, but a small self-contained utility worth keeping alongside its
-   * test rather than deleting the test.
+   * from.
    */
   @Exported
   public static Path getJarPath(Class<?> c)
@@ -199,11 +194,9 @@ class Support
   // a *single* JNI entry into one of these methods, after which
   // everything is plain Java: bulk java.nio typed-buffer reads/writes
   // (IntBuffer.get/put etc.) against a caller-supplied direct buffer, no
-  // further JNI calls at all. Validated by the 3.3b/3.4 experiments
-  // (DeepBench.java's fillBuffer*/collectBuffer* prototypes, now
-  // superseded by these) -- serial wins unconditionally over the old
-  // per-leaf approach; parallel (IntStream.parallel()) only pays off
-  // above roughly 1e6-1e7 total elements. That decision is made here, in
+  // further JNI calls at all. Measured serial performance beats the
+  // per-leaf approach unconditionally; parallel (IntStream.parallel())
+  // only pays off above roughly 1e6-1e7 total elements. That decision is made here, in
   // Java (leafRange() below), not by the C++ caller -- C++ has no better
   // way to reason about IntStream/ForkJoinPool dispatch cost than Java
   // does, and total element count is already known on this side once the
@@ -216,15 +209,14 @@ class Support
   // -- as here -- this method sets `.order(nativeOrder())` on its own
   // view before reading/writing, since a fresh direct buffer (JNI
   // NewDirectByteBuffer) always defaults to big-endian regardless of
-  // platform (a real bug caught during the 3.4 experiment's sanity
-  // check, not just defensive boilerplate).
+  // platform.
   //
   // There is no BooleanBuffer in java.nio -- boolean is the one type
   // handled as a manual per-element byte loop instead of a bulk typed
   // get/put, still with no JNI/reflection per element or per leaf.
 
-  // Deliberately conservative -- the 3.3b/3.4 experiments found the real
-  // crossover ranges from ~1e6 (push) to ~1e7 (pull) elements depending on
+  // Deliberately conservative -- measurements put the real crossover in
+  // the range from ~1e6 (push) to ~1e7 (pull) elements depending on
   // per-leaf task size, not just total count, so a single shared
   // threshold errs toward "not worth it yet" rather than risking the far
   // worse case (measured up to ~35x slower) of dispatching parallel work
@@ -1168,9 +1160,7 @@ class Support
   // (fillFlatFromIntSrc/fillFlatFromFloatSrc, called with destStart=0,
   // destStep=1 against a just-created array) and the write-into-an-existing
   // -array path (fillFlatFromIntSrcInto/fillFlatFromFloatSrcInto). Named
-  // and separated out rather than left as inline case bodies repeated in
-  // both callers -- same loop shape, same cast, previously duplicated once
-  // per orchestrator.
+  // and separated out so both callers share the same loop and cast.
 
   private static void writeBooleansFromLongs(long[] vals, boolean[] dest, int destStart, int destStep)
   {
@@ -2329,10 +2319,7 @@ class Support
     }
   }
 
-  // --- Ported from the old JPypeContext singleton -- these have no
-  // array-transfer overlap with the methods above, just relocated here
-  // as part of retiring JPypeContext's per-process singleton in favor of
-  // NativeContext's per-context instance. ---
+  // --- Helpers called from native code. ---
 
   @Exported
   public static long getExcClass(Throwable th)

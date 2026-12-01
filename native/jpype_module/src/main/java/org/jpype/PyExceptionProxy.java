@@ -7,10 +7,7 @@ package org.jpype;
 public class PyExceptionProxy extends RuntimeException
 {
 
-  // public: read from org.jpype.internal.Support (a different package),
-  // which took over getExcClass/getExcValue/createException when the
-  // JPypeContext singleton that used to hold them (same package as this
-  // class) was retired in favor of NativeContext.
+  // public: read from org.jpype.internal.Support (a different package).
   public long cls;
   public long value;
 

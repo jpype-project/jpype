@@ -11,7 +11,6 @@ import python.lang.PyKwArgs;
 public class ProxyInstance implements InvocationHandler
 {
 
-//  static final TypeManager manager = JPypeContext.getInstance().getTypeManager();
   private final ProxyType type;
   final long instance; // JPProxy*
 
@@ -87,15 +86,13 @@ public class ProxyInstance implements InvocationHandler
     }
 
     // Resolve method parameter and return types
-    // The type resolution logic remains, but uses the shared context
     Object result = hostInvoke(md.name, instance, md.returnType, scratch, flat, posCount, kwCount);
 
     if (result != scratch)
       return result;
 
-    // FIXME in Java 16 they made it possible to call Default, once we abandon 9 we can safely run it.
-    //    return InvocationHandler.invokeDefault(proxy, method, args);
-    // Handle default methods in interfaces
+    // Handle default methods in interfaces.  InvocationHandler.invokeDefault
+    // (Java 16+) can replace this once older Java versions are dropped.
     if (md.defaultHandler != null)
       return md.defaultHandler.bindTo(proxy).invokeWithArguments(args);
 

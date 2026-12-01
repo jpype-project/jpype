@@ -47,7 +47,7 @@ import python.lang.PyBuiltIn;
  * C++ portion to be cleaned up properly when the JVM is shutdown or
  * disconnected.
  * <p>
- * As the JPypeContext can't be tested directly from Java code, it will need to
+ * As the NativeContext can't be tested directly from Java code, it will need to
  * be kept light.
  * <p>
  * Our goal is to remove as much direct contact methods as possible from the C++
@@ -58,7 +58,7 @@ import python.lang.PyBuiltIn;
 public class NativeContext
 {
 
-  final static Logger LOGGER = Logger.getLogger(MainInterpreter.class.getName());
+  final static Logger LOGGER = Logger.getLogger(NativeContext.class.getName());
   public static final String VERSION = "1.8.2.dev0";
   private PyBuiltIn builtin;
   private long contextAddress;
@@ -90,9 +90,14 @@ public class NativeContext
   public static boolean freeResources = true;
   public final Reflector reflector;
 
+  /**
+   * Returns the interpreter-level logger ({@code org.jpype.MainInterpreter}).
+   *
+   * @return the interpreter logger.
+   */
   public static Logger getLogger()
   {
-    return LOGGER;
+    return Logger.getLogger(MainInterpreter.class.getName());
   }
 
   private NativeContext(long nativeContext, DynamicClassLoader loader)
@@ -145,19 +150,19 @@ public class NativeContext
       // Increase level to WARNING to prevent interpreter messages from leaking out
       java.util.logging.Logger.getLogger("org.jpype").setLevel(java.util.logging.Level.WARNING);
     }
-    LOGGER.log(Level.INFO, "Initializing NativeContext for native address: 0x{0}", Long.toHexString(nativeContext));
+    LOGGER.log(Level.FINE, "Initializing NativeContext for native address: 0x{0}", Long.toHexString(nativeContext));
     try
     {
       if (nativeLib != null)
       {
-        LOGGER.log(Level.INFO, "Loading library {0}", nativeLib);
+        LOGGER.log(Level.FINE, "Loading library {0}", nativeLib);
         System.load(nativeLib);
       }
 
       return new NativeContext(nativeContext, loader);
     } catch (Throwable ex)
     {
-      ex.printStackTrace(System.err);
+      LOGGER.log(Level.SEVERE, "Failed to create the JPype context", ex);
       throw ex;
     }
   }
@@ -172,7 +177,7 @@ public class NativeContext
       scanExistingJars();
     } catch (Throwable ex)
     {
-      ex.printStackTrace(System.err);
+      LOGGER.log(Level.SEVERE, "Failed to start the JPype context", ex);
       throw ex;
     }
   }
@@ -259,8 +264,7 @@ public class NativeContext
 
   private void initialize(boolean interrupt)
   {
-    LOGGER.info("Starting JPype subsystems...");
-    // Okay everything is setup so lets give it a go.
+    LOGGER.fine("Starting JPype subsystems...");
     this.typeManager.init();
     this.proxyFactory.init();
 
@@ -268,7 +272,7 @@ public class NativeContext
     if (!interrupt)
       signal.installHandlers();
     Runtime.getRuntime().addShutdownHook(jvmShutdownHook);
-    LOGGER.info("JPype context initialized successfully.");
+    LOGGER.fine("JPype context initialized successfully.");
   }
 
   /**
@@ -309,7 +313,7 @@ public class NativeContext
           })
   private void shutdown()
   {
-    LOGGER.info("JPype shutdown sequence initiated.");
+    LOGGER.fine("JPype shutdown sequence initiated.");
     try
     {
       // Try to yield in case there is a race condition.  The user
@@ -366,7 +370,7 @@ public class NativeContext
 
       // Inform Python no more calls are permitted
       onShutdown(this.contextAddress);
-      LOGGER.info("JPype shutdown completed successfully.");
+      LOGGER.fine("JPype shutdown completed successfully.");
       Thread.yield();
 
     } catch (Throwable th)

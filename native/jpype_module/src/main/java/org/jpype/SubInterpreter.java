@@ -77,7 +77,7 @@ public class SubInterpreter implements Interpreter
   {
     if (backend != null)
       throw new RuntimeException("Backend reconfigured");
-    LOGGER.log(Level.INFO, "Backend installed");
+    LOGGER.log(Level.FINE, "Backend installed");
     backend = entry;
     this.context = ctx;
     this.builtin = new InterpreterBuiltIn(ctx, backend);
@@ -108,7 +108,7 @@ public class SubInterpreter implements Interpreter
   {
     if (this.installer != null)
       throw new RuntimeException("Installer reconfigured");
-    LOGGER.log(Level.INFO, "Installer installed");
+    LOGGER.log(Level.FINE, "Installer installed");
     this.installer = installer;
     SpiLoader.load(installer);
   }

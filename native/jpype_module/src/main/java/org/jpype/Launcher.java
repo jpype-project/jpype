@@ -34,12 +34,11 @@ import java.util.stream.Stream;
  * Locates, probes, and loads a Python environment.
  *
  * <p>
- * This is the "find and load a Python environment" half of what used to be
- * {@code MainInterpreter}: resolving which {@code python} executable to use,
- * running the detective probe (or loading its result from the on-disk
- * cache), self-healing via {@code pip} if the probe fails, and loading the
- * native {@code libpython}/{@code _jpype} libraries. It has no knowledge of
- * the {@code Interpreter} lifecycle or the CLI entry point -- those stay on
+ * Resolves which {@code python} executable to use, runs the probe script (or
+ * loads its result from the on-disk cache), installs JPype via {@code pip}
+ * if the probe fails and installation is enabled, and loads the native
+ * {@code libpython}/{@code _jpype} libraries. It has no knowledge of the
+ * {@code Interpreter} lifecycle or the CLI entry point -- those stay on
  * {@link MainInterpreter}, which owns one {@code Launcher} instance and
  * delegates environment resolution to it.</p>
  */
@@ -135,8 +134,8 @@ class Launcher
    * Resolves the Python environment.
    *
    * <p>
-   * Runs the detective probe (or loads from cache), identifies the correct
-   * libraries, and performs self-healing if necessary. No-op if already
+   * Runs the probe script (or loads from cache), identifies the correct
+   * libraries, and installs JPype if necessary. No-op if already
    * prepared. Does not load the native libraries -- see
    * {@link #installNatives()}, which the caller should invoke separately
    * once it has validated the resolved paths (mirroring
@@ -164,7 +163,7 @@ class Launcher
   }
 
   /**
-   * Loads the detective probe from the resources directory.
+   * Loads the probe script from the resources directory.
    */
   private String loadProbeResource()
   {
@@ -181,7 +180,7 @@ class Launcher
       return new String(is.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
     } catch (IOException e)
     {
-      throw new RuntimeException("Failed to load detective probe from resources", e);
+      throw new RuntimeException("Failed to load probe script from resources", e);
     }
   }
 
@@ -237,13 +236,12 @@ class Launcher
    */
   private String getExecutable()
   {
-    // Was is supplied via Java?
+    // Was it supplied via a Java system property?
     String out = System.getProperty(PYTHON_EXEC);
-
-    // Was it passed as environment variable?
     if (out != null)
       return out;
 
+    // Was it passed as an environment variable?
     String home = System.getenv("PYTHONHOME");
     if (home != null)
     {
@@ -292,7 +290,7 @@ class Launcher
       {
         pythonExecutable, "-c", script
       };
-      LOGGER.info("Executing Detective Probe from resources");
+      LOGGER.fine("Executing probe script from resources");
 
       ProcessBuilder pb = new ProcessBuilder(cmd);
 
@@ -303,7 +301,7 @@ class Launcher
         String separator = isWindows ? ";" : ":";
         String newPath = jpypeDevPath + (currentPath.isEmpty() ? "" : separator + currentPath);
         pb.environment().put("PYTHONPATH", newPath);
-        LOGGER.log(Level.INFO, "Probe PYTHONPATH augmented with: {0}", jpypeDevPath);
+        LOGGER.log(Level.FINE, "Probe PYTHONPATH augmented with: {0}", jpypeDevPath);
       }
 
       Process process = pb.start();
@@ -337,7 +335,7 @@ class Launcher
         throw new RuntimeException("Python probe failed. Check logs.");
     } catch (IOException | InterruptedException ex)
     {
-      throw new RuntimeException("Failed to execute detective probe", ex);
+      throw new RuntimeException("Failed to execute probe script", ex);
     }
   }
 
@@ -363,7 +361,7 @@ class Launcher
    */
   private void saveCache(String key, String exe, Properties probed)
   {
-    LOGGER.log(Level.INFO, "Updating cache: {0} {1}", objs(key, exe));
+    LOGGER.log(Level.FINE, "Updating cache: {0} {1}", objs(key, exe));
     try
     {
       Path appPath = getAppPath(); // Helper to get .jpype or AppData path
@@ -448,7 +446,7 @@ class Launcher
     String key = makeHash(pythonExecutable);
     Properties probedProps = new Properties();
 
-    boolean noCache = Boolean.parseBoolean(System.getProperty(JPYPE_NOCACHE, "false")); //
+    boolean noCache = Boolean.parseBoolean(System.getProperty(JPYPE_NOCACHE, "false"));
     boolean attemptInstall = Boolean.parseBoolean(System.getProperty(JPYPE_INSTALL, "false"));
 
     LOGGER.log(Level.FINE, "{0}={1}", objs(JPYPE_NOCACHE, noCache));
@@ -456,7 +454,7 @@ class Launcher
 
     if (!noCache && loadFromCache(key, probedProps))
     {
-      LOGGER.log(Level.INFO, "Cache hit: {0}", pythonExecutable);
+      LOGGER.log(Level.FINE, "Cache hit: {0}", pythonExecutable);
     } else
     {
       try
@@ -491,11 +489,11 @@ class Launcher
   {
     try
     {
-      // 1. Get requirements from the detective probe and context
+      // 1. Get requirements from the probe results and context
       int[] v = parseVersion(NativeContext.VERSION);
       String versionReq = String.format("%d.%d", v[0], v[1]);
       String arch = System.getProperty(JPYPE_ARCH, "undetermined");
-      LOGGER.log(Level.INFO, "Self-healer searching for local wheel matching: {0}", arch);
+      LOGGER.log(Level.FINE, "Searching for local wheel matching: {0}", arch);
 
       // 2. Look for an explicit wheel in a local 'resources' or 'dep' folder
       Path localRepo = getAppPath().resolve("dep");
@@ -504,7 +502,7 @@ class Launcher
       String[] cmd;
       if (explicitWheel != null)
       {
-        LOGGER.log(Level.INFO, "Found local wheel: {0}", explicitWheel.getFileName());
+        LOGGER.log(Level.FINE, "Found local wheel: {0}", explicitWheel.getFileName());
         cmd = new String[]
         {
           pythonExecutable, "-m", "pip", "install", explicitWheel.toString()
@@ -521,13 +519,13 @@ class Launcher
       }
 
       // 3. Execute
-      LOGGER.log(java.util.logging.Level.INFO, "Running: {0}", String.join(" ", cmd));
+      LOGGER.log(Level.INFO, "Running: {0}", String.join(" ", cmd));
       ProcessBuilder pb = new ProcessBuilder(cmd).inheritIO();
       if (pb.start().waitFor() != 0)
         throw new RuntimeException("Installation failed. Offline mode and no local wheel found for " + arch);
     } catch (Exception e)
     {
-      throw new RuntimeException("Self-healer failed", e);
+      throw new RuntimeException("JPype installation failed", e);
     }
   }
 
@@ -564,12 +562,12 @@ class Launcher
 
   public void installNatives()
   {
-    // 3. Log the resolved environment details
-    LOGGER.info("JPype Bridge Environment:");
-    LOGGER.log(Level.INFO, "  Python Executable: {0}", this.pythonExecutable);
-    LOGGER.log(Level.INFO, "  Python Library:    {0}", this.pythonLibrary);
-    LOGGER.log(Level.INFO, "  JPype Library:     {0}", this.jpypeLibrary);
-    LOGGER.log(Level.INFO, "  JPype Version:     {0}", this.jpypeVersion);
+    // Log the resolved environment details
+    LOGGER.fine("JPype Bridge Environment:");
+    LOGGER.log(Level.FINE, "  Python Executable: {0}", this.pythonExecutable);
+    LOGGER.log(Level.FINE, "  Python Library:    {0}", this.pythonLibrary);
+    LOGGER.log(Level.FINE, "  JPype Library:     {0}", this.jpypeLibrary);
+    LOGGER.log(Level.FINE, "  JPype Version:     {0}", this.jpypeVersion);
 
     try
     {
@@ -585,7 +583,7 @@ class Launcher
         System.load(pythonLibrary);
       }
       System.load(jpypeLibrary);
-      LOGGER.info("Native libraries loaded successfully.");
+      LOGGER.fine("Native libraries loaded successfully.");
     } catch (UnsatisfiedLinkError e)
     {
       LOGGER.log(Level.SEVERE, "Linkage Error: Check if architecture matches {0}", System.getProperty(JPYPE_ARCH));

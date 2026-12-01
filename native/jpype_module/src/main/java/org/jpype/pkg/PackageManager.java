@@ -333,7 +333,6 @@ public class PackageManager
     packageName = packageName.replace(".", "/");
     // We need to merge all the file systems into one view like the classloader
     getJarContents(out, packageName);
-//    getBaseContents(out, packageName);
     getModuleContents(out, packageName);
     getNamedModuleContents(out, dottedName);
     return out;

@@ -18,8 +18,8 @@ public class ProxyFactory
   final static Logger LOGGER = Logger.getLogger(ProxyFactory.class.getName());
   final NativeContext context;
 
-  // Define a common interface for both keys
-  // Map now uses the interface, silencing CodeQL
+  // Keyed by the ProxyKey interface so that lookups can use a reusable
+  // thread-local key while stored entries use an immutable InterfaceKey.
   private final Map<ProxyKey, ProxyType> typeCache = new ConcurrentHashMap<>();
   private static final ThreadLocal<ReusableKey> LOOKUP_KEY
           = ThreadLocal.withInitial(ReusableKey::new);
@@ -142,7 +142,7 @@ public class ProxyFactory
 
   public void init()
   {
-    LOGGER.info("Initializing ProxyFactory method cache.");
+    LOGGER.fine("Initializing ProxyFactory method cache.");
     TypeManager tm = context.getTypeManager();
     StringManager sm = context.getStringManager();
     synchronized (tm)

@@ -42,6 +42,6 @@ print(f'python.lib={clean(get_lib())}')
 print(f'jpype.lib={clean(jp_file)}')
 print(f'jpype.version={jp_ver}')
 
-# Architecture string for pip self-healing logic
+# Architecture string for the pip installation fallback
 arch = f'{platform.system().lower()}_{platform.machine().lower()}'
 print(f'jpype.arch={arch}')

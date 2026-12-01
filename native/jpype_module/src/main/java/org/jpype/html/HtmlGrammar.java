@@ -236,16 +236,13 @@ public class HtmlGrammar implements Parser.Grammar
 
       if (entity.token == Token.GT && parser.stack.size() > 4)
       {
-        // This it to help debug a rare problem
+        // Include the parser stack to help diagnose a rare problem
+        StringBuilder sb = new StringBuilder("Need cleanup:");
         for (Entity e : parser.stack)
         {
-          System.out.print(e.token);
-          System.out.print("(");
-          System.out.print(e.value);
-          System.out.print(") ");
+          sb.append(' ').append(e.token).append('(').append(e.value).append(')');
         }
-        System.out.println();
-        throw new RuntimeException("Need cleanup");
+        throw new RuntimeException(sb.toString());
       }
       return false;
     }

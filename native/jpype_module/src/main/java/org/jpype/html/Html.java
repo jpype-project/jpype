@@ -104,28 +104,6 @@ public class Html
     }
   }
 
-  /*
-  static
-  {
-    ClassLoader cl = ClassLoader.getSystemClassLoader();
-    try (InputStream is = cl.getResourceAsStream("org/jpype/html/entities.txt"); InputStreamReader isr = new InputStreamReader(is); BufferedReader rd = new BufferedReader(isr))
-    {
-      while (true)
-      {
-        String line = rd.readLine();
-        if (line == null)
-          break;
-        if (line.startsWith("#"))
-          continue;
-        String[] parts = line.split("\\s+");
-        ENTITIES.put(parts[0], Integer.parseInt(parts[1]));
-      }
-    } catch (IOException | NumberFormatException ex)
-    {
-      throw new RuntimeException(ex);
-    }
-  }
-   */
   public static String decode(String s)
   {
     if (!s.contains("&"))

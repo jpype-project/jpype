@@ -25,7 +25,6 @@ public final class ProxyType
   final StringManager stringManager;
   final TypeManager typeManager;
 
-  // Static cache for standard Object methods to avoid re-resolving them
   private final Class<?>[] interfaces;
   private final ClassLoader cl;
   final long cleanup;
@@ -33,8 +32,7 @@ public final class ProxyType
   private final boolean mangle;
 
   /**
-   * Initializes the static cache for Object methods. This happens once when the
-   * class is loaded.
+   * Initialization hook; no per-type setup is currently required.
    *
    * @param tm
    */

@@ -49,21 +49,15 @@ public class TypeManager
 {
 
   final static Logger LOGGER = Logger.getLogger(TypeManager.class.getName());
-//  private final NativeContext context;
   private final long address;
   private NativeContext context;
   public boolean isStarted = false;
   public boolean isShutdown = false;
-  // ConcurrentHashMap, not HashMap: checkCache() below reads this with no
-  // external synchronization (findClassForObject() -- called once per
-  // proxy-downcall argument, every call -- previously paid a full
-  // monitor acquire/release per argument just to make a HashMap read
-  // safe against concurrent writers; a ConcurrentHashMap makes that read
-  // lock-free without needing the lock at all). Every write site
-  // (createOrdinaryClass/createAnonymous/createPrimitive/createArrayClass)
-  // is still reachable only from the synchronized createClass/
-  // populateMembers/shutdown, so the create/mutate path keeps its
-  // existing monitor-protected coordination unchanged.
+  // A ConcurrentHashMap so that checkCache() can read it without locking;
+  // findClassForObject() runs once per proxy-downcall argument.  Every
+  // write site (createOrdinaryClass/createAnonymous/createPrimitive/
+  // createArrayClass) is reachable only from the synchronized createClass/
+  // populateMembers/shutdown, so writers remain serialized by the monitor.
   public ConcurrentHashMap<Class<?>, ClassDescriptor> classMap = new ConcurrentHashMap<>();
   public TypeFactory typeFactory = null;
   public TypeAudit audit = null;
@@ -112,7 +106,7 @@ public class TypeManager
   @SuppressWarnings("UseSpecificCatch")
   public synchronized void init()
   {
-    LOGGER.log(Level.INFO, "Initializing TypeManager for native address: 0x{0}", Long.toHexString(this.address));
+    LOGGER.log(Level.FINE, "Initializing TypeManager for native address: 0x{0}", Long.toHexString(this.address));
     try
     {
       if (isStarted)
@@ -168,9 +162,9 @@ public class TypeManager
 
     // Control is back on the Java thread here. Every class creation above
     // crossed into native code and back (typeFactory.defineObjectClass et
-    // al.), each a potential GIL acquire/release boundary. A leak here is
-    // invisible to grep and would only otherwise surface as a hang when a
-    // second thread later tries to acquire the GIL.
+    // al.), each a potential GIL acquire/release boundary. A leak here would
+    // otherwise only surface as a hang when a second thread later tries to
+    // acquire the GIL.
     if (NativeLauncherControl.isGilHeld())
     {
       LOGGER.severe("GIL still held on calling thread after TypeManager.init() - leaked GIL acquire in class definition path.");
@@ -547,13 +541,11 @@ public class TypeManager
     // Make sure all base classes are loaded
     Class<?> superClass = cls.getSuperclass();
     Class<?>[] interfaces = cls.getInterfaces();
-//    ClassDescriptor[] parents = new ClassDescriptor[interfaces.length + 1];
     long[] interfacesPtr;
     long superClassPtr;
     superClassPtr = 0;
     if (superClass != null)
     {
-//      parents[0] = this.getClassDescriptor(superClass);
       superClassPtr = findClass(superClass);
     }
 

@@ -146,7 +146,6 @@ public class Parser<T>
     this.lookahead = null;
     if (rule1 != null)
     {
-//      System.out.println("      FORWARD " + rule1);
       if (rule1.apply(this, entity))
       {
         return;
@@ -160,7 +159,6 @@ public class Parser<T>
       done = true;
       for (Rule rule : state.getRules())
       {
-//        System.out.println("      RULE " + rule);
         if (rule.apply(this, stack.getLast()))
         {
           done = false;

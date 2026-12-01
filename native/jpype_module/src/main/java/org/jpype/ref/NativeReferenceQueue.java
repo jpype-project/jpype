@@ -143,7 +143,7 @@ public final class NativeReferenceQueue extends ReferenceQueue<Object>
     queueThread = new Thread(new Worker(), "Python Reference Queue");
     queueThread.setDaemon(true);
     queueThread.start();
-    LOGGER.info("NativeReferenceQueue worker thread started.");
+    LOGGER.fine("NativeReferenceQueue worker thread started.");
   }
 
   /**
@@ -168,7 +168,7 @@ public final class NativeReferenceQueue extends ReferenceQueue<Object>
       isStopped = true;
     }
 
-    LOGGER.info("NativeReferenceQueue worker thread shutting down.");
+    LOGGER.fine("NativeReferenceQueue worker thread shutting down.");
     try
     {
       synchronized (queueStopMutex)
@@ -189,7 +189,7 @@ public final class NativeReferenceQueue extends ReferenceQueue<Object>
     {
       hostReferences.flush();
     }
-    LOGGER.info("NativeReferenceQueue worker thread stopped.");
+    LOGGER.fine("NativeReferenceQueue worker thread stopped.");
   }
 
   /**

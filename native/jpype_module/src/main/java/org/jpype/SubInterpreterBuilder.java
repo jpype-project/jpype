@@ -63,9 +63,7 @@ public class SubInterpreterBuilder
   }
 
   // Safest legal combination: own GIL, own obmalloc arena, fork/exec/daemon
-  // threads disallowed. Equivalent to what ownGil() used to build explicitly
-  // - now the default, since this API has never shipped and there is no
-  // prior behavior to stay compatible with.
+  // threads disallowed.
   private final EnumSet<Option> options = EnumSet.of(Option.OWN_GIL,
           Option.CHECK_MULTI_INTERP_EXTENSIONS, Option.ALLOW_THREADS);
 

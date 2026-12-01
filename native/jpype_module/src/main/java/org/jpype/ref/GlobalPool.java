@@ -29,8 +29,8 @@ import java.util.logging.Logger;
  * handles instead of held directly by native code.
  *
  * <p>
- * Native (C++) type wrappers (JPClass, JPMethod, JPField, ...) that used to
- * hold a raw JNI global reference hold one of these handles instead.
+ * Native (C++) type wrappers (JPClass, JPMethod, JPField, ...) hold one of
+ * these handles instead of a raw JNI global reference.
  * Ordinary Java reachability from this pool's own array keeps the object
  * alive, so no {@code NewGlobalRef}/{@code DeleteGlobalRef} is needed for
  * them at all - the object is just a normal Java reference for as long as

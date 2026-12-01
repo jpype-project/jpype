@@ -38,8 +38,7 @@ public interface Installer
    * {@code "python.io.PyBytesIO"}.
    * @param methodsSource Python source text; when {@code exec}'d, must bind
    * a top-level name {@code METHODS} to a {@code dict[str, Callable]} in the
-   * same shape as the hand-written {@code _PyXxxMethods} dicts this
-   * replaces.
+   * same shape as a hand-written {@code _PyXxxMethods} dict.
    */
   void registerClass(String pyModule, String pyClass, String javaInterface, String methodsSource);
 

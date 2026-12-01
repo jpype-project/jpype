@@ -17,6 +17,7 @@ package org.jpype.html;
 
 import java.util.LinkedList;
 import java.util.ListIterator;
+import java.util.logging.Level;
 import javax.xml.parsers.DocumentBuilder;
 import javax.xml.parsers.DocumentBuilderFactory;
 import javax.xml.parsers.ParserConfigurationException;
@@ -70,13 +71,11 @@ public class HtmlTreeHandler implements HtmlHandler
       String close = lastNodeName() + ":" + name;
       if (Html.OPTIONAL_CLOSE.contains(close))
       {
-//        System.out.print("AUTO ");
         this.endElement(lastNodeName());
       } else
         break;
     }
 
-//    System.out.println(this.elementStack.size() + " " + name + " : " + attr);
     Element elem;
     try
     {
@@ -132,11 +131,9 @@ public class HtmlTreeHandler implements HtmlHandler
     // Handle auto class tags
     while (!last.getNodeName().equals(name) && Html.OPTIONAL_ELEMENTS.contains(last.getNodeName()))
     {
-//      System.out.print("AUTO2 ");
       endElement(last.getNodeName());
       last = elementStack.getLast();
     }
-//    System.out.println(this.elementStack.size() - 1 + " ~" + name);
     if (!last.getNodeName().equals(name))
     {
       errors++;
@@ -155,7 +152,7 @@ public class HtmlTreeHandler implements HtmlHandler
       {
         for (int j = 0; j < i; j++)
         {
-          System.err.println("Ignoring missing close tag " + last.getNodeName() + ", got " + name + " at " + getPath());
+          Html.LOGGER.log(Level.FINE, "Ignoring missing close tag {0}, got {1} at {2}", new Object[]{last.getNodeName(), name, getPath()});
           this.endElement(last.getNodeName());
         }
       } else if (errors > 3)
@@ -163,8 +160,7 @@ public class HtmlTreeHandler implements HtmlHandler
                 + " " + last.getNodeName() + " at " + getPath());
       else
       {
-        System.err.println("Ignoring mismatched element " + name
-                + " " + last.getNodeName() + " at " + getPath());
+        Html.LOGGER.log(Level.FINE, "Ignoring mismatched element {0} {1} at {2}", new Object[]{name, last.getNodeName(), getPath()});
         return;
       }
     }
@@ -186,7 +182,6 @@ public class HtmlTreeHandler implements HtmlHandler
   @Override
   public void text(String text)
   {
-//    System.out.println("  TEXT " + text);
     if (text.length() == 0)
       return;
     if (text.contains("<"))

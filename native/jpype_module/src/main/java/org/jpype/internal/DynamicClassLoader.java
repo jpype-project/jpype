@@ -32,6 +32,8 @@ import java.util.jar.JarEntry;
 import java.util.jar.JarFile;
 import java.net.URLDecoder;
 import java.util.HashSet;
+import java.util.logging.Level;
+import java.util.logging.Logger;
 
 /**
  * Class loader for JPype.
@@ -42,13 +44,14 @@ import java.util.HashSet;
 public class DynamicClassLoader extends URLClassLoader
 {
 
+  private static final Logger LOGGER = Logger.getLogger(DynamicClassLoader.class.getName());
   static DynamicClassLoader INSTANCE = null;
 
   static DynamicClassLoader install(DynamicClassLoader loader)
   {
     if (INSTANCE != null)
     {
-      System.err.println("Class loader already installed");
+      LOGGER.fine("Class loader already installed");
       return INSTANCE;
     }
     if (loader == null)
@@ -118,7 +121,7 @@ public class DynamicClassLoader extends URLClassLoader
             path.add(url);
         } catch (MalformedURLException ex)
         {
-          System.err.println("Malformed url in classpath skipped " + element);
+          LOGGER.log(Level.WARNING, "Malformed url in classpath skipped {0}", element);
         }
       }
       last = next + 1;
@@ -365,12 +368,8 @@ public class DynamicClassLoader extends URLClassLoader
       }
     } catch (IOException ex)
     {
-      // Log the exception for debugging purposes
-      System.err.println("Failed to process jar file: " + path);
-      ex.printStackTrace();
+      LOGGER.log(Level.WARNING, "Failed to process jar file: " + path, ex);
     }
-    // Log the exception for debugging purposes
-
   }
 
   /**

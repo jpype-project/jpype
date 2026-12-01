@@ -50,8 +50,8 @@ import python.lang.PyObject;
  * With logging.properties file:
  * <pre>
  *   handlers=java.util.logging.ConsoleHandler
- *   org.jpype.MainInterpreter.level=INFO
- *   java.util.logging.ConsoleHandler.level=INFO
+ *   org.jpype.level=FINE
+ *   java.util.logging.ConsoleHandler.level=FINE
  *   java.util.logging.ConsoleHandler.formatter=java.util.logging.SimpleFormatter
  * </pre>
  *
@@ -59,7 +59,7 @@ import python.lang.PyObject;
 public class MainInterpreter implements Interpreter
 {
 
-  final static Logger LOGGER = Logger.getLogger(NativeContext.class.getName());
+  final static Logger LOGGER = Logger.getLogger(MainInterpreter.class.getName());
 
   // Configuration variables
   final static String CONF_NAME = "python.config.program_name";
@@ -139,7 +139,7 @@ public class MainInterpreter implements Interpreter
   {
     if (backend != null)
       throw new RuntimeException("Backend reconfigured");
-    LOGGER.log(Level.INFO, "Backend installed");
+    LOGGER.log(Level.FINE, "Backend installed");
     backend = entry;
     this.context = ctx;
     this.builtin = new InterpreterBuiltIn(ctx, backend);
@@ -172,7 +172,7 @@ public class MainInterpreter implements Interpreter
   {
     if (this.installer != null)
       throw new RuntimeException("Installer reconfigured");
-    LOGGER.log(Level.INFO, "Installer installed");
+    LOGGER.log(Level.FINE, "Installer installed");
     this.installer = installer;
     SpiLoader.load(installer);
   }
@@ -314,8 +314,9 @@ public class MainInterpreter implements Interpreter
   /**
    * Prepares the interpreter environment without launching.
    * <p>
-   * This method runs the detective probe (or loads from cache), identifies the
-   * correct libraries, and performs self-healing if necessary. After calling
+   * This method probes the Python installation (or loads the result from the
+   * cache), identifies the correct libraries, and installs JPype into the
+   * Python environment if it is missing. After calling
    * this, you can inspect the System properties starting with 'python.config.'
    * or 'jpype.' before calling {@link #start(String...)}.
    * </p>
@@ -323,7 +324,7 @@ public class MainInterpreter implements Interpreter
   public void prepare()
   {
     launcher.prepare();
-    LOGGER.info("Interpreter prepared. Ready for inspection or launch.");
+    LOGGER.fine("Interpreter prepared. Ready for inspection or launch.");
   }
 
   /**
@@ -356,27 +357,27 @@ public class MainInterpreter implements Interpreter
     if (launcher.getJpypeVersion().equals("NOT_FOUND"))
       throw new UnsatisfiedLinkError("Jpype module not found");
 
-    // 4. Compatibility check
+    // 3. Compatibility check
     int[] version = Launcher.parseVersion(launcher.getJpypeVersion());
     int[] required = Launcher.parseVersion(NativeContext.VERSION);
     if (version[0] < required[0] || (version[0] == required[0] && version[1] < required[1]))
       throw new LinkageError("JPype version " + launcher.getJpypeVersion() + " is older than required " + NativeContext.VERSION);
 
-    // 5. Load Native Binaries
+    // 4. Load Native Binaries
     launcher.installNatives();
 
-    // 6. Final Configuration Dump (The "Detective's" Report)
-    // Pull everything from system properties now that the launcher has run
+    // 5. Final configuration, read from system properties now that the
+    // launcher has run
     String programName = System.getProperty(CONF_NAME, launcher.getPythonExecutable());
     String home = System.getProperty(CONF_HOME);
     String pythonPath = System.getProperty(CONF_PATH);
 
-    LOGGER.info("Python C-API Configuration:");
-    LOGGER.log(Level.INFO, "  program_name: {0}", programName);
-    LOGGER.log(Level.INFO, "  home:         {0}", home);
-    LOGGER.log(Level.INFO, "  pythonpath:   {0}", pythonPath);
-    LOGGER.log(Level.INFO, "  isolated:     {0}", System.getProperty(CONF_ISOLATED, "false"));
-    LOGGER.log(Level.INFO, "  site_import:  {0}", System.getProperty(CONF_SITEIMPORT, "true"));
+    LOGGER.fine("Python C-API Configuration:");
+    LOGGER.log(Level.FINE, "  program_name: {0}", programName);
+    LOGGER.log(Level.FINE, "  home:         {0}", home);
+    LOGGER.log(Level.FINE, "  pythonpath:   {0}", pythonPath);
+    LOGGER.log(Level.FINE, "  isolated:     {0}", System.getProperty(CONF_ISOLATED, "false"));
+    LOGGER.log(Level.FINE, "  site_import:  {0}", System.getProperty(CONF_SITEIMPORT, "true"));
 
     // Prepare paths
     List<String> allPaths = new ArrayList<>(this.modulePaths);
@@ -394,8 +395,8 @@ public class MainInterpreter implements Interpreter
       LOGGER.log(Level.FINE, "  {0}", path);
     }
 
-    // 7. Launch
-    LOGGER.info("Launching Python Interpreter...");
+    // 6. Launch
+    LOGGER.fine("Launching Python Interpreter...");
     // Failures above leave nothing behind, so start() may be retried.  Once
     // the native launch has begun, Python may already be initialized and
     // cannot be initialized a second time, so a failure there is final.
@@ -424,11 +425,11 @@ public class MainInterpreter implements Interpreter
       throw new IllegalStateException("Python interpreter failed to launch");
     this.context = launched;
     active = true;
-    LOGGER.info("Python launched");
+    LOGGER.fine("Python launched");
 
     // Control is back on the Java thread here. Confirm the launch didn't
-    // leave the GIL held - a leak on this path would be invisible to grep
-    // and would only otherwise surface later as a hang on some other thread.
+    // leave the GIL held - a leak on this path would otherwise only surface
+    // later as a hang on some other thread.
     if (NativeLauncherControl.isGilHeld())
     {
       LOGGER.severe("GIL still held on calling thread after Python interpreter launch - leaked GIL acquire during startup.");
