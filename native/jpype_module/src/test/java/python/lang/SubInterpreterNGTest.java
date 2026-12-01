@@ -245,7 +245,7 @@ public class SubInterpreterNGTest extends PyTestHarness
   @Test(timeOut = 15000)
   public void testSmuggledProxyAcrossInterpretersThrows()
   {
-    // "Smuggler" scenario (plan/Smuggler.md): sub1 creates a Python object,
+    // "Smuggler" scenario: sub1 creates a Python object,
     // it gets wrapped as a Java proxy (python.lang.PyObject) and dropped
     // into a plain Java container - no interpreter tagging on the Java
     // side. sub2 then pulls it back out. Handing that proxy's underlying

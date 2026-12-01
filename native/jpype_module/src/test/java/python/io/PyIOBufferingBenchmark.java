@@ -14,7 +14,7 @@ import python.lang.PyTestHarness;
  * {@code *Test.java} pattern, unlike the {@code *NGTest.java} suite). Run
  * explicitly with {@code mvn -o test -Dtest=PyIOBufferingBenchmark
  * -Dpython.executable=python3.10} to see real wall-clock numbers for the
- * buffered rewrite (plan/IO.md section C) against the pre-buffering
+ * buffered rewrite against the pre-buffering
  * baseline (one bridge round trip per single-byte call) on the real
  * reverse bridge, not a Java-only simulation.
  */
@@ -33,7 +33,7 @@ public class PyIOBufferingBenchmark extends PyTestHarness
     // default. This isolates the win this rewrite actually claims (fewer
     // stream.read(n) round trips), rather than conflating it with the
     // separately-scoped, still-open per-element PyBytes->byte[] extraction
-    // cost (see plan/IO.md's "Open follow-up") which both sides pay equally.
+    // cost, which both sides pay equally.
     PyBytesIO a = IO.using(context).bytesIO(context.bytes(new byte[N]));
     long t0 = System.nanoTime();
     InputStream unbufferedStream = new PyIOInputStream(a, 1);

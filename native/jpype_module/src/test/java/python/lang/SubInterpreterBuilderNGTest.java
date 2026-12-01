@@ -102,7 +102,7 @@ public class SubInterpreterBuilderNGTest extends PyTestHarness
   {
     // The whole point of ownGil(): a genuinely isolated own-GIL, own-obmalloc
     // subinterpreter that can still "import _jpype" (reachable now that
-    // _jpype is multi-phase-init-safe - plan/MultiPhaseInit.md).
+    // _jpype is multi-phase-init-safe).
     SubInterpreter sub = startOrSkip(SubInterpreterBuilder.ownGil());
     try
     {

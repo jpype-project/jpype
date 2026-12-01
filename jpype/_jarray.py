@@ -179,8 +179,7 @@ def _toJavaClass(tp):
 # via CPython's built-in PySeqIter fallback -- no __iter__ defined here on
 # purpose. Defining a Python-level __iter__ would populate tp_iter and
 # permanently shadow that fallback, which is exactly the per-element
-# Python-call overhead this was changed to avoid (see
-# plan/ArrayToListBulk.md).
+# Python-call overhead this was changed to avoid.
 
 # **********************************************************
 # Char array customizer

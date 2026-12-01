@@ -23,7 +23,7 @@ import org.testng.annotations.Test;
 
 /**
  * Exercises every {@code python.exceptions.Py*Error} class that isn't
- * already reached incidentally by other suites (see plan/Coverage.md), by
+ * already reached incidentally by other suites, by
  * raising the matching Python builtin exception in the embedded interpreter
  * and catching the corresponding generated Java type on the way back out.
  */

@@ -25,7 +25,7 @@ import org.testng.annotations.Test;
  * get(PySubscript), get(PySubscript...), isEmpty, iterator, size), which
  * JPype's own concrete sequence types (PyList, PyTuple, ...) all shadow with
  * their own overrides - so a custom Python object cast via the structural
- * probe (see plan/GeneratorCastCrash.md) is the only way to reach them.
+ * probe is the only way to reach them.
  */
 public class PySequenceNGTest extends PyTestHarness
 {

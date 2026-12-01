@@ -50,7 +50,7 @@ JPackage = _jpackage.JPackage
 # USE A DIRECT BUILTIN IF IT HAS THE RIGHT LOGIC
 
 
-# SPI Installer callbacks (see plan/SPI.md). Module-level, not nested in
+# SPI Installer callbacks. Module-level, not nested in
 # initialize(), so _core.py's lazy _cache hook can call
 # _installer_register_class directly the first time a lazily-registered
 # type is actually seen, without needing a closure captured at init time.
@@ -1111,7 +1111,7 @@ def initialize():
     # SPI: implement Installer and hand it to Java, which immediately walks
     # every discovered WrapperService's .pyspi resources and calls back into
     # _installer_register_class/_installer_register_lazy_class/
-    # _installer_register_backend (module-level, above) - see plan/SPI.md.
+    # _installer_register_backend (module-level, above).
     # This replaces hand-written per-provider dicts in this file
     # (python.io was the first, now removed from here entirely).
 

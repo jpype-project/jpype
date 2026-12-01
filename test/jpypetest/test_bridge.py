@@ -320,7 +320,7 @@ class TestPyBuiltInSuite(common.JPypeTestCase):
         # 2. Passing None for locals mirrors eval("...", dict(), None), which
         # real Python's eval() accepts (locals defaults to globals) - the
         # bridge must deliver a genuine null as real Python None here, not a
-        # null-backed typed wrapper (see plan/FunctionRetrieval.md).
+        # null-backed typed wrapper.
         result = self.PyBuiltIn.eval(expression, globals_dict, None)
         self.assertEqual(int(result), 6)
 

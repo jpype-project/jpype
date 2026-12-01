@@ -41,7 +41,7 @@ import static org.testng.Assert.assertTrue;
  * process bootstrap and is exercised implicitly by every other test class
  * via {@code PyTestHarness}'s one-time interpreter startup - it is not a
  * good target for isolated unit tests without dedicated mocking
- * infrastructure (see plan/Coverage.md).
+ * infrastructure.
  */
 public class LauncherNGTest
 {

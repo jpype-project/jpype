@@ -25,8 +25,7 @@ import org.testng.annotations.Test;
  * {@code _jpype.pyobject}, JPype's structural probe that backs an arbitrary
  * Python object with a dynamic proxy - the only way these interfaces'
  * defaults are ever reached, since JPype's own concrete wrapper types
- * (PySet, PyDict, ...) all shadow them. See plan/Coverage.md and
- * plan/GeneratorCastCrash.md.
+ * (PySet, PyDict, ...) all shadow them.
  */
 public class ProtocolInterfaceCoverageNGTest extends PyTestHarness
 {
@@ -109,8 +108,7 @@ public class ProtocolInterfaceCoverageNGTest extends PyTestHarness
     assertFalse(container.contains(context.eval("99")));
   }
 
-  // Regression test for the JVM crash documented in
-  // plan/GeneratorCastCrash.md: casting a real Python generator to
+  // Regression test for a JVM crash: casting a real Python generator to
   // PyGenerator and calling iterator()/next() on the result used to
   // segfault the JVM via infinite mutual recursion (see PyGenerator.java's
   // iterator() default and pyjp_probe.cpp's interrogate()).

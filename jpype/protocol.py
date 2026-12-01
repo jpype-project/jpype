@@ -106,7 +106,7 @@ class _JFile:
 # lets a plain Python io.BytesIO (or any io.BufferedIOBase) be passed
 # directly to a Java API expecting a stream - mainly useful for exercising
 # the python.io SPI wiring end-to-end from a launched script; see
-# test_io.py and plan/IO.md.
+# test_io.py.
 
 
 @_jcustomizer.JConversion("java.io.InputStream", instanceof=io.BufferedIOBase)

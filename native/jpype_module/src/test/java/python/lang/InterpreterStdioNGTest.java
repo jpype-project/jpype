@@ -30,7 +30,7 @@ import static org.testng.Assert.assertEquals;
 
 /**
  * Exercises {@code Interpreter.setOutput}/{@code setError}/{@code setInput}
- * (plan/StreamRedirect.md): redirecting a Python interpreter's stdio to a
+ * redirecting a Python interpreter's stdio to a
  * plain Java stream via the {@code toPython()} customizers in
  * {@code jpype/_jio.py}, and restoring it via {@code resetOutput}/
  * {@code resetError}/{@code resetInput}.

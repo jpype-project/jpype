@@ -31,7 +31,7 @@ import static org.testng.Assert.fail;
  * of {@link SpiLoader#listPyspiResources} is not covered here: it only
  * triggers when scanning resources packaged inside an actual jar on the
  * classpath, which {@code mvn test}'s exploded-directory classpath never
- * produces (see plan/Coverage.md).
+ * produces.
  */
 public class SpiLoaderNGTest
 {
@@ -69,8 +69,7 @@ public class SpiLoaderNGTest
   @Test
   public void testListPyspiResourcesFileProtocolSorted()
   {
-    // python.io's own worked example (plan/StreamRedirect.md /
-    // doc/spi.rst) ships real .pyspi resources under this directory on the
+    // python.io's own worked example (doc/spi.rst) ships real .pyspi resources under this directory on the
     // exploded test classpath.
     List<String> found = SpiLoader.listPyspiResources(
             python.io.PyIOWrapperService.class, "/python/io/spi");

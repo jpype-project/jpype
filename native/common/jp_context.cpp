@@ -472,8 +472,7 @@ void JPContext::detachJVM()
 		m_ClassLoader->release(this);
 
 	// Real per-context globals (m_RuntimeException/m_Array are process-wide
-	// immortals resolved via bindCoreImmortals() - not released here, see
-	// plan/Globals.md Category B).
+	// immortals resolved via bindCoreImmortals() - not released here).
 	ReleaseGlobalRef(m_ContextClass);
 	ReleaseGlobalRef(m_JavaContext);
 	if (m_TypeManager != nullptr)
@@ -807,7 +806,7 @@ void JPContext::initializeResources(JNIEnv* env, bool interrupt)
 	// GC hookup (m_GC->init) depends on PyJPModuleState::gc_callbacks/collect,
 	// which aren't populated until PyJPModule_loadResources() runs - that
 	// happens later, back in jp_bridge.cpp's launch(), so the call lives
-	// there instead of here (see plan/GCReactivation.md).
+	// there instead of here.
 
 	//_java_nio_ByteBuffer = (jclass) frame.NewGlobalRef(frame.findClassByName("java.nio.ByteBuffer"));
 

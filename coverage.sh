@@ -1,8 +1,7 @@
 #!/bin/bash
 # Canonical local coverage entrypoint. This is the one script that should
 # ever be updated/extended for coverage work -- do not reconstruct this
-# logic ad hoc from plan/*.md notes (those are transient, gitignored, and
-# not guaranteed current). See CLAUDE.md.
+# logic ad hoc elsewhere.
 #
 # Combines coverage from THREE languages/toolchains:
 #   1. Python (jpype/) -- coverage.py, via the pytest suite below.
@@ -11,7 +10,7 @@
 #      bridge and are NOT run by the same JVM:
 #        a. test/jpypetest (pytest, Python calling into Java) -- always run.
 #        b. native/jpype_module's Maven/TestNG suite (Java hosting Python,
-#           "reverse embedding", 938 tests as of 2026-08-17) -- attempted;
+#           "reverse embedding") -- attempted;
 #           failure here is reported but not fatal to this script, since
 #           it's a separate/newer harness than (a) and shouldn't block
 #           getting its numbers. If it fails, don't add `-DforkCount=0` or
@@ -19,13 +18,12 @@
 #           -- that changes the suite's execution model (runs the
 #           embedded-Python bootstrap inside the already-running Maven JVM
 #           instead of a clean fork) and produces misleading crashes
-#           unrelated to the real suite (see
-#           plan/archive/ReverseEmbeddingBootstrapSegfault.md).
+#           unrelated to the real suite.
 #      The two suites' JaCoCo output can't be `jacoco:merge`'d directly:
 #      ant (suite a's org.jpype.jar) and Maven (suite b's target/classes)
 #      don't produce CRC-identical classfiles for the same source, so
 #      JaCoCo can't correlate one suite's exec data against the other's
-#      classes. Instead plan/tools/merge_jacoco_reports.py merges at the
+#      classes. Instead project/tools/merge_jacoco_reports.py merges at the
 #      method level (a method counts as covered if EITHER suite covered
 #      it) -- see that script's docstring for the full rationale.
 #   3. C++ (native/common/, native/python/ -- the _jpype.so/_jpyne.so
@@ -125,7 +123,7 @@ MAVEN_OK=0
 if [ "$MAVEN_OK" = "1" ]; then
   echo "=== 5. Java report for suite 2, merged into suite 1's ==="
   mvn -o -f native/jpype_module/pom.xml jacoco:report
-  python3 plan/tools/merge_jacoco_reports.py \
+  python3 project/tools/merge_jacoco_reports.py \
     build/coverage/coverage_java_pytest.xml \
     native/jpype_module/target/site/jacoco/jacoco.xml \
     --out build/coverage/coverage_java_merged.tsv

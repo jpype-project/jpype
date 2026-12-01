@@ -386,9 +386,8 @@ JPPyObject JPClass::convertToPythonObject(JPJavaFrame& frame, jvalue value, bool
 		// the interpreter running right now. Handing pproxy->m_Target
 		// straight back into a different interpreter's Python code is a
 		// cross-interpreter object-safety violation - own-GIL
-		// subinterpreters (plan/MultiPhaseInit.md) have separate
-		// allocators/arenas, so touching it here would be memory
-		// corruption, not just a wrong answer. See plan/Smuggler.md.
+		// subinterpreters have separate allocators/arenas, so touching it
+		// here would be memory corruption, not just a wrong answer.
 		if (proxy->m_Context != context)
 		{
 			JP_RAISE(PyExc_RuntimeError,

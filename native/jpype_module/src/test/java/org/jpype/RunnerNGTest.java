@@ -30,7 +30,7 @@ import static org.testng.Assert.assertTrue;
 import static org.testng.Assert.fail;
 
 /**
- * Exercises {@code org.jpype.Runner} (plan/PythonCLI.md): running a module,
+ * Exercises {@code org.jpype.Runner}: running a module,
  * a script file, and an inline command the way the real {@code python}
  * command line would, plus the {@code sys.argv} save/restore guarantee.
  */

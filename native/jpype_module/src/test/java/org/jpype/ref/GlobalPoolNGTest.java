@@ -175,8 +175,7 @@ public class GlobalPoolNGTest
   @Test(timeOut = 30000)
   public void testConcurrentGetIsSafeUnderConcurrentAddRemove() throws InterruptedException
   {
-    // Regression guard for the sync->lock-free rewrite (see
-    // plan/GlobalPool.md): many reader threads calling get() while one
+    // Regression guard for the sync->lock-free rewrite: many reader threads calling get() while one
     // writer thread continuously add()s/tryRelease()s must never see a
     // torn/inconsistent handle - either a live object or null, never an
     // exception, and readers must observe writer progress (not be

@@ -22,7 +22,7 @@ import python.exceptions.PyTypeError;
 import python.exceptions.PyValueError;
 
 /**
- * See {@code plan/DispatchFallback.md}. Proves that {@code $}-prefixed
+ * Proves that {@code $}-prefixed
  * methods on a {@link PyObject}-rooted proxy interface bypass the mangled
  * SPI dispatch map entirely and land on a plain, unregistered Python
  * object's own attributes - the mechanism a future "wrap numpy with full
@@ -41,8 +41,8 @@ import python.exceptions.PyValueError;
  * {@link #makeFixtureViaConcreteRegistration()} exercises the *other*
  * construction: registering the fixture type into {@code _jpype._concrete}
  * the same way every real SPI provider does. Before a fix to
- * {@code JPProxyIndirectDict::getCallable} (native/common/jp_proxy.cpp -
- * see plan/DispatchFallback.md's Status section), that route could never
+ * {@code JPProxyIndirectDict::getCallable} (native/common/jp_proxy.cpp),
+ * that route could never
  * serve {@code $}-methods at all: its dict-miss fallback checked the proxy
  * wrapper's own attributes instead of the wrapped instance, so every
  * {@code $}-method threw {@code NoSuchMethodError}. The fix makes the
@@ -126,8 +126,7 @@ public class DispatchFallbackNGTest extends PyTestHarness
    * {@code jpype._jbridge._installer_register_class} uses for every real
    * SPI provider), then just {@code context.eval()} + cast - no explicit
    * {@code JProxy(...)} call, no {@code @}-cast dance. Before the
-   * {@code JPProxyIndirectDict::getCallable} fallback fix (see
-   * plan/DispatchFallback.md's Status section), this route always threw
+   * {@code JPProxyIndirectDict::getCallable} fallback fix, this route always threw
    * {@code NoSuchMethodError} for every {@code $}-method, because the
    * fallback checked the proxy wrapper's own attributes instead of the
    * wrapped instance. This method is the regression test for that fix.
@@ -261,9 +260,8 @@ public class DispatchFallbackNGTest extends PyTestHarness
   {
     // "ike" is real and callable, but returns a plain int where the
     // interface declares PyTuple. Must fail the return-type conversion
-    // with a clear TypeError, not silently coerce or crash - this is the
-    // scenario plan/DispatchFallback.md's return-type discussion flagged:
-    // a declared specific wrapper type only helps if a mismatch is loud.
+    // with a clear TypeError, not silently coerce or crash: a declared
+    // specific wrapper type only helps if a mismatch is loud.
     makeFixture().$ike();
   }
 

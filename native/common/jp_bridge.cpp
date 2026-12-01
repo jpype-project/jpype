@@ -204,9 +204,7 @@ JPContext* launch(JNIEnv* env, jobject interpreter, const char* expectedJpypeLib
 	// PyJPClass_isWrapperMeta's tp_dealloc comparison) silently breaks --
 	// surfacing many frames later as a baffling "Missing Java slot" crash
 	// on the very first class constructed, with no hint of the real cause.
-	// Catch it here instead, immediately and by name. See
-	// plan/MissingJavaSlotBootstrapBug.md for the incident this guards
-	// against.
+	// Catch it here instead, immediately and by name.
 	if (expectedJpypeLib != nullptr)
 	{
 		JPPyObject fileAttr = JPPyObject::accept(PyObject_GetAttrString(jpypep.get(), "__file__"));

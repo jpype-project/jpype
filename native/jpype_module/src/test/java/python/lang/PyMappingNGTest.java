@@ -23,8 +23,8 @@ import org.testng.annotations.Test;
 /**
  * Exercises {@code PyMapping}'s own default methods. JPype's own concrete
  * mapping type (PyDict) shadows all of these with its own overrides, so a
- * custom Python object cast via the structural probe (see
- * plan/GeneratorCastCrash.md) is the only way to reach them. The custom type
+ * custom Python object cast via the structural probe is the only way to
+ * reach them. The custom type
  * implements __setitem__/__delitem__ too (registered under
  * collections.abc.Mapping, which the native probe checks - not
  * MutableMapping) so put()/remove()/clear()/putAll() are all reachable.

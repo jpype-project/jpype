@@ -92,8 +92,7 @@ target_link_libraries(_jpype PRIVATE Python3::Module)
 # detection both locate `_jpyne` by assuming it sits right next to
 # `_jpype` in the raw build tree -- independent of wherever install()
 # or an editable-mode redirect later copies things to. Pointing here at
-# anything other than CMAKE_BINARY_DIR silently breaks both. See
-# plan/NativeDevTreeLayout.md for how this was found.
+# anything other than CMAKE_BINARY_DIR silently breaks both.
 set_target_properties(_jpype PROPERTIES
         PREFIX ""  # remove 'lib' prefix
         OUTPUT_NAME "_jpype"

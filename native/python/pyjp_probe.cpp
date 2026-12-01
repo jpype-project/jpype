@@ -127,8 +127,8 @@ static void interrogate(PyJPModuleState* st, JPPyObject& interfaces, PyTypeObjec
 	// ProxyType::isBetter() treats them as genuinely unrelated and lets
 	// PyIterable's plain default win over PyGenerator's deliberately
 	// abstract, native-forcing iter() - whose default body then calls back
-	// into iter()/iterator() forever, blowing the native stack (SIGSEGV,
-	// see plan/GeneratorCastCrash.md). Suppress is_iterable whenever
+	// into iter()/iterator() forever, blowing the native stack (SIGSEGV).
+	// Suppress is_iterable whenever
 	// is_iterator already holds so the two interfaces are never combined.
 	//
 	// PyMutableSet DOES Java-extend PyAbstractSet (a real interface

@@ -32,7 +32,7 @@ import static org.testng.Assert.assertTrue;
 import static org.testng.Assert.fail;
 
 /**
- * Exercises {@code MainInterpreter.dispatch} (plan/PythonCLI.md decision #2):
+ * Exercises {@code MainInterpreter.dispatch}:
  * the {@code -c}/{@code -m}/bare-file/{@code -i} argv dispatch built on top
  * of {@link Runner}.
  */

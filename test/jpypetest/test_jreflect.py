@@ -21,7 +21,7 @@ import common
 
 class JReflectMethodTestCase(common.JPypeTestCase):
     """ Exercises the ``toPython()`` customizer added to
-    ``java.lang.reflect.Method`` (plan/ReflectMethod.md): binds a Python
+    ``java.lang.reflect.Method``: binds a Python
     callable to exactly one already-resolved overload, skipping jpype's
     normal per-call overload search.
     """

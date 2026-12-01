@@ -32,7 +32,7 @@ import static org.testng.Assert.assertTrue;
 import static org.testng.Assert.fail;
 
 /**
- * Ports the shape of jpy's {@code Jsr223Test} (plan/JSR223.md): engine
+ * Ports the shape of jpy's {@code Jsr223Test}: engine
  * discovery via {@link ScriptEngineManager}, expression vs. statement
  * {@code eval}, a bindings round-trip in both directions, and
  * {@link Invocable#invokeFunction}.

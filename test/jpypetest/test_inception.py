@@ -25,8 +25,7 @@ class InceptionTestCase(common.JPypeTestCase):
     interpreter that started the JVM (the normal forward-bridge direction -
     Python hosting Java). From there, we reach into ``org.jpype`` and use
     the reverse-bridge machinery (``SubInterpreterBuilder``/``Script``,
-    built for Java-hosts-Python embedding - see ``plan/StreamRedirect.md``,
-    ``plan/SubInterpreterBuilder.md``) to launch a *second*, genuinely
+    built for Java-hosts-Python embedding) to launch a *second*, genuinely
     separate CPython subinterpreter and pilot it via Java, from within
     Python.
 
@@ -35,7 +34,7 @@ class InceptionTestCase(common.JPypeTestCase):
     an *evaluated result* back out of it (``eval``) - a live Python object
     that belongs to the subinterpreter - and handing it to code running in
     the outer interpreter is exactly the cross-interpreter proxy smuggling
-    scenario ``plan/Smuggler.md`` was built to catch: it raises
+    scenario: it raises
     ``RuntimeError`` instead of touching memory owned by a different
     interpreter's allocator/arena under the wrong GIL.
     """

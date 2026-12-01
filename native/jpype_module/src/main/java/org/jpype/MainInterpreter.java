@@ -221,9 +221,9 @@ public class MainInterpreter implements Interpreter
    *
    * <p>
    * Built on {@link Runner}, so the actual execution is exactly
-   * {@code runCommand}/{@code runModule}/{@code runFile} - see
-   * {@code plan/PythonCLI.md} for why this isn't done via {@code Py_RunMain}
-   * or by reading {@code PyConfig}'s own already-parsed argv fields.</p>
+   * {@code runCommand}/{@code runModule}/{@code runFile}; it deliberately
+   * does not go through {@code Py_RunMain} or read {@code PyConfig}'s own
+   * already-parsed argv fields.</p>
    *
    * @param args command-line arguments, as passed to {@link #main(String[])}.
    */

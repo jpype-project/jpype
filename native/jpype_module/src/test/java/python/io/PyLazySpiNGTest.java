@@ -23,7 +23,7 @@ import python.lang.PyString;
 import python.lang.PyTestHarness;
 
 /**
- * Proves the lazy SPI hook (see {@code plan/SPI.md}) fires with no
+ * Proves the lazy SPI hook fires with no
  * explicit invocation: {@code _io.StringIO} is registered under
  * {@code python.io.PyIOWrapperService#getResources()} with
  * {@code lazy: true}, so nothing on the Java side ever calls

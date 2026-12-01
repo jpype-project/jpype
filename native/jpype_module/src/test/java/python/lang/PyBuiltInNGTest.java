@@ -164,7 +164,7 @@ public class PyBuiltInNGTest extends PyTestHarness
   }
 
   /**
-   * Isolation harness for plan/FunctionRetrieval.md: four combinations of
+   * Isolation harness for function retrieval: four combinations of
    * {retrieval via getattr vs eval} x {invocation via PyCallable.call() vs
    * context.call()} against the same plain module-level function, to
    * determine which axis (retrieval or invocation) is actually broken.

@@ -712,7 +712,7 @@ _jpype._concrete = {}
 _jpype._protocol = {}
 _jpype._methods = {}
 
-# SPI lazy registration (see plan/SPI.md): dict[str module -> dict[str
+# SPI lazy registration: dict[str module -> dict[str
 # className -> (javaInterface, methodsSource)]], populated at startup by
 # _jbridge._installer_register_lazy_class from each provider's
 # getLazyResources(), and drained by _LazyCache below the first time a

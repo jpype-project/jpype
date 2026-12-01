@@ -22,7 +22,7 @@ import common
 
 class StreamRedirectTestCase(common.JPypeTestCase):
     """ Exercises the ``toPython()`` customizers added to the ``java.io``
-    stream hierarchy (plan/StreamRedirect.md): a Java Writer/Reader/
+    stream hierarchy: a Java Writer/Reader/
     OutputStream/InputStream duck-typed as a Python ``io.TextIOBase``
     stream, suitable for assignment to ``sys.stdout``/``sys.stderr``/
     ``sys.stdin``.

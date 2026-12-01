@@ -507,7 +507,7 @@ JPPyObject JPProxyIndirectDict::getCallable(JPContext* context, PyObject* name, 
 	// wrapper itself. This is what makes a $-prefixed (direct-dispatch,
 	// unmangled) method reachable through the same construction real SPI
 	// providers use (_jpype._concrete + merged methods dict) - those
-	// methods are never in the dict by design (see plan/NameMangling.md),
+	// methods are never in the dict by design (they are stored mangled),
 	// so without this the dict route could never serve them at all.
 	// Safe for existing "."-mangled dict interfaces: the mangle-completeness
 	// test (test_proxy_mangle.py) guarantees every one of their dict keys

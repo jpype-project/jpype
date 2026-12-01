@@ -21,7 +21,7 @@ import org.testng.annotations.BeforeClass;
 import org.testng.annotations.Test;
 
 /**
- * Proves (or disproves) {@code plan/NumpyBufferBench.md}'s claim: jpype's
+ * Checks the claim that jpype's
  * existing buffer-protocol surface ({@link PyMemoryView}/{@link PyBuffer})
  * is already sufficient for numpy interop via {@code np.frombuffer}/
  * {@code np.asarray} - no numpy-specific glue code needed in jpype itself,

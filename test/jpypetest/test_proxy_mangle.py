@@ -25,8 +25,8 @@ _OBJECT_METHOD_NAMES = frozenset(("equals", "hashCode", "toString"))
 
 
 def _mangle(name):
-    # Mirrors org.jpype.proxy.ProxyType.mangle(String) exactly - see
-    # plan/NameMangling.md. Any drift between the two must fail this test.
+    # Mirrors org.jpype.proxy.ProxyType.mangle(String) exactly. Any drift
+    # between the two must fail this test.
     # equals/hashCode/toString are never mangled regardless of `mangle`:
     # java.lang.reflect.Proxy special-cases these three and always
     # dispatches via Object.class's own Method (ProxyFactory.objectMethods),
@@ -43,7 +43,7 @@ def _mangle(name):
 
 
 class ProxyMangleCompletenessTestCase(common.JPypeTestCase):
-    """Guards plan/NameMangling.md's atomic Java-trigger/Python-key-rename
+    """Guards the atomic Java-trigger/Python-key-rename
     pair: for every interface that is mangle-eligible (descends from
     python.lang.PyObject) and registered as a proxy dispatch table, every
     abstract method it declares must have a correspondingly-mangled key in
@@ -119,8 +119,7 @@ class ProxyMangleCompletenessTestCase(common.JPypeTestCase):
                     # abstract with no @Bypass annotation) - never routed to
                     # a Python callable, see ProxyType.java.
                     continue
-                # Only python.lang/python.io interfaces are mangle-scoped by
-                # plan/NameMangling.md; a plain java.util.List/Collection
+                # Only python.lang/python.io interfaces are mangle-scoped; a plain java.util.List/Collection
                 # abstract method (e.g. add/clear/indexOf/toArray on
                 # PySequence's List<T> superinterface) was never routed
                 # through the Python dispatch map before this change either

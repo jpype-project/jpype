@@ -17,7 +17,7 @@
 package python.lang;
 
 /**
- * Test-only fixture interface for {@code plan/DispatchFallback.md}: proves
+ * Test-only fixture interface for the {@code $}-method dispatch fallback: proves
  * that {@code $}-prefixed methods on a {@link PyObject}-rooted interface
  * fall through the mangled dispatch map to a real Python object's own
  * attributes, with overload selection, {@link PyKwArgs}-based keyword
@@ -35,7 +35,7 @@ public interface PyAliceBobCharlieDerik extends PyObject
 
   PyTuple $derik(PyKwArgs kw);
 
-  // --- Adversarial edge cases (plan/DispatchFallback.md "hazard" pass) ---
+  // --- Adversarial edge cases ---
 
   /** Real attribute, but calling it always raises on the Python side. */
   PyTuple $hazel();

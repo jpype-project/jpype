@@ -17,7 +17,7 @@ import python.lang.PyTestHarness;
 
 /**
  * Regression guard for the buffered rewrite of the {@code python.io}
- * adapters (plan/IO.md section C): confirms N small Java-side calls collapse
+ * adapters: confirms N small Java-side calls collapse
  * into O(N / bufferSize) calls into Python, not O(N) — correctness alone
  * (covered by {@link PyIOStreamAdapterNGTest}/{@link PyReaderAdapterNGTest}/
  * {@link PyWriterAdapterNGTest}) wouldn't catch a regression back to 1:1

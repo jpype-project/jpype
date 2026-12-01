@@ -17,7 +17,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 
 /**
- * Study A (plan/JpypeDeRiskingStudy.md, deephaven-core): does JPype's
+ * Does JPype's
  * automatic per-call GIL guard ({@code JPPyCallAcquire}) hold up under
  * many uncoordinated Java threads calling into the single shared
  * {@link MainInterpreter}, with no synchronization on the Java side beyond

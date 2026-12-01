@@ -1359,7 +1359,7 @@ static PyModuleDef_Slot jpype_slots[] = {
 #if PY_VERSION_HEX>=0x030c0000
 	// Declares eligibility for a genuinely isolated (own-GIL) subinterpreter
 	// config. Requires multi-phase init (this slot array) to even be
-	// offered - see plan/MultiPhaseInit.md.
+	// offered.
 	{Py_mod_multiple_interpreters, Py_MOD_PER_INTERPRETER_GIL_SUPPORTED},
 #endif
 	// No {Py_mod_gil, Py_MOD_GIL_NOT_USED}: JPype is not safe without the
