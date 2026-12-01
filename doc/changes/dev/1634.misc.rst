@@ -1,0 +1,1 @@
+The conda recipe in ``project/conda_recipe`` uses Ninja on Unix only, matching the conda-forge feedstock.
