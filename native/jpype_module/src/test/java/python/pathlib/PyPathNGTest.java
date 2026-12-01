@@ -148,10 +148,16 @@ public class PyPathNGTest extends PyTestHarness
   public void testPathFromNioPath() throws IOException
   {
     java.nio.file.Path nioPath = Files.createTempDirectory("jpype-pathlib-test");
-    PyPath p = Pathlib.using(context).pathFromNioPath(nioPath);
+    try
+    {
+      PyPath p = Pathlib.using(context).pathFromNioPath(nioPath);
 
-    assertTrue(p.isDirectory());
-    assertEquals(p.toString(), nioPath.toString());
+      assertTrue(p.isDirectory());
+      assertEquals(p.toString(), nioPath.toString());
+    } finally
+    {
+      Files.deleteIfExists(nioPath);
+    }
   }
 
 }

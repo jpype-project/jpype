@@ -119,8 +119,15 @@ public class LauncherNGTest
   public void testCheckPathFindsExecutableOnRealPath()
   {
     // Uses the real process PATH (this is what checkPath actually reads -
-    // there is no injection point for it). /usr/bin/sh (or equivalent) is
-    // present and executable on every POSIX system this project targets.
+    // there is no injection point for it), so it needs a POSIX `sh` on it.
+    if (File.pathSeparatorChar == ';')
+      throw new org.testng.SkipException("needs a POSIX shell");
+    String envPath = System.getenv("PATH");
+    boolean shOnPath = envPath != null && java.util.Arrays.stream(envPath.split(File.pathSeparator))
+            .map(d -> java.nio.file.Paths.get(d, "sh"))
+            .anyMatch(f -> Files.isRegularFile(f) && Files.isExecutable(f));
+    if (!shOnPath)
+      throw new org.testng.SkipException("no executable 'sh' on PATH");
     Launcher launcher = new Launcher();
     String found = checkPath(launcher, "sh");
     assertNotNull(found, "expected 'sh' to be found on PATH=" + System.getenv("PATH"));
@@ -274,9 +281,10 @@ public class LauncherNGTest
   @Test
   public void testFindLocalWheelReturnsOneOfSeveralEquallyValidMatches() throws IOException
   {
-    // Both files satisfy the filters - findLocalWheel's ordering isn't
-    // documented/guaranteed, so just assert it deterministically picks one
-    // of the two valid candidates rather than failing or returning null.
+    // Both files satisfy the filters - findLocalWheel returns the first in
+    // directory-listing order, which is not guaranteed, so just assert it
+    // picks one of the two valid candidates rather than failing or
+    // returning null.
     Launcher launcher = new Launcher();
     Path dir = newTempDir();
     Path a = Files.createFile(dir.resolve("JPype1-1.6.0-cp310-cp310-linux_x86_64.whl"));

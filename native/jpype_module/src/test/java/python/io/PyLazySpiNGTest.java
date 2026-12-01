@@ -17,6 +17,10 @@
 package python.io;
 
 import static org.testng.Assert.*;
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+import org.testng.annotations.BeforeMethod;
 import org.testng.annotations.Test;
 import python.lang.PyObject;
 import python.lang.PyString;
@@ -31,9 +35,51 @@ import python.lang.PyTestHarness;
  * entirely on the Python side is cast straight to {@link PyStringIO}, and
  * the {@code _jpype._cache} probe-miss hook must resolve it on its own the
  * first time it crosses into Java.
+ *
+ * <p>
+ * The interpreter is shared by the whole suite, and any earlier test that
+ * passes an {@code _io} object to Java drains the pending registration.
+ * Each test therefore re-arms {@code StringIO} as pending first (using the
+ * same stash function and resource body as startup) and checks that it is
+ * pending, so the lazy path is exercised regardless of test order.</p>
  */
 public class PyLazySpiNGTest extends PyTestHarness
 {
+
+  private static final String RESOURCE = "/python/io/spi/_io.StringIO.pyspi";
+
+  @BeforeMethod
+  public void rearmLazyStringIO() throws IOException
+  {
+    String text;
+    try (InputStream in = PyIOWrapperService.class.getResourceAsStream(RESOURCE))
+    {
+      assertNotNull(in, "missing resource " + RESOURCE);
+      text = new String(in.readAllBytes(), StandardCharsets.UTF_8);
+    }
+    String body = text.substring(text.indexOf("---\n") + 4);
+    String literal = "'" + body.replace("\\", "\\\\").replace("'", "\\'")
+            .replace("\n", "\\n").replace("\r", "\\r") + "'";
+    context.exec("import _io, _jpype\n"
+            + "from jpype import _jbridge\n"
+            + "_jpype._concrete.pop(_io.StringIO, None)\n"
+            + "_jpype._cache.pop(_io.StringIO, None)\n"
+            + "_jbridge._installer_register_lazy_class('_io', 'StringIO', "
+            + "'python.io.PyStringIO', " + literal + ")\n");
+    assertTrue(isPending(), "StringIO should be pending before the cast");
+  }
+
+  private boolean isPending()
+  {
+    return context.eval("'StringIO' in __import__('_jpype')._lazy_pending.get('_io', {})")
+            .toString().equals("True");
+  }
+
+  private boolean isResolved()
+  {
+    return context.eval("__import__('_io').StringIO in __import__('_jpype')._concrete")
+            .toString().equals("True");
+  }
 
   @Test
   public void testRawPythonStringIOResolvesLazily()
@@ -43,6 +89,8 @@ public class PyLazySpiNGTest extends PyTestHarness
     PyStringIO instance = (PyStringIO) raw;
 
     assertNotNull(instance);
+    assertFalse(isPending(), "the probe-miss hook should drain the pending entry");
+    assertTrue(isResolved(), "the probe-miss hook should register StringIO");
     PyString value = instance.getvalue();
     assertEquals(value.toString(), "hello");
   }
@@ -52,6 +100,7 @@ public class PyLazySpiNGTest extends PyTestHarness
   {
     PyStringIO instance = (PyStringIO) context.eval("__import__('io').StringIO('abcdef')");
 
+    assertFalse(isPending(), "the probe-miss hook should drain the pending entry");
     instance.seek(2);
 
     assertEquals(instance.tell(), 2L);

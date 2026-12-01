@@ -38,8 +38,8 @@ public class CallerSensitiveNGTest extends PyTestHarness
   public void testCallerSensitiveMethodInvocation()
   {
     PyObject result = context.eval(
-            "__import__('jpype').JClass('java.lang.Class').forName('java.lang.String')");
-    assertNotNull(result);
+            "str(__import__('jpype').JClass('java.lang.Class').forName('java.lang.String').getName())");
+    assertEquals(result.toString(), "java.lang.String");
   }
 
 }

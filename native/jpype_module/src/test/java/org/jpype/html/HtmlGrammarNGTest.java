@@ -129,7 +129,8 @@ public class HtmlGrammarNGTest
     assertFalse(rule.next(p, gt));
   }
 
-  @Test(expectedExceptions = RuntimeException.class)
+  @Test(expectedExceptions = RuntimeException.class,
+          expectedExceptionsMessageRegExp = "Comment contains <!--")
   public void testStartCommentDirectNextErrorsOnNonGt()
   {
     HtmlParser p = new HtmlParser();

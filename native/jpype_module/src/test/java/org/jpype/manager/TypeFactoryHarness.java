@@ -68,8 +68,6 @@ public class TypeFactoryHarness implements TypeFactory, TypeAudit
           int modifiers)
   {
     value++;
-    System.out.println("defineArrayClass " + value + ": " + name);
-    System.out.println("  modifiers: " + ModifierCode.decode(modifiers));
     Resource resource = new ArrayClassResource(value, "array class " + name, cls);
     resourceMap.put(value, resource);
     return value;
@@ -81,14 +79,8 @@ public class TypeFactoryHarness implements TypeFactory, TypeAudit
           Class<?> cls, String name, long superClass, long[] interfaces, int modifiers)
   {
     value++;
-    System.out.println("defineObjectClass " + value + ": " + name);
-    System.out.println("  modifiers: " + ModifierCode.decode(modifiers));
     if (superClass != 0)
-    {
-      ClassResource superClassResource = assertResource(superClass, ClassResource.class);
-      System.out.println("  super: " + superClass + " " + superClassResource.getName());
-    }
-    this.dumpResourceList("interfaces", interfaces);
+      assertResource(superClass, ClassResource.class);
 
     Resource resource = new ObjectClassResource(value, "object class " + name, cls);
     resourceMap.put(value, resource);
@@ -101,8 +93,6 @@ public class TypeFactoryHarness implements TypeFactory, TypeAudit
           String name, Class<?> cls,  int modifiers)
   {
     value++;
-    System.out.println("defineObjectClass " + value + ": " + cls.toString());
-    System.out.println("  modifiers: " + ModifierCode.decode(modifiers));
     Resource resource = new PrimitiveClassResource(value, "primitive class " + cls.getName(), cls);
     resourceMap.put(value, resource);
     return value;
@@ -128,8 +118,6 @@ public class TypeFactoryHarness implements TypeFactory, TypeAudit
         assertResource(methodList[i], MethodDispatchResource.class);
       for (int i = 0; i < fieldList.length; ++i)
         assertResource(fieldList[i], FieldResource.class);
-
-      System.out.println("assignMembers " + classId + " " + classResource.getName());
     } catch (Exception ex)
     {
       System.out.println("Fail in assignClass");
@@ -148,13 +136,9 @@ public class TypeFactoryHarness implements TypeFactory, TypeAudit
           long fieldTypeId,
           int modifiers)
   {
-    ClassResource classResource = assertResource(classId, ClassResource.class);
-    ClassResource fieldResource = assertResource(fieldTypeId, ClassResource.class);
+    assertResource(classId, ClassResource.class);
+    assertResource(fieldTypeId, ClassResource.class);
     value++;
-    System.out.println("defineField " + value + ":" + name);
-    System.out.println("  modifiers: " + ModifierCode.decode(modifiers));
-    System.out.println("  class: " + classResource.getName());
-    System.out.println("  fieldType: " + fieldResource.getName());
 
     resourceMap.put(value, new FieldResource(value, "field " + field.getName(), field));
     return value;
@@ -172,9 +156,6 @@ public class TypeFactoryHarness implements TypeFactory, TypeAudit
     for (int i = 0; i < overloadList.length; ++i)
       assertResource(overloadList[i], MethodResource.class);
     value++;
-    System.out.println("defineMethod " + value + ": " + name);
-    System.out.println("  modifiers: " + ModifierCode.decode(modifiers));
-    System.out.flush();
 
     resourceMap.put(value, new MethodResource(value, "method " + method.toString(), method));
     return value;
@@ -200,14 +181,10 @@ public class TypeFactoryHarness implements TypeFactory, TypeAudit
           long[] overloadList,
           int modifiers)
   {
-    ClassResource classResource = assertResource(classId, ClassResource.class);
+    assertResource(classId, ClassResource.class);
     for (int i = 0; i < overloadList.length; ++i)
       assertResource(overloadList[i], MethodResource.class);
     value++;
-    System.out.println("defineMethodDispatch " + value + ": '" + name + "' for " + classResource.getName());
-    System.out.println("  modifiers: " + ModifierCode.decode(modifiers));
-    this.dumpResourceList("members", overloadList);
-
     resourceMap.put(value, new MethodDispatchResource(value, "dispatch " + name));
     return value;
   }
@@ -218,7 +195,6 @@ public class TypeFactoryHarness implements TypeFactory, TypeAudit
   @Override
   public void destroy(long ctx, long[] resources, int sz)
   {
-    System.out.println("destroy resources " + sz);
     for (int i = 0; i < sz; ++i)
     {
       long r = resources[i];
@@ -226,7 +202,6 @@ public class TypeFactoryHarness implements TypeFactory, TypeAudit
       {
         //  if (r==0)
         //    continue;
-        System.out.println("  destroy " + r + ": " + this.resourceMap.get(r).getName());
         lastDestroyed = this.resourceMap.remove(r);
         if (!(lastDestroyed instanceof DeletedResource))
         {
@@ -294,7 +269,6 @@ public class TypeFactoryHarness implements TypeFactory, TypeAudit
   {
     StringBuffer failures = new StringBuffer();
     String nl = System.lineSeparator();
-    System.out.println("Verify " + desc.cls.toString());
     if (desc.methodCounter != desc.methods.length)
     {
       failures.append("  Method counter inconsistency").append(nl);
@@ -348,48 +322,29 @@ public class TypeFactoryHarness implements TypeFactory, TypeAudit
     String s = failures.toString();
     if (s.isEmpty())
       return;
-    System.out.println(s);
     dump(desc);
-    try
-    {
-      Thread.sleep(200);
-    } catch (InterruptedException ex)
-    {
-      throw new RuntimeException(ex);
-    }
-    throw new RuntimeException("Verify failed");
+    throw new RuntimeException("Verify failed for " + desc.cls + nl + s);
   }
 
   @Override
   public void failFindMethod(ClassDescriptor desc, Method requestedMethod)
   {
-
-    System.out.println("Failed to find method:");
-    System.out.println(" requested: " + requestedMethod.toString());
-    System.out.println(" class: " + desc.cls.getName());
-    System.out.println(" declaring class: " + requestedMethod.getDeclaringClass());
-    System.out.println(" methods: " + desc.methodIndex.length);
-    for (int i = 0; i < desc.methodIndex.length; ++i)
+    StringBuilder msg = new StringBuilder();
+    String nl = System.lineSeparator();
+    msg.append("method not found ").append(requestedMethod).append(nl)
+            .append(" class: ").append(desc.cls.getName()).append(nl)
+            .append(" declaring class: ").append(requestedMethod.getDeclaringClass()).append(nl)
+            .append(" methods: ").append(desc.methodIndex.length).append(nl);
+    for (Executable m : desc.methodIndex)
     {
-      if (desc.methodIndex[i] == null)
-        System.out.println("    null");
-      else
-        System.out.println("    " + desc.methodIndex[i].toString()
-                + " " + (desc.methodIndex[i].equals(requestedMethod)));
+      msg.append("    ").append(m == null ? "null" : m + " " + m.equals(requestedMethod)).append(nl);
     }
-    System.out.println("  declared methods:");
+    msg.append("  declared methods:").append(nl);
     for (Method dmethod : desc.cls.getDeclaredMethods())
     {
-      System.out.println("    " + dmethod.toString());
+      msg.append("    ").append(dmethod).append(nl);
     }
-    try
-    {
-      Thread.sleep(200);
-    } catch (InterruptedException ex)
-    {
-      throw new RuntimeException(ex);
-    }
-    throw new RuntimeException("method not found " + requestedMethod);
+    throw new RuntimeException(msg.toString());
   }
 //</editor-fold>
 //<editor-fold desc="inner" defaultstate="collapsed">

@@ -39,30 +39,59 @@ import static org.testng.Assert.fail;
 public class MainInterpreterDispatchNGTest extends PyTestHarness
 {
 
+  /**
+   * Dispatch discards the namespace the code ran in, so the dispatched
+   * code records its result on the {@code sys} module, which the test
+   * reads back and removes.
+   */
+  private static String takeSysResult(String name)
+  {
+    try
+    {
+      return context.eval("getattr(__import__('sys'), '" + name + "', None)").toString();
+    } finally
+    {
+      context.exec("import sys\nif hasattr(sys, '" + name + "'): delattr(sys, '" + name + "')\n");
+    }
+  }
+
   @Test
   public void testDashCRunsCommand()
   {
     MainInterpreter interpreter = MainInterpreter.getInstance();
     interpreter.dispatch(new String[]
     {
-      "-c", "import sys; sys.stdout.write('')"
+      "-c", "import sys; sys._jp_dispatch_result = (6 * 7, list(sys.argv))", "a1"
     });
-    // Interpreter must still be usable afterward.
-    assertEquals(context.eval("1+1").toString(), "2");
+    assertEquals(takeSysResult("_jp_dispatch_result"), "(42, ['-c', 'a1'])");
   }
 
   @Test
-  public void testDashMRunsModule()
+  public void testDashMRunsModule() throws IOException
   {
-    MainInterpreter interpreter = MainInterpreter.getInstance();
-    // "this" is the cheap stdlib Zen-of-Python easter-egg module used
-    // elsewhere in RunnerNGTest - no external dependency, observable only
-    // via its stdout side effect, safe to run unconditionally.
-    interpreter.dispatch(new String[]
+    Path dir = Files.createTempDirectory("jpype-dispatch-mod");
+    Path module = dir.resolve("jp_dispatch_mod.py");
+    Files.write(module, ("import sys\n"
+            + "sys._jp_dispatch_result = (__name__, 6 * 7, sys.argv[1:])\n")
+            .getBytes(StandardCharsets.UTF_8));
+    String quoted = "r'" + dir.toString() + "'";
+    context.exec("import sys\nsys.path.insert(0, " + quoted + ")\n");
+    try
     {
-      "-m", "this"
-    });
-    assertEquals(context.eval("1+1").toString(), "2");
+      MainInterpreter interpreter = MainInterpreter.getInstance();
+      interpreter.dispatch(new String[]
+      {
+        "-m", "jp_dispatch_mod", "a1"
+      });
+      assertEquals(takeSysResult("_jp_dispatch_result"), "('__main__', 42, ['a1'])");
+    } finally
+    {
+      context.exec("import sys\n"
+              + "while " + quoted + " in sys.path: sys.path.remove(" + quoted + ")\n"
+              + "sys.modules.pop('jp_dispatch_mod', None)\n"
+              + "sys.path_importer_cache.pop(" + quoted + ", None)\n");
+      deleteTree(dir);
+    }
   }
 
   @Test
@@ -72,16 +101,30 @@ public class MainInterpreterDispatchNGTest extends PyTestHarness
     Path script = Files.createTempFile("jpype-dispatch-test", ".py");
     try
     {
-      Files.write(script, "_dispatch_result = 6 * 7\n".getBytes(StandardCharsets.UTF_8));
+      Files.write(script, ("import sys\n"
+              + "_dispatch_result = 6 * 7\n"
+              + "sys._jp_dispatch_result = (__name__, _dispatch_result)\n")
+              .getBytes(StandardCharsets.UTF_8));
       MainInterpreter interpreter = MainInterpreter.getInstance();
       interpreter.dispatch(new String[]
       {
         script.toString()
       });
-      assertEquals(context.eval("1+1").toString(), "2");
+      assertEquals(takeSysResult("_jp_dispatch_result"), "('__main__', 42)");
     } finally
     {
       Files.deleteIfExists(script);
+    }
+  }
+
+  private static void deleteTree(Path root) throws IOException
+  {
+    if (!Files.exists(root))
+      return;
+    try (java.util.stream.Stream<Path> walk = Files.walk(root))
+    {
+      for (Path p : (Iterable<Path>) walk.sorted(java.util.Comparator.reverseOrder())::iterator)
+        Files.deleteIfExists(p);
     }
   }
 
@@ -130,6 +173,7 @@ public class MainInterpreterDispatchNGTest extends PyTestHarness
       fail("expected PySystemExit");
     } catch (PySystemExit expected)
     {
+      assertEquals(expected.get().getAttributes().get("code").toString(), "2");
     }
     assertEquals(context.eval("1+1").toString(), "2");
   }
@@ -149,11 +193,11 @@ public class MainInterpreterDispatchNGTest extends PyTestHarness
   {
     MainInterpreter.main(new String[]
     {
-      "-c", "_main_entry_result = 6 * 7"
+      "-c", "import sys; _main_entry_result = 6 * 7; sys._jp_main_entry_result = _main_entry_result"
     });
     // main() doesn't return the executed namespace (unlike
-    // Runner.runCommand), so just confirm the interpreter is still alive
-    // and usable afterward.
+    // Runner.runCommand), so the command records its result on sys.
+    assertEquals(takeSysResult("_jp_main_entry_result"), "42");
     assertEquals(context.eval("1+1").toString(), "2");
   }
 

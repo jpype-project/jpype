@@ -220,23 +220,48 @@ public class SupportNGTest
     assertEquals(frames[0], SupportNGTest.class.getName());
   }
 
-  @Test
-  public void testGetStackTraceWithEnclosingTruncates() throws Exception
+  private static StackTraceElement frame(String method)
   {
+    return new StackTraceElement("pkg.Cls", method, "Cls.java", 1);
+  }
+
+  @Test
+  public void testGetStackTraceWithEnclosingTruncates()
+  {
+    // The inner trace is cut just before the first frame of the enclosing
+    // trace, leaving only the frames unique to the inner exception.
+    Throwable th = new RuntimeException("inner");
+    th.setStackTrace(new StackTraceElement[]
+    {
+      frame("a"), frame("b"), frame("c"), frame("d")
+    });
     Throwable enclosing = new RuntimeException("enclosing");
-    Throwable th;
-    try
+    enclosing.setStackTrace(new StackTraceElement[]
     {
-      throw new RuntimeException("inner");
-    } catch (RuntimeException ex)
+      frame("c"), frame("d")
+    });
+    Object[] frames = Support.getStackTrace(th, enclosing);
+    assertEquals(frames, new Object[]
     {
-      th = ex;
-    }
-    Object[] framesWithout = Support.getStackTrace(th, null);
-    Object[] framesWith = Support.getStackTrace(th, enclosing);
-    assertNotNull(framesWith);
-    // Truncated (or equal, if no common frame is found) - never longer.
-    assertTrue(framesWith.length <= framesWithout.length);
+      "pkg.Cls", "a", "Cls.java", 1,
+      "pkg.Cls", "b", "Cls.java", 1
+    });
+  }
+
+  @Test
+  public void testGetStackTraceWithUnrelatedEnclosingKeepsFullTrace()
+  {
+    Throwable th = new RuntimeException("inner");
+    th.setStackTrace(new StackTraceElement[]
+    {
+      frame("a"), frame("b")
+    });
+    Throwable enclosing = new RuntimeException("enclosing");
+    enclosing.setStackTrace(new StackTraceElement[]
+    {
+      frame("z")
+    });
+    assertEquals(Support.getStackTrace(th, enclosing).length, 8);
   }
 
   @Test

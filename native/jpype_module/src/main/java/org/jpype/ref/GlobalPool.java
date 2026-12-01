@@ -134,6 +134,16 @@ public final class GlobalPool
    */
   public GlobalPool(long contextAddress)
   {
+    this(contextAddress, true);
+  }
+
+  /**
+   * Package-private test hook: constructs a pool that is only registered
+   * when {@code register} is true, so tests can mint pools with arbitrary
+   * prefixes without displacing a live interpreter's registry entry.
+   */
+  GlobalPool(long contextAddress, boolean register)
+  {
     int id = NEXT_PREFIX.getAndIncrement();
     if ((id & (int) PREFIX_MASK) == 0)
     {
@@ -145,7 +155,8 @@ public final class GlobalPool
     slots = new Object[1][];
     slots[0] = new Object[BLOCK_SIZE];
     occupied = new long[1];
-    REGISTRY.put(this.prefix, this);
+    if (register)
+      REGISTRY.put(this.prefix, this);
   }
 
   /**
@@ -234,6 +245,45 @@ public final class GlobalPool
   int prefixForTest()
   {
     return prefix;
+  }
+
+  /** Package-private test hook - not part of the public contract. */
+  int stampForTest()
+  {
+    return stamp;
+  }
+
+  /**
+   * Package-private test hook: registers this pool only if no other pool
+   * currently holds its prefix.
+   *
+   * @return true if this pool is now registered under its prefix.
+   */
+  boolean registerIfAbsentForTest()
+  {
+    GlobalPool existing = REGISTRY.putIfAbsent(prefix, this);
+    return existing == null || existing == this;
+  }
+
+  /**
+   * Package-private test hook: unregisters this pool, leaving the slot
+   * untouched if a different pool holds its prefix.
+   */
+  void unregisterForTest()
+  {
+    REGISTRY.remove(prefix, this);
+  }
+
+  /** Package-private test hook - not part of the public contract. */
+  static int nextPrefixForTest()
+  {
+    return NEXT_PREFIX.get();
+  }
+
+  /** Package-private test hook - not part of the public contract. */
+  static void setNextPrefixForTest(int next)
+  {
+    NEXT_PREFIX.set(next);
   }
 
   private synchronized void remove(long handle)

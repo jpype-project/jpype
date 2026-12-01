@@ -20,13 +20,14 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import org.testng.SkipException;
 import org.testng.annotations.Test;
 import python.exceptions.PySystemExit;
+import python.exceptions.PyValueError;
 import python.lang.PyDict;
 import python.lang.PyObject;
 import python.lang.PyTestHarness;
 import static org.testng.Assert.assertEquals;
-import static org.testng.Assert.assertTrue;
 import static org.testng.Assert.fail;
 
 /**
@@ -85,9 +86,9 @@ public class RunnerNGTest extends PyTestHarness
     {
       runner.runCommand("raise ValueError('boom')");
       fail("expected an exception");
-    } catch (RuntimeException expected)
+    } catch (PyValueError expected)
     {
-      // expected - a plain Python exception raised from the command.
+      assertEquals(expected.get().getAttributes().get("args").toString(), "('boom',)");
     }
     PyObject after = context.eval("__import__('sys').argv");
     assertEquals(after.toString(), beforeStr);
@@ -124,7 +125,7 @@ public class RunnerNGTest extends PyTestHarness
       fail("expected PySystemExit");
     } catch (PySystemExit expected)
     {
-      assertTrue(expected.get() != null);
+      assertEquals(exitCode(expected), "3");
     }
     // Interpreter must still be usable afterward.
     assertEquals(context.eval("1+1").toString(), "2");
@@ -133,24 +134,29 @@ public class RunnerNGTest extends PyTestHarness
   @Test
   public void testPipInstallIsRunModulePipWithArgs()
   {
-    // Don't actually hit the network / pip in this test - just confirm the
-    // dispatch shape: pipInstall("list") should behave like `python -m pip
-    // list`. `pip list` touches no network and is safe to run
-    // unconditionally. Real pip's __main__ always calls sys.exit(), even on
-    // success (exit code 0) - so a clean run surfaces as PySystemExit(0),
-    // not a normal return. That's correct behavior, not a bug: it's the
-    // same SystemExit translation exercised in
-    // testSystemExitFromCommandSurfacesAsPySystemExit, just reached via
-    // pipInstall/runModule instead of runCommand.
+    // Confirms the dispatch shape: pipInstall("list", ...) behaves like
+    // `python -m pip list ...`. The version check is disabled so the run
+    // never reaches for the network. Real pip's __main__ always calls
+    // sys.exit(), even on success - so a clean run surfaces as
+    // PySystemExit(0), not a normal return, the same SystemExit
+    // translation exercised in testSystemExitFromCommandSurfacesAsPySystemExit.
+    if (context.eval("__import__('importlib.util').util.find_spec('pip') is None")
+            .toString().equals("True"))
+      throw new SkipException("pip is not installed in this interpreter");
     Runner runner = new Runner(MainInterpreter.getInstance());
     try
     {
-      runner.pipInstall("list");
+      runner.pipInstall("list", "--disable-pip-version-check");
       fail("expected PySystemExit(0), matching real `pip list`'s own sys.exit(0)");
     } catch (PySystemExit expected)
     {
-      // expected.
+      assertEquals(exitCode(expected), "0");
     }
     assertEquals(context.eval("1+1").toString(), "2");
+  }
+
+  private static String exitCode(PySystemExit ex)
+  {
+    return ex.get().getAttributes().get("code").toString();
   }
 }

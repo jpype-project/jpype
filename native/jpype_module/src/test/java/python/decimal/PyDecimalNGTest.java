@@ -1,6 +1,7 @@
 // --- file: python/decimal/PyDecimalNGTest.java ---
 package python.decimal;
 
+import python.exceptions.PyZeroDivisionError;
 import java.math.BigDecimal;
 import static org.testng.Assert.*;
 import org.testng.annotations.Test;
@@ -41,7 +42,9 @@ public class PyDecimalNGTest extends PyTestHarness
     assertEquals(a.divide(b).toString(), "2.5");
   }
 
-  @Test(expectedExceptions = RuntimeException.class)
+  // decimal.DivisionByZero derives from both DecimalException and
+  // ZeroDivisionError, so it surfaces as the ZeroDivisionError front-end.
+  @Test(expectedExceptions = PyZeroDivisionError.class)
   public void testDivideByZeroThrows()
   {
     Decimal decimal = Decimal.using(context);

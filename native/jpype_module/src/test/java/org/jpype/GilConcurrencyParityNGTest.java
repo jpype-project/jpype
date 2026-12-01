@@ -215,37 +215,51 @@ public class GilConcurrencyParityNGTest extends PyTestHarness
             + "sys.path.insert(0, _scratch_dir)\n"
             + "assert '" + moduleName + "' not in sys.modules, 'scratch module unexpectedly already imported'\n");
 
-    List<Thread> threads = new ArrayList<>();
-    AtomicBoolean sawFailure = new AtomicBoolean(false);
-    List<Throwable> errors = java.util.Collections.synchronizedList(new ArrayList<>());
-    CountDownLatch start = new CountDownLatch(1);
-
-    for (int t = 0; t < NUM_THREADS; t++)
+    try
     {
-      Thread thread = new Thread(() ->
+      List<Thread> threads = new ArrayList<>();
+      AtomicBoolean sawFailure = new AtomicBoolean(false);
+      List<Throwable> errors = java.util.Collections.synchronizedList(new ArrayList<>());
+      CountDownLatch start = new CountDownLatch(1);
+
+      for (int t = 0; t < NUM_THREADS; t++)
       {
-        try
+        Thread thread = new Thread(() ->
         {
-          start.await();
-          context.exec("import " + moduleName + "\n");
-        } catch (Throwable ex)
-        {
-          sawFailure.set(true);
-          errors.add(ex);
-        }
-      });
-      threads.add(thread);
+          try
+          {
+            start.await();
+            context.exec("import " + moduleName + "\n");
+          } catch (Throwable ex)
+          {
+            sawFailure.set(true);
+            errors.add(ex);
+          }
+        });
+        threads.add(thread);
+      }
+
+      for (Thread thread : threads)
+        thread.start();
+      start.countDown();
+      for (Thread thread : threads)
+        thread.join();
+
+      if (!errors.isEmpty())
+        errors.get(0).printStackTrace();
+      assertFalse(sawFailure.get(), "concurrent import raced/threw: " + errors);
+    } finally
+    {
+      // The interpreter is shared by the whole suite: undo the sys.path,
+      // sys.modules and importer-cache entries and delete the directory.
+      context.exec(
+              "import sys, shutil\n"
+              + "while _scratch_dir in sys.path: sys.path.remove(_scratch_dir)\n"
+              + "sys.path_importer_cache.pop(_scratch_dir, None)\n"
+              + "sys.modules.pop('" + moduleName + "', None)\n"
+              + "shutil.rmtree(_scratch_dir, ignore_errors=True)\n"
+              + "del _scratch_dir\n");
     }
-
-    for (Thread thread : threads)
-      thread.start();
-    start.countDown();
-    for (Thread thread : threads)
-      thread.join();
-
-    if (!errors.isEmpty())
-      errors.get(0).printStackTrace();
-    assertFalse(sawFailure.get(), "concurrent import raced/threw: " + errors);
   }
 
   private static int referenceCountPrimes(int start, int end)

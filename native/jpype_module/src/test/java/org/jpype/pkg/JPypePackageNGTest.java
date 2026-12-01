@@ -38,15 +38,29 @@ public class JPypePackageNGTest
   }
 
   @Test
-  public void testGetPackage()
+  public void testGetPackage() throws ClassNotFoundException
   {
     assertTrue(PackageManager.isPackage("java.lang"));
     Package pkg = new Package("java.lang");
+    // isPublic reads the access flags straight from the class file; it
+    // must agree with reflection for every top-level class in java.lang.
+    int publicCount = 0;
+    int nonPublicCount = 0;
     for (Map.Entry<String, URI> e : pkg.contents.entrySet())
     {
+      if (!e.getValue().toString().endsWith(".class"))
+        continue;
       Path p = PackageManager.getPath(e.getValue());
-      Package.isPublic(p);
+      Class<?> cls = Class.forName("java.lang." + e.getKey(), false, null);
+      boolean expected = java.lang.reflect.Modifier.isPublic(cls.getModifiers());
+      assertEquals(Package.isPublic(p), expected, e.getKey());
+      if (expected)
+        publicCount++;
+      else
+        nonPublicCount++;
     }
+    assertTrue(publicCount > 0, "expected public classes in java.lang");
+    assertTrue(nonPublicCount > 0, "expected package-private classes in java.lang");
   }
 
   @Test
@@ -54,16 +68,16 @@ public class JPypePackageNGTest
   {
     assertTrue(PackageManager.isPackage("java"));
     Package pkg = new Package("java");
-      Set<String> entries = pkg.contents.keySet();
-      assertTrue(entries.contains("rmi"));
+    Set<String> entries = pkg.contents.keySet();
+    assertTrue(entries.contains("rmi"));
   }
 
   @Test
   public void testOrg()
   {
     Package pkg = new Package("org");
-      Set<String> entries = pkg.contents.keySet();
-      assertTrue(entries.contains("jpype"));
+    Set<String> entries = pkg.contents.keySet();
+    assertTrue(entries.contains("jpype"));
   }
 
   /**

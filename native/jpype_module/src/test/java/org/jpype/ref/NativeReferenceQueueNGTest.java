@@ -36,28 +36,33 @@ public class NativeReferenceQueueNGTest extends PyTestHarness
   public void testGetQueueSizeReflectsBackingReferenceSetSize() throws Exception
   {
     NativeReferenceQueue queue = context.getContext().getReferenceQueue();
-    int baseline = queue.getQueueSize();
-    assertTrue(baseline >= 0, "queue size should never be negative");
 
     Field hostReferencesField = NativeReferenceQueue.class.getDeclaredField("hostReferences");
     hostReferencesField.setAccessible(true);
     ReferenceSet set = (ReferenceSet) hostReferencesField.get(queue);
-    assertEquals(set.size(), baseline);
 
     Field itemsField = ReferenceSet.class.getDeclaredField("items");
     itemsField.setAccessible(true);
-    try
-    {
-      itemsField.setInt(set, baseline + 5);
-      assertEquals(queue.getQueueSize(), baseline + 5);
 
-      itemsField.setInt(set, baseline);
-      assertEquals(queue.getQueueSize(), baseline);
-    } finally
+    // ReferenceSet.add/remove synchronize on the set itself; holding that
+    // lock for the whole check keeps the queue thread from changing the
+    // count between reading the baseline and restoring it.
+    synchronized (set)
     {
-      // Always restore the true count, regardless of assertion outcome -
-      // this is the live, suite-lifetime queue used by every other test.
-      itemsField.setInt(set, baseline);
+      int baseline = itemsField.getInt(set);
+      assertTrue(baseline >= 0, "queue size should never be negative");
+      assertEquals(queue.getQueueSize(), baseline);
+      try
+      {
+        itemsField.setInt(set, baseline + 5);
+        assertEquals(queue.getQueueSize(), baseline + 5);
+      } finally
+      {
+        // Always restore the true count, regardless of assertion outcome -
+        // this is the live, suite-lifetime queue used by every other test.
+        itemsField.setInt(set, baseline);
+      }
+      assertEquals(queue.getQueueSize(), baseline);
     }
   }
 

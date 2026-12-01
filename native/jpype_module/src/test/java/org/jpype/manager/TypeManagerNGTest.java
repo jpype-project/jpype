@@ -30,9 +30,7 @@ import static org.testng.Assert.fail;
  * Exercises {@code TypeManager}'s class-creation/reflection bookkeeping
  * entirely off the native bridge, using {@link TypeFactoryHarness} - a
  * fake {@code TypeFactory} built for exactly this purpose (see its own
- * Javadoc) but, until now, only wired up to a manual {@code main()}
- * driver ({@link TestTypeManager}) that never ran as part of the
- * automated suite. {@code new TypeManager(null, ...)} is TypeManager's
+ * Javadoc). {@code new TypeManager(null, ...)} is TypeManager's
  * own documented unit-testing constructor path (see its Javadoc: "This is
  * used in unittesting, but it avoids all methods that call context").
  */
