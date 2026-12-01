@@ -1,0 +1,72 @@
+schema_version: 1
+
+context:
+  name: jpype1
+  # specific to this repo only: take the version from pyproject.toml.
+  # load_from_file() resolves against the working directory: build from the repo root.
+  version: ${{ load_from_file("pyproject.toml").project.version }}
+
+package:
+  name: ${{ name }}
+  version: ${{ version }}
+
+source:
+  path: ../../
+
+build:
+  number: 0
+  script:
+    content: ${{ PYTHON }} -m pip install . -vv
+    env:
+      # make builds the C++ sources one at a time; ninja builds them in parallel
+      CMAKE_GENERATOR: Ninja
+
+requirements:
+  build:
+    - if: build_platform != target_platform
+      then:
+        - python
+        - cross-python_${{ target_platform }}
+    - ${{ compiler('c') }}
+    - ${{ compiler('cxx') }}
+    - ${{ stdlib('c') }}
+    - openjdk 11.*
+    - ant
+    - cmake
+    - ninja
+    # for readelf (dynamic libstdc++ linkage check)
+    - if: linux
+      then: binutils
+  host:
+    - python
+    - pip
+    - scikit-build-core
+  run:
+    - python
+    - packaging
+
+tests:
+  - python:
+      imports:
+        - jpype
+      pip_check: true
+  - script:
+      - python -c "import jpype; jpype.startJVM(); print(jpype.java.lang.String('hi there'));"
+    requirements:
+      run:
+        - openjdk
+
+about:
+  homepage: https://github.com/jpype-project/jpype
+  license: Apache-2.0
+  license_file: LICENSE
+  summary: A Python to Java bridge.
+  description: A Python to Java bridge.
+  documentation: http://jpype.readthedocs.io/en/stable/
+
+extra:
+  recipe-maintainers:
+    - caspervdw
+    - marscher
+    - mariusvniekerk
+    - Thrameos
