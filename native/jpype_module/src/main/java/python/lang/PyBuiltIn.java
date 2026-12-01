@@ -609,14 +609,18 @@ public class PyBuiltIn
   /**
    * Creates a single-element slice.
    *
-   * This is useful for slicing on a specific element using a tuple.
+   * This is useful for slicing on a specific element using a tuple. Negative
+   * indexes count from the end as in Python, so {@code slice(-1)} selects the
+   * last element.
    *
    * @param start the index of the element to slice on.
    * @return a new {@link PySlice} instance representing the slice.
    */
   public PySlice slice(int start)
   {
-    return backend.slice(start, start + 1, null);
+    // start + 1 == 0 would produce the empty slice [-1:0], so the last
+    // element must be selected with an open stop instead.
+    return backend.slice(start, start == -1 ? null : start + 1, null);
   }
 
   /**

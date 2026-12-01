@@ -86,12 +86,8 @@ public class PyByteArrayNGTest extends PyTestHarness
     instance.get(5);
   }
 
-  // Exercises the single-argument get(PySubscript) overload, which
-  // PyByteArray overrides from PySequence with a covariant PyInt return
-  // type. A plain PySlice would make Python's bytearray.__getitem__ return
-  // a length-N bytearray (not an int), so this uses a structural probe
-  // implementing __index__ - the actual kind of object that overload is
-  // meant for (anything usable as a single subscript position).
+  // Exercises the single-argument get(PySubscript) overload with an index
+  // subscript: a structural probe implementing __index__.
   @Test
   public void testGetBySubscriptIndex()
   {
@@ -105,9 +101,23 @@ public class PyByteArrayNGTest extends PyTestHarness
     );
     PySubscript index = (PySubscript) context.eval("_pi_ba_index");
 
-    PyInt value = instance.get(index);
+    PyInt value = (PyInt) instance.get(index);
 
     assertEquals(value.toNumber().intValue(), 66);
+  }
+
+  @Test
+  public void testGetBySlice()
+  {
+    PyByteArray instance = context.bytearrayFromHex("414243");
+
+    PyObject value = instance.get(context.slice(1, 3));
+
+    assertTrue(value instanceof PyByteArray);
+    PyByteArray slice = (PyByteArray) value;
+    assertEquals(slice.size(), 2);
+    assertEquals(slice.get(0).toNumber().intValue(), 0x42);
+    assertEquals(slice.get(1).toNumber().intValue(), 0x43);
   }
 
   @Test(expectedExceptions = IllegalArgumentException.class)

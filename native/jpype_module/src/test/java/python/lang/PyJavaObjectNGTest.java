@@ -88,11 +88,35 @@ public class PyJavaObjectNGTest extends PyTestHarness
     assertNotEquals(a, "hello");
   }
 
-  @Test(expectedExceptions = UnsupportedOperationException.class)
-  public void testBuiltinThrows()
+  @Test
+  public void testHashCodeOfNull()
+  {
+    PyJavaObject wrapped = new PyJavaObject(null);
+    assertEquals(wrapped.hashCode(), 0);
+    assertEquals(wrapped, new PyJavaObject(null));
+  }
+
+  @Test
+  public void testBuiltin()
   {
     PyJavaObject wrapped = new PyJavaObject("hello");
-    wrapped.builtin();
+    assertNotNull(wrapped.builtin());
+  }
+
+  @Test
+  public void testGetType()
+  {
+    PyJavaObject wrapped = new PyJavaObject(new java.util.ArrayList<>());
+    assertTrue(wrapped.getType().toString().contains("java.util.ArrayList"),
+            wrapped.getType().toString());
+  }
+
+  @Test
+  public void testGetTypeOfNull()
+  {
+    PyJavaObject wrapped = new PyJavaObject(null);
+    assertTrue(wrapped.getType().toString().contains("NoneType"),
+            wrapped.getType().toString());
   }
 
   @Test(expectedExceptions = UnsupportedOperationException.class)

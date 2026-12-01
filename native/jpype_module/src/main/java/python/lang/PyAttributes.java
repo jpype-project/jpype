@@ -16,52 +16,55 @@
  */
 package python.lang;
 
-import java.util.Collection;
+import java.util.AbstractMap;
+import java.util.AbstractSet;
+import java.util.Iterator;
 import java.util.Map;
+import java.util.NoSuchElementException;
 import java.util.Set;
-import org.jpype.Backend;
 
 /**
- * A {@link Map}-like implementation for accessing and manipulating Python
- * object attributes.The {@code PyAttributes} class provides a Java interface
- * for interacting with the attributes of a Python object.
- *
- * It acts as a bridge between Python's attribute handling and Java's
- * {@link Map} interface, allowing attributes to be accessed, modified, and
- * queried in a Java-friendly manner.
+ * A {@link Map} view of the attributes of a Python object.
  *
  * <p>
- * Key Features:</p>
+ * Every operation goes through Python's attribute protocol, so the map is
+ * consistent with itself and works for any object, including objects with
+ * {@code __slots__} and builtins that have no {@code __dict__}:</p>
  * <ul>
- * <li>Supports retrieving attributes using {@code get()} and
- * {@code getOrDefault()}.</li>
- * <li>Allows setting attributes using {@code put()}.</li>
- * <li>Provides methods for checking attribute existence with
- * {@code contains()}.</li>
- * <li>Integrates with Python's {@code dir()} and {@code vars()} functions.</li>
+ * <li>{@code get()} is {@code getattr(obj, key, None)} and returns
+ * {@code null} for a missing attribute.</li>
+ * <li>{@code containsKey()} is {@code hasattr(obj, key)}.</li>
+ * <li>{@code put()} is {@code setattr(obj, key, value)} and returns the
+ * previous value.</li>
+ * <li>{@code remove()} is {@code delattr(obj, key)} and returns the removed
+ * value.</li>
+ * <li>The keys are the names listed by {@code dir(obj)}, so they include
+ * attributes inherited from the type, such as methods.</li>
  * </ul>
+ *
+ * <p>
+ * Keys must be strings; other keys are never contained in the map.
+ * {@link #clear()} is not supported because attributes inherited from the
+ * type cannot be removed through the object. Use {@link #asDict()} to work
+ * with the instance dictionary directly.</p>
  *
  * <p>
  * Usage Example:</p>
  * <pre>
- * PyObject obj = BuiltIn.dict();  // Create a Python object
- * PyAttributes attributes = new PyAttributes(obj);
+ * PyAttributes attributes = obj.getAttributes();
  *
  * // Access attributes
  * PyObject value = attributes.get("key");
  *
  * // Set attributes
- * attributes.put("key", BuiltIn.str("value"));
+ * attributes.put(BuiltIn.str("key"), BuiltIn.str("value"));
  *
  * // Check existence
  * boolean exists = attributes.contains("key");
- *
- * // Clear all attributes
- * attributes.clear();
  * </pre>
  *
  */
-public class PyAttributes implements Map<PyObject, PyObject>
+public class PyAttributes extends AbstractMap<PyObject, PyObject>
 {
 
   /**
@@ -69,10 +72,6 @@ public class PyAttributes implements Map<PyObject, PyObject>
    */
   private final PyBuiltIn builtin;
 
-  /**
-   * Cached dictionary representation of the object's attributes.
-   */
-  private PyDict dict;
   /**
    * The Python object whose attributes are being managed.
    */
@@ -91,33 +90,31 @@ public class PyAttributes implements Map<PyObject, PyObject>
   }
 
   /**
-   * Returns the dictionary representation of the object's attributes.
+   * Returns the instance dictionary of the object.
    *
    * <p>
-   * This method uses Python's {@code vars()} function to retrieve the
-   * attributes as a {@link PyDict}. The dictionary is cached for
-   * performance.</p>
+   * This is Python's {@code vars(obj)}. It holds only the attributes stored
+   * on the instance itself, not those inherited from its type.</p>
    *
-   * @return a {@link PyDict} containing the object's attributes.
+   * @return a {@link PyDict} containing the object's instance attributes.
+   * @throws python.exceptions.PyTypeError if the object has no
+   * {@code __dict__}.
    */
   public PyDict asDict()
   {
-    if (this.dict == null)
-      this.dict = builtin.vars(obj);
-    return this.dict;
+    return builtin.vars(obj);
   }
 
   /**
-   * Clears all attributes of the Python object.
+   * Unsupported, as attributes inherited from the type cannot be deleted
+   * through the object.
    *
-   * <p>
-   * This method removes all attributes from the object by clearing the
-   * dictionary representation.</p>
+   * @throws UnsupportedOperationException always.
    */
   @Override
   public void clear()
   {
-    asDict().clear();
+    throw new UnsupportedOperationException("Python object attributes cannot be cleared");
   }
 
   /**
@@ -143,19 +140,9 @@ public class PyAttributes implements Map<PyObject, PyObject>
   @Override
   public boolean containsKey(Object key)
   {
-    return asDict().containsKey(key);
-  }
-
-  /**
-   * Checks whether the Python object has an attribute with the specified value.
-   *
-   * @param value is the value to check for.
-   * @return {@code true} if the value exists, {@code false} otherwise.
-   */
-  @Override
-  public boolean containsValue(Object value)
-  {
-    return asDict().containsValue(value);
+    if (!(key instanceof CharSequence))
+      return false;
+    return builtin.hasattr(obj, (CharSequence) key);
   }
 
   /**
@@ -172,31 +159,81 @@ public class PyAttributes implements Map<PyObject, PyObject>
     return builtin.dir(obj);
   }
 
+  /**
+   * Returns a view of the attributes, keyed by the names listed by
+   * {@code dir(obj)}.
+   *
+   * <p>
+   * Values are fetched when requested. Removing through the iterator deletes
+   * the attribute, and {@code Entry.setValue} sets it.</p>
+   *
+   * @return a set of the attributes of the object.
+   */
   @Override
   public Set<Entry<PyObject, PyObject>> entrySet()
   {
-    return new PyDictItems(this.asDict());
+    return new AbstractSet<Entry<PyObject, PyObject>>()
+    {
+      @Override
+      public int size()
+      {
+        return dir().size();
+      }
+
+      @Override
+      public Iterator<Entry<PyObject, PyObject>> iterator()
+      {
+        // dir() returns a new list, so this iterates over a snapshot of the
+        // names and stays valid while attributes are removed.
+        Iterator<PyObject> names = dir().iterator();
+        return new Iterator<Entry<PyObject, PyObject>>()
+        {
+          private PyObject last;
+
+          @Override
+          public boolean hasNext()
+          {
+            return names.hasNext();
+          }
+
+          @Override
+          public Entry<PyObject, PyObject> next()
+          {
+            if (!names.hasNext())
+              throw new NoSuchElementException();
+            last = names.next();
+            return new AttributeEntry(last);
+          }
+
+          @Override
+          public void remove()
+          {
+            if (last == null)
+              throw new IllegalStateException();
+            PyAttributes.this.remove(last);
+            last = null;
+          }
+        };
+      }
+    };
   }
 
   /**
    * Retrieves the value of the specified attribute.
    *
    * <p>
-   * This method is equivalent to Python's {@code getattr(obj, key)}.</p>
+   * This method is equivalent to Python's {@code getattr(obj, key, None)}.</p>
    *
    * @param key is the name of the attribute to retrieve.
-   * @return the value of the attribute.
+   * @return the value of the attribute, or {@code null} if the attribute does
+   * not exist or the key is not a string.
    */
   @Override
   public PyObject get(Object key)
   {
-    if (key == null)
+    if (!(key instanceof CharSequence))
       return null;
-    if (key instanceof CharSequence)
-      return builtin.getattr(obj, (CharSequence) key);
-    if (key instanceof PyString)
-      return builtin.getattr(obj, (PyString) key);
-    return builtin.getattr(obj, key.toString());
+    return builtin.getattrDefault(obj, key, null);
   }
 
   /**
@@ -216,25 +253,9 @@ public class PyAttributes implements Map<PyObject, PyObject>
   @Override
   public PyObject getOrDefault(Object key, PyObject defaultValue)
   {
+    if (!(key instanceof CharSequence))
+      return defaultValue;
     return builtin.getattrDefault(obj, key, defaultValue);
-  }
-
-  /**
-   * Checks whether the Python object has no attributes.
-   *
-   * @return {@code true} if the object has no attributes, {@code false}
-   * otherwise.
-   */
-  @Override
-  public boolean isEmpty()
-  {
-    return asDict().isEmpty();
-  }
-
-  @Override
-  public Set<PyObject> keySet()
-  {
-    return new PyDictKeySet<>(asDict());
   }
 
   /**
@@ -255,51 +276,85 @@ public class PyAttributes implements Map<PyObject, PyObject>
   }
 
   /**
-   * Sets multiple attributes of the given map.
+   * Removes the specified attribute.
    *
-   * @param map is the map of attributes to add.
-   */
-  @Override
-  public void putAll(Map<? extends PyObject, ? extends PyObject> map)
-  {
-    for (Entry<? extends PyObject, ? extends PyObject> v : map.entrySet())
-    {
-      builtin.backend.setattrReturn(this.obj, v.getKey(), v.getValue());
-    }
-  }
-
-  /**
-   * Unsupported operation for removing an attribute.
+   * <p>
+   * This method is equivalent to Python's {@code delattr(obj, key)}.</p>
    *
    * @param key is the name of the attribute to remove.
-   * @throws UnsupportedOperationException Always thrown.
+   * @return the removed value, or {@code null} if the attribute did not
+   * exist.
    */
   @Override
   public PyObject remove(Object key)
   {
+    if (!containsKey(key))
+      return null;
     return builtin.backend.delattrReturn(this.obj, key);
   }
 
   /**
-   * Returns the number of attributes of the Python object.
+   * Returns the number of attributes listed by {@code dir(obj)}.
    *
    * @return the number of attributes.
    */
   @Override
   public int size()
   {
-    return asDict().size();
+    return dir().size();
   }
 
   /**
-   * Returns a collection of all attribute values of the Python
-   * object.
-   *
-   * @return a {@link Collection} containing all attribute values.
+   * An entry whose value is read from and written to the object on demand.
    */
-  @Override
-  public Collection<PyObject> values()
+  private class AttributeEntry implements Entry<PyObject, PyObject>
   {
-    return asDict().values();
+
+    private final PyObject key;
+
+    AttributeEntry(PyObject key)
+    {
+      this.key = key;
+    }
+
+    @Override
+    public PyObject getKey()
+    {
+      return key;
+    }
+
+    @Override
+    public PyObject getValue()
+    {
+      return get(key);
+    }
+
+    @Override
+    public PyObject setValue(PyObject value)
+    {
+      return put(key, value);
+    }
+
+    @Override
+    public boolean equals(Object o)
+    {
+      if (!(o instanceof Entry))
+        return false;
+      Entry<?, ?> e = (Entry<?, ?>) o;
+      return key.equals(e.getKey()) && java.util.Objects.equals(getValue(), e.getValue());
+    }
+
+    @Override
+    public int hashCode()
+    {
+      PyObject value = getValue();
+      return key.hashCode() ^ (value == null ? 0 : value.hashCode());
+    }
+
+    @Override
+    public String toString()
+    {
+      return key + "=" + getValue();
+    }
   }
 }

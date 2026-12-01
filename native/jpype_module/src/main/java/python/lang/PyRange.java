@@ -16,8 +16,6 @@
  */
 package python.lang;
 
-import org.jpype.annotation.Bypass;
-
 /**
  * Java front-end interface for the Python `range` type.
  * <p>
@@ -27,30 +25,29 @@ import org.jpype.annotation.Bypass;
  * </p>
  *
  * <p>
- * The {@code PyRange} interface extends {@link PyObject} and
- * {@link PyGenerator}, allowing it to behave as both a Python object and a
- * generator in a Java environment. This enables developers to work with
- * Python's `range` functionality directly from Java.
+ * A range is iterable but is not itself an iterator: each call to
+ * {@link #iterator()} or {@link #iter()} starts a new pass over the values,
+ * as with Python's {@code iter(range)}.
  * </p>
  *
  * <p>
- * Python's `range` objects support iteration, slicing, and various attributes
- * for inspecting the sequence. This interface provides methods that align with
- * Python's `range` API, enabling efficient manipulation of ranges in Java.
+ * Python integers are unbounded, so the values of a range are exposed as
+ * {@code long}. Values outside the range of a {@code long} raise an
+ * overflow error.
  * </p>
  *
  * <p>
  * Example usage:
  * <pre>
  * PyRange range = BuiltIn.range(1,5); // Obtain a PyRange instance
- * int length = range.getLength(); // Get the number of elements in the range
- * int first = range.getItem(0); // Get the first item in the range
+ * long length = range.getLength(); // Get the number of elements in the range
+ * long first = range.getItem(0); // Get the first item in the range
  * PyRange slice = range.getSlice(1, 5); // Get a slice of the range
  * boolean containsValue = range.contains(3); // Check if the range contains a value
  * PyList rangeAsList = range.toList(); // Convert the range to a list
  * </pre>
  */
-public interface PyRange extends PyIter<PyInt>
+public interface PyRange extends PyIterable<PyInt>
 {
 
   /**
@@ -62,7 +59,7 @@ public interface PyRange extends PyIter<PyInt>
    *
    * @return the starting value of the range.
    */
-  int getStart();
+  long getStart();
 
   /**
    * Returns the stopping value of the range.
@@ -73,7 +70,7 @@ public interface PyRange extends PyIter<PyInt>
    *
    * @return the stopping value of the range.
    */
-  int getStop();
+  long getStop();
 
   /**
    * Returns the step value of the range.
@@ -84,7 +81,7 @@ public interface PyRange extends PyIter<PyInt>
    *
    * @return the step value of the range.
    */
-  int getStep();
+  long getStep();
 
   /**
    * Returns the number of elements in the range.
@@ -95,20 +92,21 @@ public interface PyRange extends PyIter<PyInt>
    *
    * @return the number of elements in the range.
    */
-  int getLength();
+  long getLength();
 
   /**
    * Retrieves the item at the specified index in the range.
    * <p>
    * This method provides access to a specific element in the range using its
-   * index, equivalent to Python's {@code range[index]} operation.
+   * index, equivalent to Python's {@code range[index]} operation. Negative
+   * indexes count from the end.
    * </p>
    *
    * @param index the index of the item to retrieve.
    * @return the item at the specified index.
-   * @throws IndexOutOfBoundsException if the index is out of range.
+   * @throws python.exceptions.PyIndexError if the index is out of range.
    */
-  int getItem(int index);
+  long getItem(long index);
 
   /**
    * Returns a slice of the range between the specified indices.
@@ -121,9 +119,8 @@ public interface PyRange extends PyIter<PyInt>
    * @param start the starting index of the slice.
    * @param end the ending index of the slice.
    * @return a {@code PyRange} representing the slice of the range.
-   * @throws IllegalArgumentException if the indices are invalid.
    */
-  PyRange getSlice(int start, int end);
+  PyRange getSlice(long start, long end);
 
   /**
    * Checks if the specified value exists in the range.
@@ -136,25 +133,13 @@ public interface PyRange extends PyIter<PyInt>
    * @return {@code true} if the value exists in the range; {@code false}
    * otherwise.
    */
-  boolean contains(int value);
+  boolean contains(long value);
 
-  // FIXME MOVE TO PyIter
   /**
-   * Returns an iterator for the range object.
-   * <p>
-   * This method provides an iterator to traverse the elements of the range,
-   * equivalent to Python's {@code iter(range)} operation.
-   * </p>
+   * Converts the range to a list, equivalent to Python's {@code list(range)}.
    *
-   * @return a {@link PyIterator} for the range object.
+   * @return a new {@link PyList} holding the values of the range.
    */
-    @Bypass
-  @Override
-  default PyIterator<PyInt> iterator()
-  {
-    // A range object is only iterable (supports __iter__), not itself an
-    // iterator (no __next__) - it must be wrapped through iter() first.
-    return new PyIterator<>(builtin().iter(this));
-  }
+  PyList toList();
 
 }

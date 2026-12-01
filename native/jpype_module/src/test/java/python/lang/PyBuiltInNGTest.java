@@ -84,6 +84,16 @@ public class PyBuiltInNGTest extends PyTestHarness
   }
 
   @Test
+  public void testSingleElementSlice()
+  {
+    PyList list = context.listFromObjects(1, 2, 3);
+    assertEquals(list.get(context.slice(0)).toString(), "[1]");
+    assertEquals(list.get(context.slice(1)).toString(), "[2]");
+    assertEquals(list.get(context.slice(-1)).toString(), "[3]");
+    assertEquals(list.get(context.slice(-2)).toString(), "[2]");
+  }
+
+  @Test
   public void testDir()
   {
     PyString s = context.str("hello");

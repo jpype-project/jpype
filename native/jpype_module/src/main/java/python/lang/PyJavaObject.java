@@ -17,6 +17,7 @@
 package python.lang;
 
 import java.util.Objects;
+import org.jpype.MainInterpreter;
 
 /**
  * Java front end for a Python wrapped Java object.
@@ -31,11 +32,36 @@ public class PyJavaObject implements PyObject
     this.obj_ = obj;
   }
 
+  /**
+   * Returns the builtins of the main interpreter.
+   *
+   * <p>
+   * A wrapper is created by the bridge when a Java object is passed where a
+   * Python object is expected, and does not record which interpreter created
+   * it, so the main interpreter's builtins are used.</p>
+   *
+   * @return the main interpreter's builtins.
+   * @throws IllegalStateException if the main interpreter is not started.
+   */
   @Override
   public PyBuiltIn builtin()
   {
-    // Python will need to supply the builtin to us
-    throw new UnsupportedOperationException("Not supported yet.");
+    PyBuiltIn builtin = MainInterpreter.getInstance().getBuiltIn();
+    if (builtin == null)
+      throw new IllegalStateException("Python interpreter is not started");
+    return builtin;
+  }
+
+  /**
+   * Returns the Python type of the wrapped Java object.
+   *
+   * @return the Python type of the wrapped object, which is
+   * {@code NoneType} when wrapping {@code null}.
+   */
+  @Override
+  public PyType getType()
+  {
+    return builtin().type(obj_);
   }
 
   @Override
@@ -53,7 +79,7 @@ public class PyJavaObject implements PyObject
   @Override
   public int hashCode()
   {
-    return obj_.hashCode();
+    return Objects.hashCode(obj_);
   }
 
   @Override

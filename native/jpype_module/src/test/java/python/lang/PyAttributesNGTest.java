@@ -21,15 +21,15 @@ public class PyAttributesNGTest extends PyTestHarness
     return (PyObject) context.eval("obj");
   }
 
-  @Test
+  // Attributes inherited from the type cannot be removed through the
+  // instance, so the map cannot be emptied.
+  @Test(expectedExceptions = UnsupportedOperationException.class)
   public void testClear()
   {
     PyObject obj = newObjectWithAttributes();
     PyAttributes attrs = new PyAttributes(obj);
 
     attrs.clear();
-
-    assertTrue(attrs.isEmpty());
   }
 
   @Test
@@ -52,12 +52,6 @@ public class PyAttributesNGTest extends PyTestHarness
     assertFalse(attrs.containsKey(context.str("missing")));
   }
 
-  // Note: containsValue's implementation (PyAttributes.java) calls
-  // `builtin.vars(this)` rather than `builtin.vars(obj)` - i.e. it looks up
-  // `vars()` of the PyAttributes wrapper itself, not the wrapped Python
-  // object. If that turns out to be a real bug rather than something the
-  // bridge quietly tolerates, this test is expected to be the one that
-  // surfaces it.
   @Test
   public void testContainsValue()
   {
@@ -74,10 +68,11 @@ public class PyAttributesNGTest extends PyTestHarness
     PyObject obj = newObjectWithAttributes();
     PyAttributes attrs = new PyAttributes(obj);
 
-    assertEquals(attrs.size(), 2);
+    int size = attrs.size();
+    assertEquals(size, attrs.dir().size());
 
     attrs.put(context.str("extra"), context.$int(1));
-    assertEquals(attrs.size(), 3);
+    assertEquals(attrs.size(), size + 1);
   }
 
   @Test
@@ -197,7 +192,9 @@ public class PyAttributesNGTest extends PyTestHarness
     PyObject obj = (PyObject) context.eval("emptyObj");
     PyAttributes attrs = new PyAttributes(obj);
 
-    assertTrue(attrs.isEmpty() || attrs.size() == 0);
+    // Attributes inherited from the type, such as __class__, are included.
+    assertFalse(attrs.isEmpty());
+    assertTrue(attrs.size() > 0);
   }
 
   @Test
@@ -209,6 +206,96 @@ public class PyAttributesNGTest extends PyTestHarness
     String values = attrs.values().toString();
     assertTrue(values.contains("alice"));
     assertTrue(values.contains("42"));
+  }
+
+  @Test
+  public void testGetMissingReturnsNull()
+  {
+    PyObject obj = newObjectWithAttributes();
+    PyAttributes attrs = new PyAttributes(obj);
+
+    assertNull(attrs.get("missing"));
+    assertNull(attrs.get(42));
+  }
+
+  @Test
+  public void testPutReturnsPreviousValue()
+  {
+    PyObject obj = newObjectWithAttributes();
+    PyAttributes attrs = new PyAttributes(obj);
+
+    assertNull(attrs.put(context.str("fresh"), context.str("first")));
+    PyObject previous = attrs.put(context.str("fresh"), context.str("second"));
+    assertNotNull(previous);
+    assertEquals(previous.toString(), "first");
+    assertEquals(attrs.get("fresh").toString(), "second");
+  }
+
+  @Test
+  public void testRemoveMissingReturnsNull()
+  {
+    PyObject obj = newObjectWithAttributes();
+    PyAttributes attrs = new PyAttributes(obj);
+
+    assertNull(attrs.remove("missing"));
+  }
+
+  @Test
+  public void testKeysAgreeWithLookups()
+  {
+    PyObject obj = newObjectWithAttributes();
+    PyAttributes attrs = new PyAttributes(obj);
+
+    // Methods inherited from the type are attributes too.
+    assertTrue(attrs.containsKey(context.str("__class__")));
+    assertTrue(attrs.keySet().contains(context.str("__class__")));
+    assertTrue(attrs.keySet().contains(context.str("name")));
+    for (PyObject key : attrs.keySet())
+      assertTrue(attrs.containsKey(key), key.toString());
+  }
+
+  @Test
+  public void testObjectWithSlots()
+  {
+    context.exec(
+            "class SlotsAttrTest:\n"
+            + "    __slots__ = ('a',)\n"
+            + "slotsObj = SlotsAttrTest()\n"
+            + "slotsObj.a = 5\n");
+    PyObject obj = (PyObject) context.eval("slotsObj");
+    PyAttributes attrs = new PyAttributes(obj);
+
+    assertTrue(attrs.containsKey(context.str("a")));
+    assertEquals(attrs.get("a").toString(), "5");
+    assertTrue(attrs.keySet().contains(context.str("a")));
+    assertTrue(attrs.size() > 0);
+    PyObject previous = attrs.put(context.str("a"), context.$int(6));
+    assertEquals(previous.toString(), "5");
+    assertEquals(attrs.remove("a").toString(), "6");
+    assertFalse(attrs.containsKey(context.str("a")));
+  }
+
+  @Test
+  public void testBuiltinObject()
+  {
+    PyObject obj = context.listFromObjects(1, 2);
+    PyAttributes attrs = new PyAttributes(obj);
+
+    assertTrue(attrs.containsKey(context.str("append")));
+    assertNotNull(attrs.get("append"));
+    assertTrue(attrs.keySet().contains(context.str("append")));
+    assertNull(attrs.get("missing"));
+  }
+
+  @Test
+  public void testEntrySetIteratorRemove()
+  {
+    PyObject obj = newObjectWithAttributes();
+    PyAttributes attrs = new PyAttributes(obj);
+
+    attrs.entrySet().removeIf(e -> e.getKey().toString().equals("name"));
+
+    assertFalse(attrs.containsKey(context.str("name")));
   }
 
 }

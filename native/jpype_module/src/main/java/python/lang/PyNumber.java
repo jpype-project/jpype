@@ -134,13 +134,15 @@ public interface PyNumber extends PyObject, Comparable<Number>
 
   // Division with remainder (modulus)
   /**
-   * Performs division with remainder (divmod) operation with the given
-   * PyObject.
+   * Performs division with remainder, equivalent to Python's
+   * {@code divmod(this, other)}.
    *
    * @param other The PyObject to divide by.
-   * @return A PyObject representing the result of the divmod operation.
+   * @return a tuple {@code (quotient, remainder)} where the quotient is the
+   * floor division {@code this // other} and the remainder is
+   * {@code this % other}.
    */
-  PyObject divideWithRemainder(PyObject other);
+  PyTuple divideWithRemainder(PyObject other);
 
   // Matrix multiplication
   /**

@@ -16,6 +16,9 @@
  */
 package python.lang;
 
+import java.util.stream.IntStream;
+import org.jpype.annotation.Bypass;
+
 /**
  * Interface for Python objects acting as strings.
  *
@@ -28,19 +31,58 @@ package python.lang;
  * Python-like functionality for developers familiar with Python string
  * behavior.
  *
+ * <p>
+ * The {@link CharSequence} methods ({@link #length()}, {@link #charAt(int)},
+ * {@link #subSequence(int, int)}, {@link #chars()} and
+ * {@link #codePoints()}) follow the Java contract and index UTF-16 code units,
+ * the same as the equivalent {@link String}. Characters outside the Basic
+ * Multilingual Plane therefore count as two units. The Python-style methods
+ * such as {@link #getCharacterAt(int)} index Python code points.</p>
+ *
  */
 public interface PyString extends PyObject, CharSequence
 {
 
 
   /**
-   * Returns the character at the specified index.
+   * Returns the UTF-16 code unit at the specified index.
    *
-   * @param index is the index of the character to retrieve.
+   * @param index is the UTF-16 index of the character to retrieve.
    * @return the character at the specified index.
+   * @throws IndexOutOfBoundsException if the index is negative or not less
+   * than {@link #length()}.
    */
+  @Bypass
   @Override
-  char charAt(int index);
+  default char charAt(int index)
+  {
+    return toString().charAt(index);
+  }
+
+  /**
+   * Returns a stream of the UTF-16 code units of this string.
+   *
+   * @return a stream of the char values.
+   */
+  @Bypass
+  @Override
+  default IntStream chars()
+  {
+    // Convert once rather than crossing to Python for every character.
+    return toString().chars();
+  }
+
+  /**
+   * Returns a stream of the Unicode code points of this string.
+   *
+   * @return a stream of the code point values.
+   */
+  @Bypass
+  @Override
+  default IntStream codePoints()
+  {
+    return toString().codePoints();
+  }
 
   /**
    * Checks if the string contains the specified substring.
@@ -364,12 +406,21 @@ public interface PyString extends PyObject, CharSequence
   PyString join(PyIterable<?> iterable);
 
   /**
-   * Returns the length of the string.
+   * Returns the length of the string in UTF-16 code units.
    *
-   * @return the length of the string.
+   * <p>
+   * This matches {@link String#length()}, and differs from Python's
+   * {@code len()} for strings containing characters outside the Basic
+   * Multilingual Plane.</p>
+   *
+   * @return the number of UTF-16 code units in the string.
    */
+  @Bypass
   @Override
-  int length();
+  default int length()
+  {
+    return toString().length();
+  }
 
   /**
    * Centers the string within a specified width, padded with spaces.
@@ -574,15 +625,21 @@ public interface PyString extends PyObject, CharSequence
   PyString stripWhitespace();
 
   /**
-   * Returns a subsequence of the string between the specified start and end
+   * Returns a subsequence of the string between the specified UTF-16
    * indices.
    *
-   * @param start is the starting index of the subsequence.
-   * @param end is the ending index of the subsequence.
+   * @param start is the starting UTF-16 index of the subsequence, inclusive.
+   * @param end is the ending UTF-16 index of the subsequence, exclusive.
    * @return a PyString representing the subsequence.
+   * @throws IndexOutOfBoundsException if the indices are negative, out of
+   * range, or {@code start > end}.
    */
+  @Bypass
   @Override
-  PyString subSequence(int start, int end);
+  default PyString subSequence(int start, int end)
+  {
+    return builtin().str(toString().substring(start, end));
+  }
 
   /**
    * Swaps the case of all characters in the string. Uppercase characters are

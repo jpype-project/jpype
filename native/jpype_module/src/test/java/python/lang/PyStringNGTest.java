@@ -415,4 +415,41 @@ public class PyStringNGTest extends PyTestHarness
     assertEquals(s.toString(), "hello");
   }
 
+  // CharSequence methods index UTF-16 code units as String does, so a
+  // character outside the Basic Multilingual Plane counts as two.
+  @Test
+  public void testCharSequenceUsesUtf16()
+  {
+    String java = "a\uD83D\uDE00b";
+    PyString s = context.str(java);
+
+    assertEquals(s.length(), java.length());
+    assertEquals(s.charAt(0), 'a');
+    assertEquals(s.charAt(1), '\uD83D');
+    assertEquals(s.charAt(2), '\uDE00');
+    assertEquals(s.charAt(3), 'b');
+    assertEquals(s.subSequence(1, 3).toString(), "\uD83D\uDE00");
+    assertEquals(s.subSequence(3, 4).toString(), "b");
+    assertEquals(s.chars().toArray(), java.chars().toArray());
+    assertEquals(s.codePoints().toArray(), java.codePoints().toArray());
+  }
+
+  @Test(expectedExceptions = IndexOutOfBoundsException.class)
+  public void testCharAtNegativeThrows()
+  {
+    context.str("hello").charAt(-1);
+  }
+
+  @Test(expectedExceptions = IndexOutOfBoundsException.class)
+  public void testCharAtPastEndThrows()
+  {
+    context.str("hello").charAt(5);
+  }
+
+  @Test(expectedExceptions = IndexOutOfBoundsException.class)
+  public void testSubSequenceOutOfRangeThrows()
+  {
+    context.str("hello").subSequence(2, 10);
+  }
+
 }

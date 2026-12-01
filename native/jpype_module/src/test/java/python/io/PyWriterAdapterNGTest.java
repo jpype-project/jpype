@@ -89,7 +89,8 @@ public class PyWriterAdapterNGTest extends PyTestHarness
     out.flush();
 
     assertEquals(real.getvalue().toString(), text);
-    assertEquals(real.getvalue().length(), 5);
+    // Python length in code points: a joined pair counts once.
+    assertEquals(context.len(real.getvalue()), 5);
   }
 
   @Test
@@ -106,7 +107,8 @@ public class PyWriterAdapterNGTest extends PyTestHarness
     out.flush();
 
     assertEquals(real.getvalue().toString(), "a\uD83D\uDE00");
-    assertEquals(real.getvalue().length(), 2);
+    // Python length in code points: a joined pair counts once.
+    assertEquals(context.len(real.getvalue()), 2);
   }
 
   @Test
@@ -121,7 +123,8 @@ public class PyWriterAdapterNGTest extends PyTestHarness
     out.flush();
 
     assertEquals(real.getvalue().toString(), "x\uD83D\uDE00y\uD83D\uDE01");
-    assertEquals(real.getvalue().length(), 4);
+    // Python length in code points: a joined pair counts once.
+    assertEquals(context.len(real.getvalue()), 4);
   }
 
   @Test

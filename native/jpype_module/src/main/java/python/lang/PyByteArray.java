@@ -69,16 +69,23 @@ public interface PyByteArray extends PyObject, PyBuffer, PySequence<PyInt>
 
   @Bypass
   @Override
-  default PyInt get(PySubscript... indices)
+  default PyObject get(PySubscript... indices)
   {
-    throw new IllegalArgumentException("bytearray does not support tuple assignment");
+    throw new IllegalArgumentException("bytearray indices must be a single integer or slice, not a tuple");
   }
 
+  /**
+   * Retrieves an item or slice from the bytearray.
+   *
+   * @param index is an integer index or a slice.
+   * @return a {@link PyInt} for an integer index, or a new
+   * {@link PyByteArray} for a slice.
+   */
   @Bypass
   @Override
-  default PyInt get(PySubscript index)
+  default PyObject get(PySubscript index)
   {
-    return (PyInt) builtin().backend.getitemMappingObject(this, index);
+    return builtin().backend.getitemMappingObject(this, index);
   }
 
   @Bypass

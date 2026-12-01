@@ -92,6 +92,16 @@ public class PyIntNGTest extends PyTestHarness
   }
 
   @Test
+  public void testDivideWithRemainder()
+  {
+    PyInt a = context.$int(-7);
+    PyTuple result = a.divideWithRemainder(context.$int(2));
+    assertEquals(result.size(), 2);
+    assertEquals(((PyInt) result.get(0)).toNumber().longValue(), -4L);
+    assertEquals(((PyInt) result.get(1)).toNumber().longValue(), 1L);
+  }
+
+  @Test
   public void testModulus()
   {
     PyInt a = context.$int(7);

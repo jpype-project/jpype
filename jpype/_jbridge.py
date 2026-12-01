@@ -157,6 +157,13 @@ def initialize():
         return range(*args)
 
     # Capture return
+    def _setattr_return(x, key, value):
+        # Returns the previous value (None when absent) as Map.put requires.
+        key = str(key)
+        out = getattr(x, key, None)
+        setattr(x, key, value)
+        return out
+
     def _delattr_return(x, key):
         key = str(key)
         out = getattr(x, key)
@@ -349,7 +356,7 @@ def initialize():
         "range": _range,
         "repr": repr,
         "set": set,
-        "setattrReturn": lambda x,s,v: setattr(x, str(s), v),
+        "setattrReturn": _setattr_return,
         "setattrString": lambda x,s,v: setattr(x, str(s), v),
         "setitemFromObject": _setitem_from_object,
         "setitemFromString": _setitem_str,
@@ -435,7 +442,7 @@ def initialize():
     _PyNumberMethods: MutableMapping[str, Callable] = {
         ".add": lambda x, v: x + v,
         ".divide": lambda x, v: x / v,
-        ".divideWithRemainder": lambda x, d: x // d,
+        ".divideWithRemainder": divmod,
         ".matrixMultiply": lambda x, v: x @ v,
         ".multiply": lambda x, v: x * v,
         ".negate": lambda x: not x,
@@ -645,7 +652,6 @@ def initialize():
 
 
     _PyStringMethods: MutableMapping[str, Callable] = {
-        ".charAt": lambda x,i: x[i],
         ".containsSubstring": lambda x, s: str(s) in x,
         ".countOccurrences": _count_occurrences,
         ".endsWithSuffix": _ends_with_suffix,
@@ -670,7 +676,6 @@ def initialize():
         ".isValidIdentifier": str.isidentifier,
         ".isWhitespace": str.isspace,
         ".join": str.join,
-        ".length": len,
         ".paddedCenter": _padded_center,
         ".removePrefix": lambda x, s: x.removeprefix(str(s)),
         ".removeSuffix": lambda x, s: x.removesuffix(str(s)),
@@ -685,7 +690,6 @@ def initialize():
         ".stripLeading": _strip_leading,
         ".stripTrailing": _strip_trailing,
         ".stripWhitespace": lambda x: x.strip(),
-        ".subSequence": lambda x,s,e: x[s:e],
         ".swapCaseCharacters": lambda x: x.swapcase(),
         ".toCapitalized": lambda x: x.capitalize(),
         ".toCaseFolded": lambda x: x.casefold(),
@@ -974,6 +978,7 @@ def initialize():
         ".getItem": lambda x,i: x[i],
         ".getSlice": lambda x,s,e: x[s:e],
         ".contains": lambda x,v: v in x,
+        ".toList": list,
     }
 
     _PyCombinableMethods: MutableMapping[str, Callable] = {

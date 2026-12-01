@@ -94,4 +94,47 @@ public class PyRangeNGTest extends PyTestHarness
     assertEquals(total, 3);
   }
 
+  @Test
+  public void testIteratesRepeatedly()
+  {
+    PyRange range = context.range(0, 3);
+    for (int pass = 0; pass < 2; ++pass)
+    {
+      int total = 0;
+      for (PyInt i : range)
+        total += i.toNumber().intValue();
+      assertEquals(total, 3, "pass " + pass);
+    }
+  }
+
+  @Test
+  public void testToList()
+  {
+    PyRange range = context.range(1, 4);
+    assertEquals(range.toList().size(), 3);
+  }
+
+  @Test
+  public void testNegativeGetItem()
+  {
+    PyRange range = context.range(1, 5);
+    assertEquals(range.getItem(-1), 4);
+  }
+
+  // Python integers are unbounded, so values beyond a Java int must not
+  // overflow.
+  @Test
+  public void testLargeValues()
+  {
+    PyRange range = (PyRange) context.eval("range(0, 2**40, 2**20)");
+    assertEquals(range.getStop(), 1L << 40);
+    assertEquals(range.getStep(), 1L << 20);
+    assertEquals(range.getLength(), 1L << 20);
+    assertEquals(range.getItem(-1), (1L << 40) - (1L << 20));
+    assertTrue(range.contains(1L << 39));
+    PyRange big = (PyRange) context.eval("range(2**40)");
+    assertEquals(big.getLength(), 1L << 40);
+    assertEquals(big.getSlice(1L << 32, (1L << 32) + 5).getStart(), 1L << 32);
+  }
+
 }
