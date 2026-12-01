@@ -83,12 +83,18 @@ jobs:
           - {os: ubuntu-24.04, archs: "x86_64 i686"}
           - {os: ubuntu-24.04-arm, archs: aarch64}
           - {os: windows-2022, archs: AMD64}
+          - {os: windows-11-arm, archs: ARM64}
           - {os: macos-15, archs: universal2}
         cibuildwheel:
           # CPython 3.9 to 3.15, including 3.14t/3.15t.
           - {version: "4.3.5", build: "cp3*"}
           # cibuildwheel 4 dropped CPython 3.8 and 3.13t, both shipped with 1.7.1.
           - {version: "3.4.1", build: "cp38-* cp313t-*", enable: cpython-freethreading}
+        exclude:
+          # No CPython 3.8 for Windows arm64, and free-threaded Windows wheels
+          # are skipped, so this job would have nothing to build.
+          - runner: {os: windows-11-arm, archs: ARM64}
+            cibuildwheel: {version: "3.4.1", build: "cp38-* cp313t-*", enable: cpython-freethreading}
     steps:
       - uses: actions/download-artifact@v8
         with:
@@ -114,10 +120,11 @@ jobs:
           distribution: temurin
           java-version: "11"
           architecture: x64
+      # Temurin has no JDK 11 for Windows arm64; Microsoft's build does.
       - uses: actions/setup-java@v5
         if: runner.os != 'Linux'
         with:
-          distribution: temurin
+          distribution: ${{ matrix.runner.archs == 'ARM64' && 'microsoft' || 'temurin' }}
           java-version: "11"
       - name: Check for ant
         if: runner.os != 'Linux'
