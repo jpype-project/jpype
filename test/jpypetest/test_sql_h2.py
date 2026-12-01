@@ -10,6 +10,7 @@ import common
 import datetime
 import decimal
 import threading
+import warnings
 
 java = jpype.java
 
@@ -700,6 +701,41 @@ class CursorTestCase(common.JPypeTestCase):
             # H2 does not support multiple result sets
             if nxt:
                 self.assertEqual(cu.fetchone(), booze)
+
+    def test_javaErrorsAreDbapiErrors(self):
+        # A driver's JDBC 4 exception is both the Java class and the
+        # matching DB-API exception.
+        with dbapi2.connect(db_name) as cx, cx.cursor() as cu:
+            cu.execute("create table uniq (id int primary key)")
+            cu.execute("insert into uniq values (1)")
+            with self.assertRaises(dbapi2.IntegrityError) as ctx:
+                cu.execute("insert into uniq values (1)")
+            self.assertIsInstance(ctx.exception, java.sql.SQLException)
+            self.assertIsInstance(ctx.exception, dbapi2.DatabaseError)
+            with self.assertRaises(java.sql.SQLIntegrityConstraintViolationException):
+                cu.execute("insert into uniq values (1)")
+            with self.assertRaises(dbapi2.DataError) as ctx:
+                cu.execute("insert into uniq values (?)", ("abc",))
+            self.assertIsInstance(ctx.exception, java.sql.SQLDataException)
+
+    def test_stickyFetchTypesWarn(self):
+        with dbapi2.connect(db_name) as cx, cx.cursor() as cu:
+            cu.execute("create table ty (id int)")
+            cu.executemany("insert into ty values (?)", [(i,) for i in range(5)])
+            cu.execute("select id from ty")
+            self.assertEqual(cu.fetchone(types=[dbapi2.STRING]), ["0"])
+            # Still sticky in this release, but announced
+            with self.assertWarns(FutureWarning):
+                self.assertEqual(cu.fetchone(), ["1"])
+            # Passing types= every time does not warn
+            with warnings.catch_warnings():
+                warnings.simplefilter("error")
+                self.assertEqual(cu.fetchmany(1, types=[dbapi2.STRING]), [["2"]])
+                self.assertEqual(cu.fetchall(types=[dbapi2.STRING]), [["3"], ["4"]])
+                # A new result set starts without types
+                cu.execute("select id from ty")
+                self.assertEqual(cu.fetchone(), [0])
+                self.assertEqual(cu.fetchall(), [[1], [2], [3], [4]])
 
     def test_nextsetFresh(self):
         with dbapi2.connect(db_name) as cx, cx.cursor() as cu:
