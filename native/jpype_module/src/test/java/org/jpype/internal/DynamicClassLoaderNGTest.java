@@ -186,6 +186,45 @@ public class DynamicClassLoaderNGTest
     }
   }
 
+  @Test
+  public void testScanJarOnPathNeedingEscapes() throws Exception
+  {
+    Path root = Files.createTempDirectory("jpype-dcl-test");
+    try
+    {
+      // A space and a non-ASCII character both need percent-encoding in the
+      // jar URL; a doubly encoded URL names a file that does not exist.
+      Path dir;
+      try
+      {
+        dir = Files.createDirectory(root.resolve("with space \u00e9"));
+      } catch (java.nio.file.InvalidPathException ex)
+      {
+        // The platform file name encoding cannot represent the character.
+        dir = Files.createDirectory(root.resolve("with space"));
+      }
+      Path jar = dir.resolve("test.jar");
+      try (JarOutputStream jos = new JarOutputStream(Files.newOutputStream(jar)))
+      {
+        jos.putNextEntry(new JarEntry("org/jpype/internal/Fake.txt"));
+        jos.write("x".getBytes());
+        jos.closeEntry();
+      }
+
+      DynamicClassLoader loader = new DynamicClassLoader(null);
+      loader.addURL(jar.toUri().toURL());
+
+      URL url = loader.findResource("org/jpype");
+      assertNotNull(url);
+      java.net.JarURLConnection conn = (java.net.JarURLConnection) url.openConnection();
+      assertEquals(java.nio.file.Paths.get(conn.getJarFileURL().toURI()), jar);
+      assertEquals(conn.getEntryName(), "org/jpype/");
+    } finally
+    {
+      deleteRecursively(root);
+    }
+  }
+
   private static void deleteRecursively(Path root) throws IOException
   {
     if (!Files.exists(root))

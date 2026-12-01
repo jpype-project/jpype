@@ -357,12 +357,14 @@ public class DynamicClassLoader extends URLClassLoader
           if (!directoryEntries.add(directoryName))
             continue;
 
-          // Construct the jar URL for the missing directory
-          URI jarUri = new URI("jar", absoluteUri + "!/" + directoryName + "/", null);
-          this.addResource(directoryName, jarUri.toURL());
+          // Construct the jar URL for the missing directory.  absoluteUri is
+          // already percent-encoded; passing it through the multi-argument
+          // URI constructor would quote each '%' a second time.
+          URL jarUrl = new URL("jar:" + absoluteUri + "!/" + directoryName + "/");
+          this.addResource(directoryName, jarUrl);
         }
       }
-    } catch (IOException | URISyntaxException ex)
+    } catch (IOException ex)
     {
       // Log the exception for debugging purposes
       System.err.println("Failed to process jar file: " + path);

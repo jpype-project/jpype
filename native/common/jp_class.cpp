@@ -376,11 +376,16 @@ JPPyObject JPClass::convertToPythonObject(JPJavaFrame& frame, jvalue value, bool
 		}
 	}
 
-	// Special path for proxy that need automatic unwrapping
+	// Special path for proxy that need automatic unwrapping.  The PROXY
+	// flag marks every java.lang.reflect.Proxy class, and the JDK shares one
+	// such class among all proxies with the same loader and interfaces, so
+	// whether this object is a JPype proxy depends on its handler:
+	// getInstance returns 0 for a proxy made by Java code.
+	JPProxy *proxy = nullptr;
 	if (isProxy())
+		proxy = (JPProxy*) frame.CallStaticLongMethodA(context->m_ProxyTypeClass, context->m_ProxyType_GetInstanceID, &value);
+	if (proxy != nullptr)
 	{
-		jlong hostPtr = frame.CallStaticLongMethodA(context->m_ProxyTypeClass, context->m_ProxyType_GetInstanceID, &value);
-		JPProxy *proxy = (JPProxy*) hostPtr;
 		// Smuggler guard: this proxy's PyObject* was allocated by the
 		// interpreter that created it (proxy->m_Context), not necessarily
 		// the interpreter running right now. Handing pproxy->m_Target

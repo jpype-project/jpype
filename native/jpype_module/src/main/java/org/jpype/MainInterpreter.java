@@ -342,7 +342,6 @@ public class MainInterpreter implements Interpreter
 
     if (MainInterpreter.backend != null || active)
       return;
-    active = true;
 
     // 1. Ensure the environment is prepared
     if (!launcher.isPrepared())
@@ -398,7 +397,13 @@ public class MainInterpreter implements Interpreter
 
     // 7. Launch
     LOGGER.info("Launching Python Interpreter...");
-    this.context = NativeLauncherControl.startMain(paths, args,
+    // Failures above leave nothing behind, so start() may be retried.  Once
+    // the native launch has begun, Python may already be initialized and
+    // cannot be initialized a second time, so a failure there is final.
+    NativeContext launched = null;
+    try
+    {
+      launched = NativeLauncherControl.startMain(paths, args,
             programName,
             home,
             System.getProperty(CONF_EXECUTABLE, launcher.getPythonExecutable()),
@@ -411,6 +416,15 @@ public class MainInterpreter implements Interpreter
             getBool(CONF_WRITEBC, "true"),
             this,
             launcher.getJpypeLibrary());
+    } finally
+    {
+      if (launched == null)
+        terminated = true;
+    }
+    if (launched == null)
+      throw new IllegalStateException("Python interpreter failed to launch");
+    this.context = launched;
+    active = true;
     LOGGER.info("Python launched");
 
     // Control is back on the Java thread here. Confirm the launch didn't
@@ -425,13 +439,16 @@ public class MainInterpreter implements Interpreter
   /**
    * Close the bridge.
    *
-   * This is irrevokable.
+   * This is irrevokable.  Closing an interpreter that was not started by
+   * {@link #start}, or one that is already closed, does nothing; in
+   * particular a Python process hosting this JVM keeps control of its own
+   * interpreter.
    */
   @Override
   public synchronized void close()
   {
-    if (terminated)
-      throw new IllegalStateException("interpreter is terminated");
+    if (terminated || !active)
+      return;
 
     // Stop (and join) the reference-queue daemon thread before Py_Finalize()
     // runs inside finishMain(). Without this, that thread can still be

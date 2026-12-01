@@ -23,6 +23,7 @@ import org.jpype.Backend;
 import org.jpype.Installer;
 import org.jpype.Script;
 import org.jpype.SubInterpreter;
+import org.jpype.internal.NativeContext;
 import org.jpype.internal.NativeLauncherControl;
 import org.testng.SkipException;
 import org.testng.annotations.Test;
@@ -332,11 +333,39 @@ public class SubInterpreterNGTest extends PyTestHarness
   }
 
   @Test
-  public void testCloseAfterCloseThrowsIllegalState()
+  public void testCloseAfterCloseIsNoOp()
   {
     SubInterpreter sub = startOrSkip();
     sub.close();
-    assertThrows(IllegalStateException.class, sub::close);
+    sub.close();
+    assertFalse(sub.isStarted());
+  }
+
+  @Test
+  public void testCloseWithoutStartIsNoOp()
+  {
+    SubInterpreter sub = new SubInterpreter();
+    sub.close();
+    assertFalse(sub.isStarted());
+  }
+
+  @Test
+  public void testCloseStopsReferenceQueueAndShutdownHook() throws Exception
+  {
+    SubInterpreter sub = startOrSkip();
+    java.lang.reflect.Field contextField = SubInterpreter.class.getDeclaredField("context");
+    contextField.setAccessible(true);
+    NativeContext context = (NativeContext) contextField.get(sub);
+    java.lang.reflect.Field hookField = NativeContext.class.getDeclaredField("jvmShutdownHook");
+    hookField.setAccessible(true);
+    Thread hook = (Thread) hookField.get(context);
+    assertTrue(context.getReferenceQueue().isRunning());
+
+    sub.close();
+
+    // Both would otherwise call into the native context the close freed.
+    assertFalse(context.getReferenceQueue().isRunning());
+    assertFalse(Runtime.getRuntime().removeShutdownHook(hook));
   }
 
   @Test

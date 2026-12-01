@@ -194,15 +194,30 @@ class Launcher
    */
   private String checkPath(String exec)
   {
-    String path = System.getenv("PATH");
+    return findOnPath(System.getenv("PATH"), exec);
+  }
+
+  /**
+   * Searches a PATH-style list of directories for the first of several
+   * executable names.
+   *
+   * @param path the directories, separated by {@link File#pathSeparator}.
+   * @param names the executable names, most preferred first.
+   * @return the first match, or null if none is found.
+   */
+  static String findOnPath(String path, String... names)
+  {
     if (path == null)
       return null;
     String[] parts = path.split(File.pathSeparator);
-    for (String part : parts)
+    for (String name : names)
     {
-      Path test = Paths.get(part, exec);
-      if (Files.exists(test) && Files.isExecutable(test))
-        return test.toString();
+      for (String part : parts)
+      {
+        Path test = Paths.get(part, name);
+        if (Files.exists(test) && Files.isExecutable(test))
+          return test.toString();
+      }
     }
     return null;
   }
@@ -244,8 +259,12 @@ class Launcher
       }
     }
 
-    String suffix = isWindows ? ".exe" : "";
-    String onPath = checkPath("python" + suffix);
+    // Many Linux and macOS systems install only "python3", and where both
+    // exist "python" may be Python 2.  On Windows "python3.exe" is often
+    // just a Store installer alias, so "python.exe" is preferred there.
+    String onPath = isWindows
+            ? findOnPath(System.getenv("PATH"), "python.exe", "python3.exe")
+            : findOnPath(System.getenv("PATH"), "python3", "python");
     if (onPath != null)
       return onPath;
 
@@ -290,20 +309,30 @@ class Launcher
 
       Process process = pb.start();
 
+      // Drain stderr on its own thread.  Reading stdout to the end first
+      // deadlocks once the probe fills the stderr pipe buffer and blocks.
+      Thread errDrain = new Thread(() ->
+      {
+        try (BufferedReader err = new BufferedReader(new InputStreamReader(process.getErrorStream())))
+        {
+          String line;
+          while ((line = err.readLine()) != null)
+          {
+            LOGGER.log(Level.WARNING, "Python Probe: {0}", line);
+          }
+        } catch (IOException ex)
+        {
+          LOGGER.log(Level.WARNING, "Failed reading Python probe stderr", ex);
+        }
+      }, "Python probe stderr");
+      errDrain.setDaemon(true);
+      errDrain.start();
+
       try (InputStream is = process.getInputStream())
       {
         probed.load(is);
       }
-
-      // Standard error handling using your existing logic
-      try (BufferedReader err = new BufferedReader(new InputStreamReader(process.getErrorStream())))
-      {
-        String line;
-        while ((line = err.readLine()) != null)
-        {
-          LOGGER.log(Level.WARNING, "Python Probe: {0}", line);
-        }
-      }
+      errDrain.join();
 
       if (process.waitFor() != 0)
         throw new RuntimeException("Python probe failed. Check logs.");

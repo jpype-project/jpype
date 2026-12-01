@@ -22,7 +22,6 @@ import java.lang.reflect.Array;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Executable;
 import java.lang.reflect.Field;
-import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.Member;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
@@ -78,8 +77,7 @@ public class TypeManager
   public enum Kind
   {
     SPECIAL,
-    BASES,
-    PROXY;
+    BASES;
   }
 
   /**
@@ -469,20 +467,7 @@ public class TypeManager
     long found = checkCache(cls);
     if (found != 0)
       return found;
-
-    boolean proxy = false;
-    if (Proxy.isProxyClass(cls))
-    {
-      InvocationHandler ih = Proxy.getInvocationHandler(object);
-      proxy = (ih instanceof ProxyInstance);
-    }
-
-    final EnumSet<Kind> flags;
-    if (proxy)
-      flags = EnumSet.of(Kind.BASES, Kind.PROXY);
-    else
-      flags = EnumSet.of(Kind.BASES);
-    return this.createClass(cls, flags);
+    return this.createClass(cls, EnumSet.of(Kind.BASES));
   }
 
   /**
@@ -601,7 +586,12 @@ public class TypeManager
       modifiers |= ModifierCode.BUFFER.value | ModifierCode.SPECIAL.value;
     if (PyObject.class.isAssignableFrom(cls))
       modifiers |= ModifierCode.PYTHON.value;
-    if (kind.contains(Kind.PROXY))
+    // The JDK reuses one Proxy class for every proxy with the same loader
+    // and interfaces, whatever its InvocationHandler, so the wrapper is
+    // shared by JPype proxies and proxies made by Java code.  Flag every
+    // Proxy class; the native side asks the handler of each object whether
+    // it is a JPype proxy before unwrapping it.
+    if (Proxy.isProxyClass(cls))
       modifiers |= ModifierCode.PROXY.value;
 
     // Check if is Functional class

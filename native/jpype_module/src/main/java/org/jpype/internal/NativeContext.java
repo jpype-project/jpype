@@ -84,6 +84,10 @@ public class NativeContext
   private final AtomicInteger shutdownFlag = new AtomicInteger();
   private final List<Thread> shutdownHooks = new ArrayList<>();
   private final List<Runnable> postHooks = new ArrayList<>();
+  // Kept so an interpreter closed before JVM exit can unregister it; the
+  // hook would otherwise run against native state that no longer exists
+  // and keep this context reachable for the life of the JVM.
+  private final Thread jvmShutdownHook = new Thread(() -> shutdown(), "JPype shutdown");
   public static boolean freeResources = true;
   public final Reflector reflector;
 
@@ -264,8 +268,28 @@ public class NativeContext
     referenceQueue.start();
     if (!interrupt)
       signal.installHandlers();
-    Runtime.getRuntime().addShutdownHook(new Thread(() -> shutdown()));
+    Runtime.getRuntime().addShutdownHook(jvmShutdownHook);
     LOGGER.info("JPype context initialized successfully.");
+  }
+
+  /**
+   * Detaches this context from the JVM before its interpreter is ended.
+   *
+   * <p>
+   * Stops the reference queue thread, which otherwise keeps calling into
+   * the native context, and unregisters the JVM shutdown hook.  Must be
+   * called while the native context is still alive.</p>
+   */
+  public void detach()
+  {
+    referenceQueue.stop();
+    try
+    {
+      Runtime.getRuntime().removeShutdownHook(jvmShutdownHook);
+    } catch (IllegalStateException ex)
+    {
+      // The JVM is already shutting down; the hook is running or about to.
+    }
   }
 
   /**

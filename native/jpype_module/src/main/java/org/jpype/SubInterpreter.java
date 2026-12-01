@@ -174,14 +174,18 @@ public class SubInterpreter implements Interpreter
   /**
    * Closes the subinterpreter.
    *
-   * This is irrevokable.
+   * This is irrevokable.  Closing an interpreter that was never started, or
+   * one that is already closed, does nothing.
    */
   @Override
   public synchronized void close()
   {
-    if (terminated)
-      throw new IllegalStateException("interpreter is terminated");
+    if (terminated || this.context == null)
+      return;
 
+    // The reference queue thread and the JVM shutdown hook both call into
+    // the native context, which ending the interpreter frees.
+    this.context.detach();
     NativeLauncherControl.finishSub(this.context.address());
     backend = null;
     terminated = true;

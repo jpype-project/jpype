@@ -16,6 +16,7 @@
  */
 package org.jpype;
 
+import java.io.File;
 import java.io.IOException;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
@@ -135,6 +136,70 @@ public class LauncherNGTest
     Launcher launcher = new Launcher();
     String found = checkPath(launcher, "jpype-definitely-not-a-real-executable-xyz123");
     assertNull(found);
+  }
+
+  private static void makeExecutable(Path file, String content) throws IOException
+  {
+    Files.write(file, content.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+    assertTrue(file.toFile().setExecutable(true));
+  }
+
+  @Test
+  public void testFindOnPathFindsPython3Only() throws IOException
+  {
+    Path dir = newTempDir();
+    makeExecutable(dir.resolve("python3"), "");
+    String path = "/jpype-no-such-dir" + File.pathSeparator + dir;
+    assertEquals(Launcher.findOnPath(path, "python3", "python"),
+            dir.resolve("python3").toString());
+  }
+
+  @Test
+  public void testFindOnPathPrefersEarlierName() throws IOException
+  {
+    Path dir = newTempDir();
+    Path first = Files.createDirectory(dir.resolve("a"));
+    Path second = Files.createDirectory(dir.resolve("b"));
+    makeExecutable(first.resolve("python"), "");
+    makeExecutable(second.resolve("python3"), "");
+    String path = first + File.pathSeparator + second;
+    assertEquals(Launcher.findOnPath(path, "python3", "python"),
+            second.resolve("python3").toString());
+    assertNull(Launcher.findOnPath(path, "python4"));
+    assertNull(Launcher.findOnPath(null, "python3"));
+  }
+
+  @Test(timeOut = 30000)
+  public void testProbeDrainsLargeStderr() throws Exception
+  {
+    if (File.pathSeparatorChar == ';')
+      throw new org.testng.SkipException("needs a POSIX shell");
+    // Writes far more than a pipe buffer to stderr before any stdout; the
+    // probe must not block waiting for stdout while stderr is full.
+    Path dir = newTempDir();
+    Path fake = dir.resolve("fake-python");
+    makeExecutable(fake, "#!/bin/sh\n"
+            + "i=0; while [ $i -lt 4000 ]; do echo \"warning line $i padded to make it longer\" >&2; i=$((i+1)); done\n"
+            + "echo probe.key=value\n");
+    Launcher launcher = new Launcher();
+    java.lang.reflect.Field exe = Launcher.class.getDeclaredField("pythonExecutable");
+    exe.setAccessible(true);
+    exe.set(launcher, fake.toString());
+    java.util.logging.Logger logger = java.util.logging.Logger.getLogger(Launcher.class.getName());
+    java.util.logging.Level level = logger.getLevel();
+    logger.setLevel(java.util.logging.Level.OFF);
+    java.util.Properties probed = new java.util.Properties();
+    try
+    {
+      invokePrivate(launcher, "executeProbe", new Class<?>[]
+      {
+        java.util.Properties.class
+      }, probed);
+    } finally
+    {
+      logger.setLevel(level);
+    }
+    assertEquals(probed.getProperty("probe.key"), "value");
   }
 
   //-- findLocalWheel -----------------------------------------------------

@@ -737,6 +737,46 @@ class ProxyTestCase(common.JPypeTestCase):
         with self.assertRaises(TypeError):
             proxy.hashCode()
 
+    def _sharedProxyClass(self, iface, value):
+        # The JDK reuses one Proxy class for every proxy with the same loader
+        # and interfaces, so a proxy made by Java code can share its class
+        # with a JPype proxy.  Each object must still convert by its own
+        # handler.
+        Proxy = JClass("java.lang.reflect.Proxy")
+        cls = JClass(iface)
+
+        class Impl:
+            def getAsLong(self):
+                return 1
+
+            def getAsDouble(self):
+                return 1.0
+        r = Impl()
+        jpype_proxy = JProxy(iface, inst=r, convert=True)
+        jproxy_obj = JObject(jpype_proxy, cls)
+        handler = JProxy("java.lang.reflect.InvocationHandler",
+                         dict={"invoke": lambda proxy, method, args: value})
+        java_proxy = Proxy.newProxyInstance(
+            jproxy_obj.getClass().getClassLoader(), [cls], handler)
+        self.assertEqual(java_proxy.getClass(), jproxy_obj.getClass())
+        return r, jpype_proxy, java_proxy
+
+    def testSharedProxyClassJavaFirst(self):
+        fixture = JClass("jpype.common.Fixture")()
+        r, jpype_proxy, java_proxy = self._sharedProxyClass(
+            "java.util.function.LongSupplier", 7)
+        out = fixture.callObject(java_proxy)
+        self.assertEqual(out.getAsLong(), 7)
+        self.assertIs(fixture.callObject(jpype_proxy), r)
+
+    def testSharedProxyClassJPypeFirst(self):
+        fixture = JClass("jpype.common.Fixture")()
+        r, jpype_proxy, java_proxy = self._sharedProxyClass(
+            "java.util.function.DoubleSupplier", 7.0)
+        self.assertIs(fixture.callObject(jpype_proxy), r)
+        out = fixture.callObject(java_proxy)
+        self.assertEqual(out.getAsDouble(), 7.0)
+
     # Free-threaded runs (pytest-run-parallel): this counts process-wide gc
     # objects, so once common.threadUnsafe is available on master, decorate
     # this test with it.
