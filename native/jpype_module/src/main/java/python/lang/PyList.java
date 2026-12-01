@@ -151,14 +151,8 @@ public interface PyList extends PySequence<PyObject>
    * @return {@code true} if the list contains all elements, {@code false}
    * otherwise.
    */
-    @Bypass
   @Override
-  default boolean containsAll(Collection<?> c)
-  {
-    PySet s1 = builtin().set(this);
-    PySet s2 = builtin().set(c);
-    return s2.isSubset(s1);
-  }
+  boolean containsAll(Collection<?> c);
 
   /**
    * Extends the list by appending all elements from the specified collection.

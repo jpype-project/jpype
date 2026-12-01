@@ -35,42 +35,35 @@ public interface PyIter<T> extends PyObject
 {
 
   /**
-   * Duplicate a Python iterator.
-   *
-   * Creates a duplicate of this iterator, allowing the original iterator and
-   * the duplicate to be used independently. Both iterators will share the same
-   * underlying data, but changes to the state of one iterator (e.g., advancing
-   * its position) will not affect the other.
+   * Split this iterator into two independent iterators.
    * <p>
-   * This method is uses Python {@code itertools.tee()} function, which enables
-   * the creation of multiple independent iterators from a single iterator. It
-   * is particularly useful in scenarios where the same data needs to be
-   * iterated over multiple times or processed in parallel.
+   * This uses Python's {@code itertools.tee()}. Both returned iterators yield
+   * the remaining elements of this iterator, and advancing one does not
+   * affect the other; elements consumed by only one of them are buffered.
+   * </p>
+   * <p>
+   * As in Python, this iterator becomes the shared source of the two results
+   * and must not be advanced after the call, or elements will be lost to
+   * both copies. Use the returned iterators in its place.
    * </p>
    *
    * <h4>Usage Example:</h4>
    * <pre>
-   * PyIter&lt;String&gt; original = PyList.of(1,2,3).iter(); // Obtain the original iterator
-   * PyIter&lt;String&gt; duplicate = original.tee();
+   * PyBuiltIn builtin = ...;
+   * PyIter&lt;PyObject&gt; original = builtin.listFromObjects(1, 2, 3).iter();
+   * PyTuple pair = original.tee();
+   * PyIter&lt;PyObject&gt; first = (PyIter&lt;PyObject&gt;) pair.get(0);
+   * PyIter&lt;PyObject&gt; second = (PyIter&lt;PyObject&gt;) pair.get(1);
    *
    * // Use both iterators independently
-   * String fromOriginal = original.next();
-   * String fromDuplicate = duplicate.next();
+   * PyObject a = first.next();   // 1
+   * PyObject b = second.next();  // 1
    * </pre>
    *
-   * <p>
-   * <strong>Note:</strong> The behavior of this method depends on the
-   * underlying implementation of the iterator. Some iterators may not support
-   * duplication or may impose restrictions on how the duplicate can be used.
-   * For example, iterators consuming streaming data may require buffering to
-   * ensure independent iteration.
-   * </p>
-   *
-   * @return a new {@link PyIter} instance that is an independent duplicate of
-   * this iterator.
-   * @throws RuntimeException if the iterator does not support duplication.
+   * @return a {@link PyTuple} holding two independent {@link PyIter}
+   * instances over the remaining elements of this iterator.
    */
-  PyIter<T> tee();
+  PyTuple tee();
 
   /**
    * Filters the elements of the iterator based on the provided callable
@@ -131,8 +124,9 @@ public interface PyIter<T> extends PyObject
   @Bypass
   default T next()
   {
-    PyObject out =  builtin().backend.next(this, MainInterpreter.stop);
-    if (out.equals(MainInterpreter.stop))
+    PyBuiltIn builtin = builtin();
+    PyObject out = builtin.backend.next(this, MainInterpreter.stop);
+    if (PyIterator.isStop(builtin, out))
       throw new NoSuchElementException();
     return (T) out;
   }
@@ -172,10 +166,10 @@ public interface PyIter<T> extends PyObject
    * Retrieves all remaining items from the iterator as a set.
    *
    * This method consumes all remaining items from the iterator and returns them
-   * in a PyList, similar to Python's `set(iter(...))`.
+   * in a PySet, similar to Python's `set(iter(...))`.
    *
    * @return a PySet containing all remaining items.
    */
-  PyList toSet();
+  PySet toSet();
 
 }

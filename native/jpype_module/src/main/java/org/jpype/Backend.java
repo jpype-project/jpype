@@ -145,6 +145,9 @@ public interface Backend
   // Check if the specified object is callable in Python.
   boolean isCallable(Object obj);
 
+  // Check whether two arguments are the same Python object (Python `is`).
+  boolean isSame(Object a, Object b);
+
   // Check if a Python object is an instance of any of the specified types.
   boolean isinstanceFromArray(Object obj, Object[] types);
 
@@ -316,8 +319,8 @@ public interface Backend
   // Convert an object to a Python `str`.
   PyString str(Object obj);
 
-  // Create a Python `tee` iterator.
-  <T> PyIter<T> teeIterator(PyIter<T> iterator);
+  // Split an iterator into two independent iterators (itertools.tee).
+  PyTuple teeIterator(Object iterator);
 
   // Get the type of a Python object.
   PyType type(Object obj);

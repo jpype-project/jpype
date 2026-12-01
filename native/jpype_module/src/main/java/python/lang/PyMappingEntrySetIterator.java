@@ -143,7 +143,7 @@ class PyMappingEntrySetIterator<K extends PyObject, V extends PyObject> implemen
     check = true;
     if (yield == null)
       yield = builtin.next(iter, MainInterpreter.stop);
-    done = (yield != null && yield.equals(MainInterpreter.stop));
+    done = PyIterator.isStop(builtin, yield);
     return !done;
   }
 

@@ -52,12 +52,31 @@ public class PyIterator<T> implements Iterator<T>
     check = true;
     if (yield == null)
       yield = (T) builtin.next(iter, MainInterpreter.stop);
-    // Each Python->Java round trip allocates a fresh proxy wrapper, so
-    // reference identity (==) never matches even for the same underlying
-    // Python object. equals() routes to Python's `==`, which for the
-    // plain object() sentinel falls back to identity on the Python side.
-    done = (yield != null && ((PyObject) yield).equals(MainInterpreter.stop));
+    done = isStop(builtin, yield);
     return !done;
+  }
+
+  /**
+   * Tests whether a value returned by {@code next(iter, stop)} is the
+   * end-of-iteration sentinel.
+   * <p>
+   * Each Python-to-Java round trip allocates a fresh proxy wrapper, so Java
+   * reference identity never matches, and {@code equals()} would run the
+   * element's Python {@code ==}, which may raise or return a non-bool (numpy
+   * arrays, SQL expression objects). The test is Python {@code is} instead,
+   * skipped when the proxy classes differ (the sentinel is a plain
+   * {@code object()}, so any other type cannot be it).
+   *
+   * @param builtin the interpreter's builtins.
+   * @param value the value returned by {@code next}; null is Python None.
+   * @return true if the value is the sentinel.
+   */
+  static boolean isStop(PyBuiltIn builtin, Object value)
+  {
+    PyObject stop = MainInterpreter.stop;
+    return value != null
+            && value.getClass() == stop.getClass()
+            && builtin.backend.isSame(value, stop);
   }
 
   @Override

@@ -204,8 +204,7 @@ def initialize():
 
     def _tee_iterator(iterator):
         import itertools
-        a, b = itertools.tee(iterator)
-        return a
+        return itertools.tee(iterator)
 
     def _unwrap_optional_int(v):
         # Java always passes exactly 3 arguments to backend.slice(), so a
@@ -302,6 +301,7 @@ def initialize():
         "getitemSequence": lambda x,i: x[i],
         "hasattrString": lambda x,s: hasattr(x, str(s)),
         "isCallable": _is_callable,
+        "isSame": lambda x, y: x is y,
         "isinstanceFromArray": _isinstance,
         "items": lambda x: x.items(),
         "iter": iter,
@@ -726,24 +726,45 @@ def initialize():
         x[i] = v
         return out
 
+    def _membership(c):
+        # Returns a membership test for the elements of c.  Hash-based when
+        # possible; unhashable elements (lists, dicts, ...) on either side
+        # fall back to a linear scan using ==.
+        items = list(c)
+        try:
+            lookup = set(items)
+        except TypeError:
+            return items.__contains__
+        def contains(v):
+            try:
+                return v in lookup
+            except TypeError:
+                return v in items
+        return contains
+
+    def _contains_all(x, c):
+        contains = _membership(x)
+        return all(contains(v) for v in c)
+
     def _removeall(x, c):
-        c = set(c)
-        nl = [i for i in x if not i in c]
+        contains = _membership(c)
+        nl = [i for i in x if not contains(i)]
         changed = len(nl) != len(x)
         x.clear()
         x.extend(nl)
         return changed
 
     def _retainall(x, c):
-        c = set(c)
-        nl = [i for i in x if i in c]
+        contains = _membership(c)
+        nl = [i for i in x if contains(i)]
         changed = len(nl) != len(x)
         x.clear()
         x.extend(nl)
         return changed
 
     def _c_insert_all(x, i, c):
-        for j, v in enumerate(c):
+        # Snapshot first: c may be x itself (list.addAll(i, list)).
+        for j, v in enumerate(list(c)):
             x.insert(i + j, v)
 
     def _indexof(x, v):
@@ -779,6 +800,7 @@ def initialize():
 
         ".clear": list.clear,
         ".contains": lambda x,v: v in x,
+        ".containsAll": _contains_all,
         ".extend": list.extend,
         ".get": lambda x,i: x[i],
         ".indexOf": _indexof,
@@ -795,6 +817,7 @@ def initialize():
 
     _PyTupleMethods = {
         ".contains": lambda x,v: v in x,
+        ".containsAll": _contains_all,
         ".get": lambda x,i: x[i],
         ".indexOf": _indexof,
         ".size": len,

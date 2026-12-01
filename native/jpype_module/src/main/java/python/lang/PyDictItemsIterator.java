@@ -57,7 +57,7 @@ public class PyDictItemsIterator<K, V> implements Iterator<Map.Entry<K, V>>
     check = true;
     if (yield == null)
       yield = builtin.backend.next(iter, MainInterpreter.stop);
-    done = yield.equals(MainInterpreter.stop);
+    done = PyIterator.isStop(builtin, yield);
     return !done;
   }
 

@@ -127,6 +127,67 @@ public interface PyFrozenSet extends PyObject, Set<PyObject>
    */
   PyFrozenSet symmetricDifference(Collection<?>... set);
 
+  @Bypass
+  @Override
+  default boolean isEmpty()
+  {
+    return size() == 0;
+  }
+
+  @Bypass
+  @Override
+  default boolean containsAll(Collection<?> collection)
+  {
+    for (Object o : collection)
+    {
+      if (!contains(o))
+        return false;
+    }
+    return true;
+  }
+
+  @Bypass
+  @Override
+  default boolean add(PyObject e)
+  {
+    throw new UnsupportedOperationException("Frozenset does not support modification");
+  }
+
+  @Bypass
+  @Override
+  default boolean addAll(Collection<? extends PyObject> collection)
+  {
+    throw new UnsupportedOperationException("Frozenset does not support modification");
+  }
+
+  @Bypass
+  @Override
+  default boolean remove(Object o)
+  {
+    throw new UnsupportedOperationException("Frozenset does not support modification");
+  }
+
+  @Bypass
+  @Override
+  default boolean removeAll(Collection<?> collection)
+  {
+    throw new UnsupportedOperationException("Frozenset does not support modification");
+  }
+
+  @Bypass
+  @Override
+  default boolean retainAll(Collection<?> collection)
+  {
+    throw new UnsupportedOperationException("Frozenset does not support modification");
+  }
+
+  @Bypass
+  @Override
+  default void clear()
+  {
+    throw new UnsupportedOperationException("Frozenset does not support modification");
+  }
+
   /**
    * Computes the union of this `frozenset` with one or more other sets. The
    * union contains all elements from all sets.

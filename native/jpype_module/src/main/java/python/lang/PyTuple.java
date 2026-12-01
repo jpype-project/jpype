@@ -155,14 +155,8 @@ public interface PyTuple extends PySequence<PyObject>
    * @return {@code true} if the tuple contains all elements in the collection,
    * {@code false} otherwise
    */
-  @Bypass
   @Override
-  default boolean containsAll(Collection<?> c)
-  {
-    PySet s1 = builtin().set(this);
-    PySet s2 = builtin().set(c);
-    return s2.isSubset(s1);
-  }
+  boolean containsAll(Collection<?> c);
 
   /**
    * Returns the index of the first occurrence of the specified object in the

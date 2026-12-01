@@ -38,9 +38,7 @@ import java.util.Set;
  *
  * <h2>Unsupported Operations</h2>
  * Some operations, such as {@code retainAll}, are not supported and will throw
- * {@link UnsupportedOperationException}. Additionally, methods such as
- * {@code contains} and {@code remove} are currently not implemented and always
- * return {@code false}.
+ * {@link UnsupportedOperationException}.
  *
  * <h2>Thread Safety</h2>
  * This class does not guarantee thread safety. If the underlying
@@ -142,31 +140,35 @@ public class PyMappingEntrySet<K extends PyObject, V extends PyObject> implement
   /**
    * Checks if the specified entry exists in the mapping.
    *
-   * <p>
-   * Note: This method is not implemented and always returns {@code false}.
-   *
    * @param o the entry to check
-   * @return {@code false} always
+   * @return {@code true} if {@code o} is a {@link Map.Entry} whose key is in
+   * the mapping with an equal value
    */
   @Override
   public boolean contains(Object o)
   {
-    return false;
+    if (!(o instanceof Map.Entry))
+      return false;
+    Map.Entry<?, ?> e = (Map.Entry<?, ?>) o;
+    // Python's ItemsView tests the key, then compares the value.
+    return builtin.backend.contains(this.items, builtin.tuple(e.getKey(), e.getValue()));
   }
 
   /**
    * Checks if the mapping contains all entries in the specified collection.
    *
-   * <p>
-   * Note: This method is not implemented and always returns {@code false}.
-   *
    * @param c the collection of entries to check
-   * @return {@code false} always
+   * @return {@code true} if every element of {@code c} is contained
    */
   @Override
   public boolean containsAll(Collection<?> c)
   {
-    return false;
+    for (Object o : c)
+    {
+      if (!contains(o))
+        return false;
+    }
+    return true;
   }
 
   /**
@@ -193,32 +195,42 @@ public class PyMappingEntrySet<K extends PyObject, V extends PyObject> implement
 
   /**
    * Removes the specified entry from the mapping.
-   *
    * <p>
-   * Note: This method is not implemented and always returns {@code false}.
+   * The key is removed only if it is mapped to an equal value.
    *
    * @param o the entry to remove
-   * @return {@code false} always
+   * @return {@code true} if the mapping was changed
    */
   @Override
   public boolean remove(Object o)
   {
-    return false;
+    if (!contains(o))
+      return false;
+    map.remove(((Map.Entry<?, ?>) o).getKey());
+    return true;
   }
 
   /**
    * Removes all entries in the specified collection from the mapping.
    *
-   * <p>
-   * Note: This method is not implemented and always returns {@code false}.
-   *
    * @param c the collection of entries to remove
-   * @return {@code false} always
+   * @return {@code true} if the mapping was changed
    */
   @Override
   public boolean removeAll(Collection<?> c)
   {
-    return false;
+    // Iterating this set while removing from it would mutate the mapping
+    // under its own iterator.
+    if (c == this)
+    {
+      boolean changed = !isEmpty();
+      clear();
+      return changed;
+    }
+    boolean changed = false;
+    for (Object o : c)
+      changed |= remove(o);
+    return changed;
   }
 
   /**
