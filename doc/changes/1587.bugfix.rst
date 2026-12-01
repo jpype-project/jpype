@@ -1,4 +1,5 @@
 Fixed Java names containing an unpaired UTF-16 surrogate: a class with such a
 member name can now be wrapped (the member keeps its exact name), and a stack
 frame with such a name no longer drops itself and the frames inside it from the
-Python traceback. Fixes #1577
+Python traceback. A Java exception whose message holds an unpaired surrogate
+no longer aborts the process when it reaches Python. Fixes #1577

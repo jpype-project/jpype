@@ -294,16 +294,27 @@ bool JPPyString::check(PyObject* obj)
 
 /** Create a new string from utf8 encoded string.
  * Note: java utf8 is not utf8.
- *
- * Java strings may hold unpaired surrogates, which arrive here as 3-byte
- * sequences that strict UTF-8 rejects.  They are decoded with surrogatepass
- * so the Python str keeps the exact UTF-16 content.
  */
 JPPyObject JPPyString::fromStringUTF8(const string& str)
 {
 	auto len = static_cast<Py_ssize_t>(str.size());
 
 	// Python 3 is always unicode
+	JPPyObject bytes = JPPyObject::call(PyBytes_FromStringAndSize(str.c_str(), len));
+	return JPPyObject::call(PyUnicode_FromEncodedObject(bytes.get(), "UTF-8", "strict"));
+}
+
+/** Create a string for a Java name or exception message.
+ *
+ * Java names (legal in class files and in StackTraceElement) and exception
+ * messages may hold unpaired surrogates, which arrive here as 3-byte
+ * sequences that strict UTF-8 rejects.  They are decoded with surrogatepass,
+ * so one bad name cannot make a whole class unusable and converting an
+ * exception cannot fail.  Ordinary string conversion stays strict.
+ */
+JPPyObject JPPyString::fromNameUTF8(const string& str)
+{
+	auto len = static_cast<Py_ssize_t>(str.size());
 	JPPyObject bytes = JPPyObject::call(PyBytes_FromStringAndSize(str.c_str(), len));
 	return JPPyObject::call(PyUnicode_FromEncodedObject(bytes.get(), "UTF-8", "surrogatepass"));
 }

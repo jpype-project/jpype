@@ -363,11 +363,11 @@ JPPyObject JPClass::convertToPythonObject(JPJavaFrame& frame, jvalue value, bool
 			if (m != nullptr)
 			{
 				tuple0 = JPPyTuple_Pack(
-						JPPyString::fromStringUTF8(frame.toStringUTF8(m)).get());
+						JPPyString::fromNameUTF8(frame.toStringUTF8(m)).get());
 			} else
 			{
 				tuple0 = JPPyTuple_Pack(
-						JPPyString::fromStringUTF8(frame.toString(value.l)).get());
+						JPPyString::fromNameUTF8(frame.toString(value.l)).get());
 			}
 		}
 		JPPyObject tuple1 = JPPyTuple_Pack(_JObjectKey, tuple0.get());

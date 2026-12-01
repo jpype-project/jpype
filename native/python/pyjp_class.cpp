@@ -1646,7 +1646,7 @@ void PyJPClass_hook(JPJavaFrame &frame, JPClass* cls)
 
 	JPPyObject members = JPPyObject::call(PyDict_New());
 	JPPyObject args = JPPyTuple_Pack(
-			JPPyString::fromStringUTF8(cls->getCanonicalName()).get(),
+			JPPyString::fromNameUTF8(cls->getCanonicalName()).get(),
 			PyJPClass_getBases(frame, cls).get(),
 			members.get());
 
@@ -1658,13 +1658,13 @@ void PyJPClass_hook(JPJavaFrame &frame, JPClass* cls)
 	const JPFieldList & instFields = cls->getFields();
 	for (auto instField : instFields)
 	{
-		JPPyObject fieldName(JPPyString::fromStringUTF8(instField->getName()));
+		JPPyObject fieldName(JPPyString::fromNameUTF8(instField->getName()));
 		PyDict_SetItem(members.get(), fieldName.get(), PyJPField_create(instField).get());
 	}
 	const JPMethodDispatchList& m_Methods = cls->getMethods();
 	for (auto m_Method : m_Methods)
 	{
-		JPPyObject methodName(JPPyString::fromStringUTF8(m_Method->getName()));
+		JPPyObject methodName(JPPyString::fromNameUTF8(m_Method->getName()));
 		PyDict_SetItem(members.get(), methodName.get(),
 				PyJPMethod_create(m_Method, nullptr).get());
 	}
@@ -1674,7 +1674,7 @@ void PyJPClass_hook(JPJavaFrame &frame, JPClass* cls)
 		const JPMethodDispatchList& m_Methods2 = context->_java_lang_Object->getMethods();
 		for (auto m_Method : m_Methods2)
 		{
-			JPPyObject methodName(JPPyString::fromStringUTF8(m_Method->getName()));
+			JPPyObject methodName(JPPyString::fromNameUTF8(m_Method->getName()));
 			PyDict_SetItem(members.get(), methodName.get(),
 					PyJPMethod_create(m_Method, nullptr).get());
 		}

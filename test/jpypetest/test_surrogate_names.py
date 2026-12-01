@@ -73,7 +73,10 @@ class SurrogateNamesTestCase(common.JPypeTestCase):
         with self.assertRaises(NFE) as cm:
             JClass("java.lang.Integer").parseInt(_jstr("\ud83dX"))
         self.assertIn("\ud83dX", str(cm.exception))
-        self.assertIn("\ud83dX", str(cm.exception.getMessage()))
+        # The message is an ordinary Java string, so converting it with
+        # str() is strict and rejects the unpaired surrogate.
+        with self.assertRaises(UnicodeDecodeError):
+            str(cm.exception.getMessage())
         # Formatting the traceback must not fail on the message either.
         text = "".join(traceback.format_exception(
             type(cm.exception), cm.exception, cm.exception.__traceback__))
