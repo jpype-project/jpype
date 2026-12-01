@@ -7,6 +7,9 @@ directory, with the unpacked sdist as the only argument (test-command in
 
     python {project}/.github/scripts/run_wheel_tests.py {project} [--smoke-only]
 
+Further arguments are passed on to pytest (the Alpine job of build.yml
+gives --junit-xml).
+
 Needs java, javac and ant on PATH.  On the first call it builds the Java
 test harness (test/classes) and fetches the test jars with ivy (lib/) in
 the unpacked sdist; later calls in the same job reuse them.
@@ -77,7 +80,8 @@ print("testing", origin.parent, flush=True)
 
 if run(sys.executable, "-c", SMOKE):
     sys.exit("smoke test failed")
-if "--smoke-only" in sys.argv[2:]:
+extra = sys.argv[2:]
+if "--smoke-only" in extra:
     # ppc64le and s390x run under QEMU, too slow for the full suite.
     sys.exit(0)
 
@@ -144,21 +148,6 @@ args = [sys.executable, "-m", "pytest", project / "test" / "jpypetest",
         "--checkjni", "-p", "no:cacheprovider", "-p", "no:faulthandler"]
 tests = project / "test" / "jpypetest"
 musl = "musl" in (sysconfig.get_config_var("HOST_GNU_TYPE") or "")
-no_sqlite = None
-if sys.platform == "darwin" and platform.machine() == "arm64":
-    # The sqlite-jdbc pinned in ivy.xml (3.27.2.1) has no native library for
-    # macOS arm64; the x86_64 half under Rosetta runs these tests.
-    no_sqlite = "has no macOS arm64 library"
-elif musl and platform.machine() == "x86_64":
-    # Its Linux x86_64 library is built for glibc and segfaults on musl
-    # (test_sql_sqlite.py testFloat); pytest-xdist then hangs.
-    no_sqlite = "segfaults on musl x86_64"
-if no_sqlite:
-    for f in sorted(tests.glob("test_*.py")):
-        if "jdbc:sqlite" in f.read_text(encoding="utf-8"):
-            print(f"::warning::Skipping {f.name}: sqlite-jdbc from ivy.xml "
-                  f"{no_sqlite}", flush=True)
-            args += ["--ignore", f]
 deselect = []
 if sysconfig.get_config_var("Py_GIL_DISABLED"):
     # Known to fail on free-threaded Python; fixed with the free-threading
@@ -178,4 +167,5 @@ if deselect:
     args += ["-k", " and ".join(f"not {name}" for name in deselect)]
 if importlib.util.find_spec("xdist") is not None:
     args += ["-n", "2", "--dist", "loadfile"]
+args += extra
 sys.exit(run(*args))
