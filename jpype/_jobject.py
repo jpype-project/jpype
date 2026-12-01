@@ -15,12 +15,14 @@
 #   See NOTICE file for details.
 #
 # *****************************************************************************
+import typing
+
 import _jpype
 
 __all__ = ['JObject']
 
 
-class JObject(_jpype._JObject, internal=True):  # type: ignore[call-arg]
+class JObject(_jpype._JObject, internal=True):
     """ Base class for all object instances.
 
     It can be used to test if an object is a Java object instance with
@@ -53,7 +55,8 @@ class JObject(_jpype._JObject, internal=True):  # type: ignore[call-arg]
          the requested type is not a Java class or primitive.
 
     """
-    def __new__(cls, *args, **kwargs):
+    # Returns an instance of a Java class created at runtime.
+    def __new__(cls, *args, **kwargs) -> typing.Any:
         if len(args) == 0:
             return _jpype._java_lang_Object()
         return _JObjectFactory(*args, **kwargs)

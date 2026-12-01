@@ -17,6 +17,10 @@
 # *****************************************************************************
 import typing
 
+import typing_extensions
+
+import _jpype
+
 
 __all__ = ['JArray']
 
@@ -25,13 +29,16 @@ T = typing.TypeVar('T')
 U = typing.TypeVar('U')
 
 
-class JArray(typing.Generic[T]):
+class JArray(_jpype._JObject, typing.Generic[T]):
 
-    def __new__(cls, tp: typing.Type[T], dims=1) -> JArray[T]:
+    # Returns an array *type*, e.g. JArray(JInt)(5) is a new int[5].  mypy
+    # requires __new__ to return an instance, so the type can't be spelled
+    # as type[JArray[T]].
+    def __new__(cls, tp: typing.Union[typing.Type[T], str, _jpype._JClass], dims: int = 1) -> typing.Any:
         ...
 
     @classmethod
-    def of(cls, array, dtype: typing.Optional[typing.Type[U]] = None) -> JArray[U]:
+    def of(cls, array: typing_extensions.Buffer, dtype: typing.Union[typing.Type[U], str, _jpype._JClass, None] = None) -> JArray[U]:
         ...
 
     def __len__(self) -> int:
