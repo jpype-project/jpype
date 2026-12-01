@@ -198,6 +198,10 @@ static void PyJPModule_clearResources(PyObject *module)
 	Py_CLEAR(st->JMethodCode);
 	Py_CLEAR(st->JObjectKey);
 
+	Py_CLEAR(st->python_gc);
+	Py_CLEAR(st->gc_callbacks);
+	Py_CLEAR(st->collect);
+
 	Py_CLEAR(st->concreteDict);
 	Py_CLEAR(st->protocolDict);
 	Py_CLEAR(st->methodsDict);
@@ -374,6 +378,8 @@ static int PyJPModule_clear(PyObject *module)
 	Py_CLEAR(st->Py_JP_CALL);
 	Py_CLEAR(st->strings_dict);
 	Py_CLEAR(st->package_dict);
+	Py_CLEAR(st->boolSingleton[0]);
+	Py_CLEAR(st->boolSingleton[1]);
 	return 0;
 }
 
@@ -1250,6 +1256,12 @@ static int PyJPModule_traverse(PyObject *module, visitproc visit, void *arg)
 	Py_VISIT(st->JMethodCode);
 	Py_VISIT(st->JObjectKey);
 
+	Py_VISIT(st->python_gc);
+	Py_VISIT(st->gc_callbacks);
+	Py_VISIT(st->collect);
+	Py_VISIT(st->boolSingleton[0]);
+	Py_VISIT(st->boolSingleton[1]);
+
 	// Traverse internal dictionaries
 	Py_VISIT(st->concreteDict);
 	Py_VISIT(st->protocolDict);
@@ -1659,18 +1671,20 @@ static PyObject *PyJPModule_convertBufferFallback(PyObject *source, PyObject *dt
 	// This is slower but handles all cases that the regular Python
 	// conversion path supports (like strings, objects, etc.)
 
-	// Get the shape to determine dimensions
-	JPPyObject shape_obj = JPPyObject::call(PyObject_GetAttrString(source, "shape"));
-	Py_ssize_t ndim = 1;
-	if (!shape_obj.isNull() && PyTuple_Check(shape_obj.get()))
+	// Get the shape to determine dimensions.  Plain buffers such as
+	// bytearray have no shape attribute; treat those as 1D.  Any other
+	// error from the attribute lookup propagates.
+	PyObject *shape = PyObject_GetAttrString(source, "shape");
+	if (shape == nullptr)
 	{
-		ndim = PyTuple_Size(shape_obj.get());
-	}
-	else
-	{
-		// If no shape attribute, assume 1D
+		if (!PyErr_ExceptionMatches(PyExc_AttributeError))
+			return nullptr;
 		PyErr_Clear();
 	}
+	JPPyObject shape_obj = JPPyObject::accept(shape);
+	Py_ssize_t ndim = 1;
+	if (shape_obj.isValid() && PyTuple_Check(shape_obj.get()))
+		ndim = PyTuple_Size(shape_obj.get());
 
 	// Import jpype module to get JArray
 	JPPyObject jpype_module = JPPyObject::call(PyImport_ImportModule("jpype"));

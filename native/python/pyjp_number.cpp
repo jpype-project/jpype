@@ -538,6 +538,8 @@ static PyObject *PyJPBoolean_new(PyTypeObject *type, PyObject *args, PyObject *k
 	}
 	PyJPModuleState* st = ((PyJPClass*) type)->m_State;
 	int i = PyObject_IsTrue(PyTuple_GetItem(args, 0));
+	if (i == -1)
+		return nullptr;  // __bool__/__len__ raised
 	if (type == st->boolLeafType && st->boolSingleton[i] != nullptr)
 	{
 		Py_INCREF(st->boolSingleton[i]);

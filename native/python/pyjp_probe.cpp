@@ -248,8 +248,9 @@ void collectInterfacesRecursive(JPClass* currentClass, std::set<JPClass*>& visit
 // Returns a new reference and can set exceptions
 PyObject* PyJP_probe(PyJPModuleState* st, PyTypeObject *type)
 {
-	// We would start by checking the cache here
-	JPPyObject cached = JPPyObject::use(PyObject_GetItem(st->cacheDict, (PyObject*) type));
+	// We would start by checking the cache here.  PyObject_GetItem returns
+	// a new reference, so the holder takes ownership rather than adding one.
+	JPPyObject cached = JPPyObject::accept(PyObject_GetItem(st->cacheDict, (PyObject*) type));
 	if (cached.isValid())
 		return cached.keep();
 	PyErr_Clear();

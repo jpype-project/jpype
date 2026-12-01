@@ -219,14 +219,16 @@ PyObject* PyJPClass_FromSpecWithBases(PyObject* module, PyType_Spec *spec, PyObj
 	// Starting in Python 3.12 there is a function for creating from a meta class
 	// that replaces this madeness.
 	PyTypeObject *type = (PyTypeObject*) PyType_FromMetaclass((PyTypeObject*) st->PyJPClass_Type, NULL, spec, bases);
- 	((PyJPClass*) type)->m_State = st;
 	if (type == nullptr)
-		return (PyObject*) type;
+		return nullptr;
+	((PyJPClass*) type)->m_State = st;
 #else
 	// Python lacks a FromSpecWithMeta so we are going to have to fake it here.
 	auto* type = (PyTypeObject*) st->PyJPClass_Type->tp_alloc(st->PyJPClass_Type, 0);
+	if (type == nullptr)
+		return nullptr;
 	auto* heap = (PyHeapTypeObject*) type;
- 	((PyJPClass*) type)->m_State = st;
+	((PyJPClass*) type)->m_State = st;
 	type->tp_flags = spec->flags | Py_TPFLAGS_HEAPTYPE;
 	type->tp_name = spec->name;
 	const char *s = strrchr(spec->name, '.');
