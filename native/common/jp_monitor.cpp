@@ -16,25 +16,38 @@
 #include "jpype.h"
 #include "jp_monitor.h"
 
-JPMonitor::JPMonitor(jobject value) : m_Value(value)
+JPMonitor::JPMonitor(JPJavaFrame& frame, jobject value)
 {
+	m_Context = frame.getContext();
+	m_Value = frame.storeGlobal(value);
 }
 
 JPMonitor::~JPMonitor()
-= default;
+{
+	tryRelease(m_Value);
+}
 
 void JPMonitor::enter()
 {
+	// Build the frame (and resolve the global ref) before releasing the
+	// GIL: when the JVM is not running, JPJavaFrame::outer()'s constructor
+	// raises through assertJVMRunning(), which looks the exception class up
+	// with the Python C API -- doing that after JPPyCallRelease has already
+	// released the GIL is undefined behavior. Only the actual
+	// blocking JNI call below needs the GIL released, matching the
+	// established pattern elsewhere (e.g. JPMethod::invoke/invokeConstructor).
+	JPJavaFrame frame = JPJavaFrame::outer(m_Context);
+	jobject value = frame.retrieveGlobal(m_Value);
+
 	// This can hold off for a while so we need to release resource
 	// so that we don't dead lock.
 	JPPyCallRelease call;
-	JPJavaFrame frame = JPJavaFrame::outer();
-	frame.MonitorEnter(m_Value.get());
+	frame.MonitorEnter(value);
 }
 
 void JPMonitor::exit()
 {
-	JPJavaFrame frame = JPJavaFrame::outer();
-	frame.MonitorExit(m_Value.get());
+	JPJavaFrame frame = JPJavaFrame::outer(m_Context);
+	frame.MonitorExit(frame.retrieveGlobal(m_Value));
 }
 

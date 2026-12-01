@@ -1,10 +1,10 @@
 # Cross-library call-overhead benchmarks
 
 Compares JPype's general per-call overhead against jpy, jep, pyjnius, and
-GraalPy, to establish a baseline against which future conversion-path
-optimization work can be measured, and (for GraalPy specifically) how far
-JPype is behind a bridge with a genuine tiered JIT (Truffle/Graal) instead
-of an interpreter.
+GraalPy, including the effect of the JPClass::findJavaConversion cache
+(native/common/include/jp_conversioncache.h), and (for
+GraalPy specifically) how far JPype is behind a bridge with a genuine
+tiered JIT (Truffle/Graal) instead of an interpreter.
 
 Laid out as one directory per library -- `jpype/`, `jpy/`, `jep/`,
 `pyjnius/`, `graalpy/` -- with matching filenames across all five, one
@@ -191,7 +191,7 @@ element-at-a-time polyglot marshalling loop into a bulk memcpy. At
 extreme row-heavy shapes (`graalpy/array_shape.py`'s `100000x3`/`3x100000`
 2D shapes), `build_manual()`'s per-object overhead can exhaust a capped
 GraalPy heap outright -- a genuine `MemoryError`, reproduced reliably at
-`-Xmx3g` on this machine, caught per-row (recorded as `N/A` in the CSV,
+`-Xmx3g`, caught per-row (recorded as `N/A` in the CSV,
 not silently dropped) so one exhausted shape doesn't take the rest of the
 sweep down with it. See `graalpy/array_shape.py`'s docstring and
 `RESULTS.md`'s GraalPy section for the full writeup of what this implies
@@ -254,9 +254,7 @@ Python-implemented Java interface method receiving a genuinely null
 `Object` argument -- exactly the case jp_proxy.cpp's own regression
 coverage exists for) reliably segfaults this pyjnius checkout with a
 native `SIGSEGV` in `jni_GetObjectClass`, reproduced independently three
-times against a fresh build in a disposable venv (ruled out as a
-stale-build artifact first, per this repo's CLAUDE.md, before treating it
-as a real finding). This pyjnius checkout's proxy-argument-marshalling
+times against a fresh build in a disposable venv. This pyjnius checkout's proxy-argument-marshalling
 code calls `GetObjectClass`/`IsSameObject` on the argument without
 checking for null first -- undefined behavior over JNI. Even the
 non-crashing case (a real, non-null `Object` argument) doesn't work
@@ -267,7 +265,7 @@ worth a benchmark number, and the crash means `pyjnius/proxy.py` must
 never call the null-argument variant -- only the `int`-arg case
 (`invokeCallback`) is measured there.
 
-Per this repo's CLAUDE.md, never install any of these into a real/shared
+Never install any of these into a real/shared
 Python environment -- always a disposable venv, one per library since
 they each embed their own JVM/native glue.
 
@@ -288,7 +286,7 @@ done
 
 ## jpy
 
-Needs a built jpy wheel (see ~/devel/jpy/dist).
+Needs a jpy wheel built from a jpy checkout (`/path/to/jpy/dist`).
 
 ```
 python3.12 -m venv /tmp/jpy-bench-venv
@@ -315,17 +313,15 @@ jpype/jpy), so it's launched as a Java process, not `python script.py`,
 and its embedded stdout isn't connected to the launcher -- results are
 written to a file (each script's `out_path` arg).
 
-Needs jep's jar (~/devel/jep/target/jep-4.3.1.jar) and a native
-`libjep.so` build matching the Python version PYTHONPATH points at (this
-project's ~/devel/jep checkout only had libjep.so built for Python 3.10
-at the time this was written, not 3.12 -- check
-~/devel/jep/build/lib.linux-x86_64-<pyver>/jep/ for what's actually
-available before assuming a version).
+Needs jep's jar (`/path/to/jep/target/jep-4.3.1.jar`) and a native
+`libjep.so` build matching the Python version PYTHONPATH points at --
+check `/path/to/jep/build/lib.linux-x86_64-<pyver>/jep/` for the Python
+versions your jep build actually provides (the example below uses 3.10).
 
 ```
-JEP_JAR=~/devel/jep/target/jep-4.3.1.jar
-JEP_LIB_DIR=~/devel/jep/build/lib.linux-x86_64-3.10/jep
-JEP_PKG_PARENT=~/devel/jep/build/lib.linux-x86_64-3.10
+JEP_JAR=/path/to/jep/target/jep-4.3.1.jar
+JEP_LIB_DIR=/path/to/jep/build/lib.linux-x86_64-3.10/jep
+JEP_PKG_PARENT=/path/to/jep/build/lib.linux-x86_64-3.10
 
 # int.py/double.py/strings.py need no extra classpath:
 PYTHONPATH="$JEP_PKG_PARENT" java -classpath "$JEP_JAR" \
@@ -352,7 +348,7 @@ PYTHONPATH="$JEP_PKG_PARENT" java -classpath "$CP" \
 
 ## pyjnius
 
-No prebuilt wheel in ~/devel/pyjnius -- it's a Cython extension
+pyjnius is a Cython extension
 (`jnius/jnius.pyx`), built from source. Needs `JAVA_HOME` pointing at a
 JDK (not just a JRE -- `setup.py` asserts this) and Cython pinned per
 `pyproject.toml` (`Cython~=3.1.2` at the time this was written).
@@ -361,7 +357,7 @@ JDK (not just a JRE -- `setup.py` asserts this) and Cython pinned per
 python3.12 -m venv /tmp/pyjnius-bench-venv
 /tmp/pyjnius-bench-venv/bin/pip install --upgrade pip
 /tmp/pyjnius-bench-venv/bin/pip install "Cython~=3.1.2" setuptools wheel numpy
-cd ~/devel/pyjnius && /tmp/pyjnius-bench-venv/bin/pip install -e .
+cd /path/to/pyjnius && /tmp/pyjnius-bench-venv/bin/pip install -e .
 
 # int.py/double.py/strings.py take no args -- unlike jpy/jep, pyjnius
 # auto-starts its embedded JVM on first autoclass() call and needs no
@@ -393,14 +389,14 @@ property comment for exactly why the versions are pinned where they are
 (short version: 25.0.2 on both sides is the newest version with both a
 prebuilt `numpy` wheel and a matching standalone GraalVM CE JDK release;
 anything newer forces either a from-source numpy build via meson -- which
-OOM-killed this 7.7GB machine during setup, see this repo's CLAUDE.md --
-or a libgraal native-ABI mismatch between the JDK's bundled compiler and
+needs several GB of RAM and can exhaust a small build machine -- or a
+libgraal native-ABI mismatch between the JDK's bundled compiler and
 the Truffle jars, both fatal to the actual point of this comparison).
-GraalVM CE isn't in apt for this distro; it was installed under
-`~/.local`:
+GraalVM CE is usually not available from distribution package managers;
+download it and point `GRAALVM_DIR` at the unpacked JDK:
 
 ```
-GRAALVM_DIR=~/.local/graalvm-community-openjdk-25.0.2+10.1
+GRAALVM_DIR=/path/to/graalvm-community-openjdk-25.0.2+10.1
 # download/verify against the checksummed asset at
 # https://github.com/graalvm/graalvm-ce-builds/releases/tag/jdk-25.0.2
 # (jdk-25.0.2 specifically -- see the pom.xml comment above)
@@ -414,18 +410,17 @@ JAVA_HOME="$GRAALVM_DIR" mvn package
 # below.
 ```
 
-**Always cap the JVM heap explicitly when running any of these** -- an
-uncapped run doesn't fail cleanly on this machine, see this repo's
-CLAUDE.md and the OOM incident during this harness's own setup (a nested
-Maven -> pip -> meson build chain, each its own ~1GB+ Truffle runtime,
-exhausted all 7.7GB of RAM and triggered the kernel OOM killer, which
-killed unrelated processes system-wide, not just the offending build).
+**Always cap the JVM heap explicitly when running any of these** -- each
+GraalPy/Truffle runtime takes 1GB+ on its own, and on a machine with
+limited RAM an uncapped run (or several running at once) can trigger the
+kernel OOM killer, which may kill unrelated processes rather than failing
+cleanly.
 `graalpy/run_all.sh` runs the full suite sequentially (never
 concurrently) with `-Xmx3g -Dpolyglot.engine.CompilerThreads=2` for
 exactly this reason -- **always invoke `$GRAALVM_DIR/bin/java` directly
-by absolute path, not whatever `java`/`JAVA_HOME` this shell's profile
-happens to default to** (this repo's normal `JAVA_HOME` is a plain
-Temurin JDK with no bundled libgraal; running under it silently falls
+by absolute path, not whatever `java`/`JAVA_HOME` the shell
+happens to default to** (an ordinary JDK such as Temurin has no bundled
+libgraal; running under it silently falls
 back to an interpreter-only "fallback runtime", defeating the entire
 point of this comparison, with no error, just a `[engine] WARNING: ...
 JVMCI is not enabled` line easy to miss in the log):
@@ -443,7 +438,7 @@ cd project/benchmark/graalpy
 
 # or run everything sequentially, logging each script to
 # graalpy/run_logs/<script>.log:
-./run_all.sh
+GRAALVM_DIR="$GRAALVM_DIR" ./run_all.sh
 ```
 
 `--enable-native-access=ALL-UNNAMED` suppresses a native-access warning

@@ -7,8 +7,9 @@ package org.jpype;
 public class PyExceptionProxy extends RuntimeException
 {
 
-  long cls;
-  long value;
+  // public: read from org.jpype.internal.Support (a different package).
+  public long cls;
+  public long value;
 
   public PyExceptionProxy(long l0, long l1)
   {

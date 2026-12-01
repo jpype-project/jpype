@@ -32,10 +32,9 @@ is a real, measured cost of GraalPy's per-object overhead building
 100,000+ small nested list/array objects, not a benchmark-harness bug --
 `run()` below catches it per-row (best_ns/median_ns left blank in the
 CSV) so one exhausted row doesn't take down the rest of the sweep.
-Always cap the JVM heap explicitly when running GraalPy benchmarks on
-this machine (see ../README.md) -- an uncapped run doesn't fail cleanly
-here, it can consume all 7.7GB of host RAM first (see this repo's
-CLAUDE.md and the OOM incident during this harness's own setup).
+Always cap the JVM heap explicitly when running GraalPy benchmarks
+(see ../README.md) -- an uncapped run doesn't fail cleanly on a machine
+with limited RAM; it can exhaust host memory first.
 
 Usage: run via the Bench launcher with DeepBench on the classpath and a
 capped heap (see ../README.md).

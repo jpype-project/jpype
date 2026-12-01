@@ -42,6 +42,7 @@ public class Parser<T>
     this.grammar = grammar;
   }
 
+  @SuppressWarnings("unchecked")
   public T parse(InputStream is)
   {
     ByteBuffer incoming = ByteBuffer.allocate(1024);
@@ -68,6 +69,7 @@ public class Parser<T>
     return (T) grammar.end(this);
   }
 
+  @SuppressWarnings("unchecked")
   public T parse(String str)
   {
     byte[] b = str.getBytes();
@@ -144,7 +146,6 @@ public class Parser<T>
     this.lookahead = null;
     if (rule1 != null)
     {
-//      System.out.println("      FORWARD " + rule1);
       if (rule1.apply(this, entity))
       {
         return;
@@ -158,7 +159,6 @@ public class Parser<T>
       done = true;
       for (Rule rule : state.getRules())
       {
-//        System.out.println("      RULE " + rule);
         if (rule.apply(this, stack.getLast()))
         {
           done = false;
@@ -184,7 +184,7 @@ public class Parser<T>
 
   public void error(String bad_token)
   {
-    throw new RuntimeException("bad_token");
+    throw new RuntimeException(bad_token);
   }
 
   public interface State
@@ -219,7 +219,7 @@ public class Parser<T>
      *
      * @param p
      */
-    public void start(Parser p);
+    public void start(Parser<?> p);
 
     /**
      * Should check the state of the stack, fail if bad, or return the final
@@ -228,7 +228,7 @@ public class Parser<T>
      * @param p
      * @return
      */
-    public Object end(Parser p);
+    public Object end(Parser<?> p);
   }
 
   /**
@@ -275,7 +275,7 @@ public class Parser<T>
     }
 
     @Override
-    public boolean apply(Parser parser, Entity entity)
+    public boolean apply(Parser<?> parser, Entity entity)
     {
       LinkedList<Entity> stack = parser.stack;
       int n = stack.size();
@@ -296,7 +296,7 @@ public class Parser<T>
       return true;
     }
 
-    abstract public void execute(Parser parser);
+    abstract public void execute(Parser<?> parser);
   }
 
 //</editor-fold>

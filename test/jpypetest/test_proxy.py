@@ -699,12 +699,83 @@ class ProxyTestCase(common.JPypeTestCase):
         with self.assertRaises(TypeError):
             _jpype._JProxy(None, None, [type])
 
+    def testCallbackArgClassResolution(self):
+        # Regression coverage for jp_proxy.cpp's getArgs(): it resolves
+        # each callback argument's Java class itself (findClassForObject,
+        # with an IsSameObject-against-the-declared-type fast path), not
+        # via JPClass::convertToPythonObject's own copy of that logic -- so
+        # it needs its own coverage for both a null argument (must not call
+        # GetObjectClass on it) and a covariant one (declared Object,
+        # actual runtime type a subclass of it).
+        DeepBench = JClass('jpype.benchmark.DeepBench')
+        ObjectCallback = JClass('jpype.benchmark.DeepBench$ObjectCallback')
+        T15 = JClass('jpype.benchmark.DeepBench$T15')
+
+        seen = []
+
+        @JImplements(ObjectCallback)
+        class MyObjCallback:
+            @JOverride
+            def handle(self, o):
+                seen.append(o)
+                return o
+
+        cb = MyObjCallback()
+
+        result = DeepBench.invokeObjectCallbackWithNull(cb)
+        self.assertIsNone(seen[-1])
+        self.assertIsNone(result)
+
+        result = DeepBench.invokeObjectCallbackWithSubtype(cb)
+        self.assertIsInstance(seen[-1], T15)
+        self.assertIsInstance(result, T15)
+
     def testInternalHashCodeOfUnhashableTarget(self):
         # The hash error must surface as the original TypeError, not a
         # SystemError from returning a result with an exception set.
         proxy = _jpype._JProxy([], None, [JClass("java.lang.Runnable")])
         with self.assertRaises(TypeError):
             proxy.hashCode()
+
+    def _sharedProxyClass(self, iface, value):
+        # The JDK reuses one Proxy class for every proxy with the same loader
+        # and interfaces, so a proxy made by Java code can share its class
+        # with a JPype proxy.  Each object must still convert by its own
+        # handler.
+        Proxy = JClass("java.lang.reflect.Proxy")
+        cls = JClass(iface)
+
+        class Impl:
+            def getAsLong(self):
+                return 1
+
+            def getAsDouble(self):
+                return 1.0
+        r = Impl()
+        jpype_proxy = JProxy(iface, inst=r, convert=True)
+        jproxy_obj = JObject(jpype_proxy, cls)
+        handler = JProxy("java.lang.reflect.InvocationHandler",
+                         dict={"invoke": lambda proxy, method, args: value})
+        java_proxy = Proxy.newProxyInstance(
+            jproxy_obj.getClass().getClassLoader(), [cls], handler)
+        self.assertEqual(java_proxy.getClass(), jproxy_obj.getClass())
+        return r, jpype_proxy, java_proxy
+
+    def testSharedProxyClassJavaFirst(self):
+        fixture = JClass("jpype.common.Fixture")()
+        r, jpype_proxy, java_proxy = self._sharedProxyClass(
+            "java.util.function.LongSupplier", 7)
+        out = fixture.callObject(java_proxy)
+        self.assertEqual(out.getAsLong(), 7)
+        self.assertIs(fixture.callObject(jpype_proxy), r)
+
+    def testSharedProxyClassJPypeFirst(self):
+        fixture = JClass("jpype.common.Fixture")()
+        r, jpype_proxy, java_proxy = self._sharedProxyClass(
+            "java.util.function.DoubleSupplier", 7.0)
+        self.assertIs(fixture.callObject(jpype_proxy), r)
+        out = fixture.callObject(java_proxy)
+        self.assertEqual(out.getAsDouble(), 7.0)
 
     # Free-threaded runs (pytest-run-parallel): this counts process-wide gc
     # objects, so once common.threadUnsafe is available on master, decorate

@@ -1,0 +1,11 @@
+``pullTo``/``pushFrom`` now support multi-dimensional primitive arrays
+directly (previously flat/1D only, raising ``TypeError`` for any array
+whose component type was itself an array); ``dest``/``src`` need only
+match the array's total element count, not its shape. ``JArray.of()``
+and the manual ``JArray(JType, dims)(source)`` / ``JType[:, :, ...]
+(source)`` construction spelling both gained the same bulk buffer
+fast path for multi-dimensional (2+ dimension) sources that the flat
+case already had, removing a per-element conversion loop that
+previously made those two construction paths considerably slower than
+an equivalent ``JArray.of()``/argument-passing call for the same
+data.

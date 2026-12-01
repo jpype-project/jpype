@@ -8,8 +8,7 @@ Only the `int`-arg case (`invokeCallback`) is benchmarked here.
 `invokeObjectCallback`/`invokeObjectCallbackWithNull` are deliberately
 NOT called from this file: they reliably crash the JVM with a native
 SIGSEGV in this pyjnius checkout, confirmed independently three times
-against a fresh build in a disposable venv (not a stale-build artifact --
-see this repo's CLAUDE.md for why that was ruled out first):
+against a fresh build in a disposable venv (not a stale-build artifact):
 
     #
     # A fatal error has been detected by the Java Runtime Environment:

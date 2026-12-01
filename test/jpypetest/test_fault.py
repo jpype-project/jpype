@@ -104,9 +104,9 @@ class FaultTestCase(common.JPypeTestCase):
             js.foo
         with self.assertRaises(TypeError):
             getattr(js, object())
-        _jpype.fault("PyJPModule_getContext")
-        with self.assertRaisesRegex(SystemError, "fault"):
-            js.substring
+        # No PyJPModule_getContext check: class attribute lookup is resolved
+        # entirely through the Python type and never opens a Java frame,
+        # which is where that fault point lives.
 
     @common.requireInstrumentation
     def testJPClass_setattro(self):
@@ -118,9 +118,9 @@ class FaultTestCase(common.JPypeTestCase):
             setattr(js, object(), 1)
         with self.assertRaises(AttributeError):
             js.substring = None
-        _jpype.fault("PyJPModule_getContext")
-        with self.assertRaises(SystemError):
-            js.substring = 1
+        # No PyJPModule_getContext check: rejecting a write to a method
+        # attribute happens before any Java frame is opened, which is where
+        # that fault point lives.
 
     @common.requireInstrumentation
     def testJPClass_subclasscheck(self):
@@ -410,9 +410,8 @@ class FaultTestCase(common.JPypeTestCase):
 
     @common.requireInstrumentation
     def testJPValue_alloc(self):
-        # PyJPValue_alloc itself no longer exists (removed with the
-        # thread-local dummy-heap-type allocator -- see pyjp.h), so only
-        # the PyJPModule_getContext fault point is exercisable here.
+        # There is no PyJPValue_alloc fault point (values use the standard
+        # allocator), so only PyJPModule_getContext is exercisable here.
         _jpype.fault("PyJPModule_getContext")
         with self.assertRaisesRegex(SystemError, "fault"):
             JInt(1)
@@ -880,12 +879,22 @@ class FaultTestCase(common.JPypeTestCase):
         _jpype.fault("JPJavaFrame::GetBooleanArrayElements")
         with self.assertRaises(BufferError):
             memoryview(ja[0:3])
-        _jpype.fault("JPJavaFrame::ReleaseBooleanArrayElements")
+        # ja[0:3] = bytes(...) and cloning a slice both go through
+        # tryFastBufferPush's DirectByteBuffer handoff, which setArrayRange
+        # tries before the Get/ReleaseBooleanArrayElements critical section, so
+        # the fault point to arm is fillFlatIntoArray.
+        _jpype.fault("JPJavaFrame::fillFlatIntoArray")
         with self.assertRaisesRegex(SystemError, "fault"):
             ja[0:3] = bytes([1, 2, 3])
-        _jpype.fault("JPJavaFrame::ReleaseBooleanArrayElements")
+        _jpype.fault("JPJavaFrame::fillFlatIntoArray")
         with self.assertRaisesRegex(SystemError, "fault"):
             jpype.JObject(ja[::2], jpype.JObject)
+        # A negative-stride buffer cannot be handed off as a direct byte
+        # buffer, so it falls back to the Get/ReleaseBooleanArrayElements copy
+        # loop; a fault on that release must still be reported.
+        _jpype.fault("JPJavaFrame::ReleaseBooleanArrayElements")
+        with self.assertRaisesRegex(SystemError, "fault"):
+            ja[0:3] = memoryview(bytes([1, 2, 3]))[::-1]
         _jpype.fault("JPJavaFrame::ReleaseBooleanArrayElements")
 
         def f():

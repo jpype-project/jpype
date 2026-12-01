@@ -18,16 +18,17 @@
             "graalpy250"-tagged numpy wheel at
             https://www.graalvm.org/python/wheels/numpy/. Anything newer
             (e.g. 25.2.4) forces pip to fall back to compiling numpy from
-            source via meson, which OOM-killed this 7.7GB machine (nested
-            JVMs: Maven, pip, meson, each its own ~1GB+ Truffle runtime,
-            plus meson's parallel gcc workers on top).
+            source via meson, which needs more RAM than a small build
+            machine has (nested JVMs: Maven, pip, meson, each its own
+            ~1GB+ Truffle runtime, plus meson's parallel gcc workers on
+            top).
          2. 25.0.3/25.0.4 have no matching standalone GraalVM CE JDK
             release (graalvm-ce-builds skips straight to the 25.1.x
             "Innovation" compiler line for those JDK patch versions), and
             running Truffle 25.0.4 jars on a 25.1.3-compiler JDK throws
             UnsatisfiedLinkError (LibGraalScope.attachThreadTo) at
             startup, a libgraal ABI mismatch. 25.0.2 has a same-version
-            GraalVM CE JDK (~/.local/graalvm-community-openjdk-25.0.2+10.1)
+            GraalVM CE JDK (graalvm-community-openjdk-25.0.2+10.1)
             so the bundled libgraal and these Maven jars actually agree,
             which is required to get real JIT tier-4 compilation instead
             of "fallback runtime, interpreter only". -->

@@ -41,30 +41,25 @@ GENERIC:test_array.py:ArrayTestCase.testIterateArray:60:200
 # instance's own type on dealloc -- normally subtype_dealloc does this
 # for you, except when (as here) the nearest non-subtype_dealloc base is
 # itself a heap type, in which case that base's own dealloc is
-# responsible. Not metaspace, not JVM heap (both confirmed flat on the
-# embedding branch where this was found and fixed) -- every fresh class
-# defined by this test's per-call @JImplements usage was permanently
-# leaked, never freed. Fixed; now a clean regression check for this fix.
+# responsible. Every fresh class defined by this test's per-call
+# @JImplements usage was leaked (metaspace and JVM heap stay flat).
 GENERIC:test_proxy.py:ProxyTestCase.testProxyLeak:60:200
 
 # Direct ByteBuffer conversion + an internal exception round-trip.
-# Investigated. Real, confirmed live-RSS growth (not a high-water-mark
-# artifact); JPype's own phantom-ref cleanup path has zero accounting gap.
-# Most of the growth (~1300-2800 -> ~262 bytes/call once the test's
-# exception-throwing line is removed) looks like the same
-# jp_exception.cpp tb_create traceback leak the parallel testCause
-# investigation found and fixed -- re-verify against that fix. A smaller
-# ~262 bytes/call residual persists even exception-free and is still
-# unexplained (real small leak vs. harness-threshold miscalibration for
-# this async-cleanup workload shape -- not yet distinguished).
+# Most of the per-call growth seen here came from the traceback leak in
+# jp_exception.cpp (tb_create), since fixed. A residual ~262 bytes/call
+# without the exception is unexplained: either a small real leak or a
+# harness threshold that is miscalibrated for this async-cleanup shape.
 GENERIC:test_bytebuffer.py:ByteBufferCase.testConvertToDirectBuffer:60
 
-# NOTE: three targets removed here (test_arrayRaggedPush.py
-# ArrayRaggedPushTestCase.testRectangularInt3D, test_arrayToList.py
-# ArrayToListTestCase.testMultiDimJagged/testEachPrimitiveType) -- these
-# test files exercise embedding-branch-only bulk array-transfer features
-# (pullTo/pushFrom, JArray.toList()) that don't exist on master. Only
-# backport these targets once/if that feature itself lands here.
+# Multi-dimensional (3D) rectangular array push.
+GENERIC:test_arrayRaggedPush.py:ArrayRaggedPushTestCase.testRectangularInt3D:60
+
+# Ragged (jagged) 2D array pull via JArray.toList().
+GENERIC:test_arrayToList.py:ArrayToListTestCase.testMultiDimJagged:60
+
+# Bulk primitive-array-to-list pull across every primitive type.
+GENERIC:test_arrayToList.py:ArrayToListTestCase.testEachPrimitiveType:60
 
 # Custom user-defined Java class instantiation + non-static field access.
 GENERIC:test_attr.py:AttributeTestCase.testGetNonStatic:60
@@ -210,10 +205,12 @@ GENERIC:test_hints.py:HintsTestCase.testCollection:60
 # generation (contrast the @JImplements-based entries above).
 GENERIC:test_virtual.py:VirtualsTestCase.testCallBooleanImplements:60
 
-# NOTE: test_bridge.py:JBridgeTestCase.testIterable removed here --
-# test_bridge.py exercises an embedding-branch-only JBridge customizer
-# feature that doesn't exist on master. Re-add this target once/if the
-# JBridge feature itself lands here.
+# Python-list -> Java-Iterable implicit-conversion customizer path.  The
+# dynamic proxy type is cached by interface set, so only a proxy instance is
+# created per call; it is released through the NativeReferenceQueue cleanup
+# path (compare testPassedObjectGetsCleanedUp above).  Occasional growth in a
+# single short run is GC-timing noise and does not reproduce.
+GENERIC:test_bridge.py:JBridgeTestCase.testIterable:60
 
 # JInterface meta-class identity/subclass check.
 GENERIC:test_inherit.py:InheritTestCase.testInterface:60
@@ -228,11 +225,11 @@ GENERIC:test_annotation.py:AnnotationTestCase.testAnnotationMethodCall:60
 # numpy string-array -> Java String[] conversion (JArray.of with dtype).
 GENERIC:test_arrayFromBuffer.py:ArrayFromBufferTestCase.testStringArray1D:60
 
-# NOTE: two targets removed here (test_arrayMultiDimBuffer.py
-# ArrayMultiDimBufferTestCase.testPush2D, test_arrayPullPush.py
-# ArrayPullToTestCase.testContiguousFastPath) -- both exercise the
-# embedding-branch-only bulk array-transfer feature (pullTo/pushFrom)
-# that doesn't exist on master.
+# Multi-dimensional (2D) numpy buffer push into a Java array.
+GENERIC:test_arrayMultiDimBuffer.py:ArrayMultiDimBufferTestCase.testPush2D:60
+
+# Java array -> Python buffer pull, contiguous fast path.
+GENERIC:test_arrayPullPush.py:ArrayPullToTestCase.testContiguousFastPath:60
 
 # Boxed java.lang.Integer construction/round-trip.
 GENERIC:test_boxed.py:BoxedTestCase.testInteger:60
@@ -293,9 +290,8 @@ GENERIC:test_jobject.py:JClassTestCase.testGetAttrField:60
 # JPackage attribute resolution to a JClass.
 GENERIC:test_jpackage.py:JPackageTestCase.testCreate:60
 
-# NOTE: test_jreflect.py:JReflectMethodTestCase.testInstanceMethodTakesInstanceFirst
-# removed here -- exercises java.lang.reflect.Method.toPython(), an
-# embedding-branch-only feature that doesn't exist on master.
+# Reflected java.lang.reflect.Method.toPython() dispatch cache.
+GENERIC:test_jreflect.py:JReflectMethodTestCase.testInstanceMethodTakesInstanceFirst:60
 
 # JString construction from str and from bytes.
 GENERIC:test_jstring.py:JStringTestCase.testConversion:60
@@ -385,11 +381,7 @@ GENERIC:test_classhints.py:ClassHintsTestCase.testInstant:60
 # test_module2.py's testMonitorOnString only covers construction
 # failure). Small size: each call spawns/joins 10 threads.
 #
-# Was a real leak, confirmed via a dedicated 300s/15-batch run: two clean
-# batches (0 growth) followed by 12 consecutive non-zero, non-decaying
-# batches (15-65KB/call, no downward trend) -- ruled out thread-spawn/
-# allocator-arena warmup (which would decay toward a floor, not sustain
-# or grow) as the explanation. Root cause: JPContext::getEnv()
+# Regression coverage for a thread-attachment leak: JPContext::getEnv()
 # (native/common/jp_context.cpp) implicitly attaches any new native
 # thread to the JVM the first time it calls into Java, but nothing
 # detached it again when the underlying OS thread later exited --
@@ -399,9 +391,7 @@ GENERIC:test_classhints.py:ClassHintsTestCase.testInstant:60
 # per call permanently leaked its JVM-side thread attachment. Fixed with
 # a per-thread TLS destructor (pthread_key_create on POSIX, FLS on
 # Windows) that auto-detaches on thread exit regardless of whether
-# anything else cleaned up first. Re-verified clean with the same
-# dedicated 300s run after the fix (PASSED in ~103s, well within
-# budget).
+# anything else cleaned up first.
 GENERIC:test_synchronized.py:SynchronizedTestCase.testSynchronized:60:20
 
 # Overload resolution against the most-specific applicable instance

@@ -29,14 +29,14 @@ public class HtmlGrammar implements Parser.Grammar
   }
 
   @Override
-  public void start(Parser p)
+  public void start(Parser<?> p)
   {
     p.state = State.FREE;
     ((HtmlParser) p).handler.startDocument();
   }
 
   @Override
-  public Object end(Parser p)
+  public Object end(Parser<?> p)
   {
     ((HtmlParser) p).handler.endDocument();
     return ((HtmlParser) p).handler.getResult();
@@ -50,15 +50,15 @@ public class HtmlGrammar implements Parser.Grammar
     StringBuilder sb = new StringBuilder(e.toString());
     e.value = sb;
     e.token = Token.TEXT;
-    return (StringBuilder) sb;
+    return sb;
   }
 
-  static HtmlGrammar getGrammar(Parser p)
+  static HtmlGrammar getGrammar(Parser<?> p)
   {
     return ((HtmlGrammar) p.grammar);
   }
 
-  static HtmlHandler getHandler(Parser p)
+  static HtmlHandler getHandler(Parser<?> p)
   {
     return ((HtmlParser) p).handler;
   }
@@ -236,16 +236,13 @@ public class HtmlGrammar implements Parser.Grammar
 
       if (entity.token == Token.GT && parser.stack.size() > 4)
       {
-        // This it to help debug a rare problem
+        // Include the parser stack to help diagnose a rare problem
+        StringBuilder sb = new StringBuilder("Need cleanup:");
         for (Entity e : parser.stack)
         {
-          System.out.print(e.token);
-          System.out.print("(");
-          System.out.print(e.value);
-          System.out.print(") ");
+          sb.append(' ').append(e.token).append('(').append(e.value).append(')');
         }
-        System.out.println();
-        throw new RuntimeException("Need cleanup");
+        throw new RuntimeException(sb.toString());
       }
       return false;
     }
@@ -273,7 +270,7 @@ public class HtmlGrammar implements Parser.Grammar
     }
 
     @Override
-    public void execute(Parser parser)
+    public void execute(Parser<?> parser)
     {
       LinkedList<Entity> stack = parser.stack;
       Entity e2 = stack.removeLast();
@@ -293,7 +290,7 @@ public class HtmlGrammar implements Parser.Grammar
     }
 
     @Override
-    public void execute(Parser parser)
+    public void execute(Parser<?> parser)
     {
       LinkedList<Entity> stack = parser.stack;
       Entity t2 = stack.removeLast();
@@ -308,7 +305,7 @@ public class HtmlGrammar implements Parser.Grammar
   {
 
     @Override
-    public boolean apply(Parser parser, Entity entity)
+    public boolean apply(Parser<?> parser, Entity entity)
     {
       if (entity.token != Token.LT)
         return false;
@@ -350,7 +347,7 @@ public class HtmlGrammar implements Parser.Grammar
     }
 
     @Override
-    public void execute(Parser parser)
+    public void execute(Parser<?> parser)
     {
       LinkedList<Entity> stack = parser.stack;
       stack.removeLast();
@@ -377,7 +374,7 @@ public class HtmlGrammar implements Parser.Grammar
     }
 
     @Override
-    public void execute(Parser parser)
+    public void execute(Parser<?> parser)
     {
       LinkedList<Entity> stack = parser.stack;
       stack.removeLast(); // >
@@ -412,7 +409,7 @@ public class HtmlGrammar implements Parser.Grammar
     }
 
     @Override
-    public void execute(Parser parser)
+    public void execute(Parser<?> parser)
     {
       LinkedList<Entity> stack = parser.stack;
       stack.removeLast();  // consumes '>', value unused
@@ -434,7 +431,7 @@ public class HtmlGrammar implements Parser.Grammar
     }
 
     @Override
-    public void execute(Parser parser)
+    public void execute(Parser<?> parser)
     {
       LinkedList<Entity> stack = parser.stack;
       stack.removeLast();  // consumes '>', value unused
@@ -454,7 +451,7 @@ public class HtmlGrammar implements Parser.Grammar
   {
 
     @Override
-    public boolean apply(Parser parser, Entity entity)
+    public boolean apply(Parser<?> parser, Entity entity)
     {
       if (entity.token == Token.LSB)
       {
@@ -477,7 +474,7 @@ public class HtmlGrammar implements Parser.Grammar
   {
 
     @Override
-    public boolean apply(Parser parser, Entity entity)
+    public boolean apply(Parser<?> parser, Entity entity)
     {
       if (entity.token != Token.TEXT)
         parser.error("Expected CDATA");
@@ -485,7 +482,7 @@ public class HtmlGrammar implements Parser.Grammar
       return true;
     }
 
-    public boolean next(Parser parser, Parser.Entity entity)
+    public boolean next(Parser<?> parser, Parser.Entity entity)
     {
       if (entity.token != Token.LSB)
         parser.error("Expected [");
@@ -505,7 +502,7 @@ public class HtmlGrammar implements Parser.Grammar
     }
 
     @Override
-    public void execute(Parser parser)
+    public void execute(Parser<?> parser)
     {
       LinkedList<Entity> stack = parser.stack;
       stack.removeLast(); // >
@@ -582,7 +579,7 @@ public class HtmlGrammar implements Parser.Grammar
     }
 
     @Override
-    public void execute(Parser parser)
+    public void execute(Parser<?> parser)
     {
       LinkedList<Entity> stack = parser.stack;
       stack.removeLast(); // >

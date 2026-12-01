@@ -57,17 +57,16 @@ What's in ``project/android/``
   release tarball) via a custom ``prepare_build_dir`` that ``rsync``\s the
   repo into the build dir (excluding ``.git``, any host ``build/`` directory,
   and this harness's own ``recipes``/``testapp`` subdirectories - a stale
-  *host*-arch build must never leak into an Android cross-build, matching
-  ``CLAUDE.md``'s isolation rule for normal builds too). Passes the NDK
+  *host*-arch build must never leak into an Android cross-build). Passes the NDK
   toolchain file and per-arch ABI/platform through to jpype's own CMake build
   using scikit-build-core's generic ``cmake.define.<VAR>=<value>``
-  config-settings mechanism (the same mechanism ``CLAUDE.md`` documents for
+  config-settings mechanism (the same mechanism used for
   ``BUILD_TEST_HARNESS`` in the normal host build) - no changes needed on
   jpype's ``pyproject.toml`` side for that part. Its ``postbuild_arch`` copies
   the ``org.jpype.*`` Java sources (``native/jpype_module/src/main/java/org``)
   into p4a's Java class dir so they get compiled to dex and bundled into the
   APK, since ``JPClassLoader`` (``native/common/jp_classloader.cpp``) needs
-  ``org/jpype/JPypeClassLoader`` to already be loadable on-device - Android
+  ``org/jpype/internal/DynamicClassLoader`` to already be loadable on-device - Android
   can't do jar-based ``addClassPath`` (see :doc:`android`).
 
 ``testapp/``
@@ -83,9 +82,8 @@ Changes to core ``native/`` and ``jpype/``
 
 Building for a real NDK target - not just adding the harness - surfaced
 seven genuine bugs, all fixed in core, not worked around in this harness.
-Each was root-caused by reading the actual source (not guessed), and each
-was verified against the full host ``test/jpypetest`` suite (1756 passed,
-173 skipped, zero regressions) before and after.
+Each fix was verified against the full host ``test/jpypetest`` suite with
+no regressions.
 
 1. ``native/python/pyjp_module.cpp``: ``PyJPModule_bootstrap()`` (the
    Android entry point) was missing the ``JP_PY_TRY``/``JP_PY_CATCH``
@@ -102,12 +100,12 @@ was verified against the full host ``test/jpypetest`` suite (1756 passed,
    difference. Fixed with an ``#ifdef ANDROID`` branch per call site (3
    total). Without this, ``native/`` doesn't even compile against the NDK.
 
-3. ``native/jpype_module/.../org/jpype/JPypeContext.java``:
+3. ``native/jpype_module/.../org/jpype/internal/Support.java``:
    ``getHeapMemory()`` used ``java.lang.management.MemoryMXBean``,
    unavailable on Android's platform API. Replaced with
    ``Runtime.getRuntime().totalMemory() - freeMemory()``, portable to every
    JVM - no platform branching needed since Java has no preprocessor.
-   ``native/jpype_module/.../org/jpype/JPypeUtilities.java``'s sealed-class
+   ``native/jpype_module/.../org/jpype/internal/Functional.java``'s sealed-class
    detection used ``MethodHandleProxies.asInterfaceInstance``, also
    unavailable on Android; replaced with a plain ``Method.invoke()``-based
    lambda, equally correct on desktop.
@@ -117,8 +115,8 @@ was verified against the full host ``test/jpypetest`` suite (1756 passed,
    any Android build needs, not artifacts of this particular harness.
 
 4. **Reflector0 was missing from the Android build entirely.**
-   ``JPypeContext.createContext()`` does
-   ``Class.forName("org.jpype.Reflector0", true, loader)`` unconditionally
+   The ``org.jpype.internal.NativeContext`` constructor does
+   ``Class.forName("org.jpype.internal.Reflector0", true, loader)`` unconditionally
    (not Android-specific) to get a dedicated Java stack frame for invoking
    caller-sensitive methods correctly - JNI never gained an equivalent to
    ``@CallerSensitive``'s stack-walking caller check, so without a real Java
@@ -127,26 +125,24 @@ was verified against the full host ``test/jpypetest`` suite (1756 passed,
    ``native/build.xml`` deliberately excludes ``Reflector0.java`` from the
    main ``org.jpype.jar`` compile and compiles it separately into
    ``META-INF/versions/0/`` (its source lives at
-   ``native/jpype_module/src/main/java/exclude/org/jpype/Reflector0.java``,
+   ``native/jpype_module/src/main/java/exclude/org/jpype/internal/Reflector0.java``,
    a sibling of the ``org/`` tree, not inside it) - a JDK 8-era classloader
    "doesn't trust down" constraint requires Reflector0 to be *defined by*
-   the DynamicLoader (or an ancestor), not just visible to it, which is why
+   the ``DynamicClassLoader`` (or an ancestor), not just visible to it, which is why
    it's loaded reflectively with an explicit loader argument rather than
    referenced directly. This recipe's ``postbuild_arch`` was only copying
    ``.../java/org``, missing that sibling ``exclude/`` directory entirely -
    fixed by also copying ``Reflector0.java`` in as an ordinary source file.
    This surfaced as ``java.lang.RuntimeException: Unable to create reflector
-   org.jpype.Reflector0`` - **not** a per-class bytecode-generation
+   org.jpype.internal.Reflector0`` - **not** a per-class bytecode-generation
    limitation on ART (there is no such generation; Reflector0 is one plain,
-   static class that just calls ``method.invoke(obj, args)`` - an earlier
-   version of this doc claimed otherwise, based on an unverified guess
-   rather than reading the source; that was wrong).
+   static class that just calls ``method.invoke(obj, args)``).
 
 5. **``ClassLoader.getSystemClassLoader()`` doesn't return a dex-visible
    loader on Android.** Even with Reflector0 correctly compiled in, the
    same ``Class.forName(..., loader)`` call still failed, because
    ``JPClassLoader``'s constructor (``native/common/jp_classloader.cpp``)
-   built its wrapping ``JPypeClassLoader``'s parent from
+   built its wrapping ``DynamicClassLoader``'s parent from
    ``ClassLoader.getSystemClassLoader()``. That call exists to find
    whatever classloader JPype's own ``-Djava.system.class.loader`` JVM
    launch flag installed - a late-loading mechanism to work around JPMS
@@ -157,7 +153,7 @@ was verified against the full host ``test/jpypetest`` suite (1756 passed,
    ``org.jpype.*`` itself) at all - never the real
    ``dalvik.system.PathClassLoader`` those classes actually load through.
    Fixed with an ``#ifdef ANDROID`` branch that instead asks for the
-   classloader that defined ``org.jpype.JPypeClassLoader`` itself
+   classloader that defined ``org.jpype.internal.DynamicClassLoader`` itself
    (``dynamicLoaderClass.getClassLoader()``), which is guaranteed to have
    that visibility on any platform. This *must* stay ``#ifdef ANDROID``:
    trying the same substitution unconditionally was tried first and broke
@@ -233,8 +229,7 @@ major version NN`` (NN-44 is the Java version Gradle can't parse; e.g. 69
 means Java 25). JDK 21 was verified working; a JDK newer than what your
 Gradle wrapper version supports will not.
 
-Per ``CLAUDE.md``'s build-isolation rule, use a disposable venv for the
-build tooling too, kept separate from JPype's own dev venvs (this one never
+Use a disposable venv for the build tooling, kept separate from JPype's own dev venvs (this one never
 touches JPype's C extension build directly - p4a drives its own
 sub-builds). It must be created with ``--system-site-packages``: p4a's own
 bootstrap does a plain ``pip install --user ...`` internally, and pip
@@ -585,5 +580,5 @@ substantial one - not a quick extension of this harness:
 - Some tests need numpy (see above - not currently buildable against this
   NDK without a numpy-side patch) or other host-only tooling.
 
-None of this is blocked by anything found in this session; it's simply
+None of this is blocked by a known technical problem; it's simply
 unstarted, larger work that should be scoped as its own effort.
