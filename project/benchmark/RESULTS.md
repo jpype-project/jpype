@@ -5,7 +5,7 @@ bridge (Python drives Java in all four); GraalPy (Python-in-the-JVM,
 opposite architecture) is tracked separately in Section 9 and was not
 re-run for this edition. jpype's own numbers are from a fresh,
 from-scratch re-run of its full benchmark suite, in disposable/isolated
-environments per this repo's CLAUDE.md; jpy/jep/pyjnius numbers are
+environments; jpy/jep/pyjnius numbers are
 carried forward from their last captured run (not re-run this edition)
 and use the same `trials=7`, higher-iteration-floor methodology described
 below. Every section follows the same shape: **Methodology** (what is
@@ -30,14 +30,12 @@ only -- no running commentary, no revision history).
   `warmup >= 5`) for better statistics without making the deepest
   multi-dimensional cases impractically slow.
 - **Environments.** jpype: fresh venv, `pip install --no-build-isolation
-  -e .` with `BUILD_TEST_HARNESS=ON`. jpy: fresh venv, prebuilt wheel
-  from `~/devel/jpy/dist`. jep: `~/devel/jep/target/jep-4.3.1.jar` +
-  the Python-3.12-matched native build
-  (`~/devel/jep/build/lib.linux-x86_64-cpython-312`), launched as a Java
-  process per this repo's README. pyjnius: fresh venv, built from source
-  (`~/devel/pyjnius`, Cython 3.1.2) against this machine's JDK. Full
+  -e .` with `BUILD_TEST_HARNESS=ON`. jpy: fresh venv, wheel built
+  from a jpy checkout. jep: `jep-4.3.1.jar` + the Python-3.12-matched
+  native build, launched as a Java process. pyjnius: fresh venv, built
+  from source (Cython 3.1.2) against the same JDK. Full
   per-library setup in `project/benchmark/README.md`.
-- **Machine.** Single 16-core/7.7GB-RAM machine, one library's suite run
+- **Machine.** Single 16-core machine with 8GB RAM, one library's suite run
   at a time except where noted; no concurrent unrelated load.
 - **Scope.** `int`/`long`/`float`/`double` element types throughout
   unless noted -- jpy/jep/pyjnius have no `Z`/`B`/`C`/`S`
@@ -89,8 +87,7 @@ callback, `int` argument and (where supported) `Object` argument.
 pyjnius's proxy Object-arg case is not benchmarked: it reliably
 segfaults this pyjnius checkout (`GetObjectClass`/`IsSameObject` called
 without a null check on a genuinely-null `Object` argument), reproduced
-independently against a fresh build before being treated as a real
-finding rather than stale-build noise, per this repo's CLAUDE.md. jpype
+independently against a fresh build in a disposable venv. jpype
 leads jep and pyjnius on dispatch by roughly 6-9x; jpy leads jpype on
 raw dispatch cost the same way it does on scalars.
 
@@ -786,7 +783,7 @@ where that per-row overhead would otherwise be the whole cost.
 _`list(arr)`/wrapped rows for int/long reflect the tagged-number
 recycling pool; float/double and the plain/forced-cast rows (already
 bare `PyLong_FromLong`/`PyFloat_FromDouble`, never routed through the
-pool) are session-to-session noise only._
+pool) are run-to-run noise only._
 
 ### Bulk in-place transfer (`pullTo`/`pushFrom`) vs. naive per-element
 
@@ -1004,7 +1001,7 @@ competitive with jpy/jep at every size (e.g. int @100,000: GraalPy
 3.4-5.7x slower here, in the same ballpark as pyjnius). jpype has since
 moved out of that ballpark on `list->array` specifically (378,957ns at
 this size, Section 4.5's `JPConversionList`/`JPConversionTuple`
-quality-check fast path plus this session's `setArrayRange`
+quality-check fast path plus the `setArrayRange`
 value-extraction fast path) -- GraalPy is now 11.9x slower than jpype
 there, well past the 3.4-5.7x range the other three libraries occupy;
 jpype's `array->list` pull is untouched by that change and still lands
@@ -1170,11 +1167,10 @@ real bulk buffer-transfer paths in both directions.
 ## 10. Known limitations of this run
 
 - **jep, `array_multidim.py`**: hit `java.lang.OutOfMemoryError`
-  partway through the `long` type sweep even at `-Xmx3g` (this
-  machine's stock ergonomic default was ~2GB; raising to 4GB and then
-  6GB each let it get further into the sweep before still OOMing --
-  6GB pushed total system memory to the edge of exhaustion on this
-  7.7GB machine and was not pursued further). This happens only in
+  partway through the `long` type sweep even at `-Xmx3g` (the stock
+  ergonomic default was ~2GB; raising to 4GB and then 6GB each let it
+  get further into the sweep before still OOMing -- 6GB approached the
+  test machine's total RAM and was not pursued further). This happens only in
   `array_multidim.py`, which runs all four (type x direction) sweeps
   back-to-back in one JVM process; the other jep array scripts
   (`array_ragged.py`, `array_noncontig.py`, `array_shape.py`), each a
@@ -1198,14 +1194,14 @@ real bulk buffer-transfer paths in both directions.
   captured numbers and their own methodology/caveats.
 - **jpype's own numbers, this edition**: re-run to verify/fix a
   per-element JNI local-reference leak in array iteration (`list(ja)`,
-  `for x in ja`) -- see `bugs/ArrayIterLocalRefLeak.md`. Sections 1-7 and
+  `for x in ja`). Sections 1-7 and
   most of Section 8 reflect this fresh run. Four Section 8 tables
   (`JArray.of()`/naive-ctor, the jpype-only multidim summary, and two
   duplicate scalar/dispatch listings) are unrelated to the leak fix and
   were not re-run this edition -- their numbers are carried forward from
   the prior edition, same as jpy/jep/pyjnius throughout. Machine
-  conditions differed from the prior edition (this box had been under
-  near-continuous compile/benchmark load for hours beforehand); a few
+  conditions differed from the prior edition (the machine had been under
+  sustained compile/benchmark load beforehand); a few
   unrelated, untouched operations (`new Integer(int)`, `new
   Double(double)`) moved by a similar magnitude to the leak fix's own
   residual overhead on `array->list`, so that residual (~1.4-1.5x on

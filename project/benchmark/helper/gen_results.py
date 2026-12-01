@@ -80,8 +80,7 @@ p("""jpype vs. jpy, jep, and pyjnius on the JVM-embedding side of a Python/Java
 bridge (Python drives Java in all four); GraalPy (Python-in-the-JVM,
 opposite architecture) is tracked separately in Section 9 and was not
 re-run for this edition. All numbers below are from a single sequential
-re-run of the full suite, in disposable/isolated environments per this
-repo's CLAUDE.md, with increased statistics (`trials=7`, higher
+re-run of the full suite, in disposable/isolated environments, with increased statistics (`trials=7`, higher
 iteration floors) versus prior editions of this report to reduce noise.
 Every section follows the same shape: **Methodology** (what is measured
 and how), **Table** (raw numbers, `best` of the trials, nanoseconds per
@@ -104,14 +103,12 @@ p("""- **Timing.** `timeit()` (`project/benchmark/_common.py`, and an
   `warmup >= 5`) for better statistics without making the deepest
   multi-dimensional cases impractically slow.
 - **Environments.** jpype: fresh venv, `pip install --no-build-isolation
-  -e .` with `BUILD_TEST_HARNESS=ON`. jpy: fresh venv, prebuilt wheel
-  from `~/devel/jpy/dist`. jep: `~/devel/jep/target/jep-4.3.1.jar` +
-  the Python-3.12-matched native build
-  (`~/devel/jep/build/lib.linux-x86_64-cpython-312`), launched as a Java
-  process per this repo's README. pyjnius: fresh venv, built from source
-  (`~/devel/pyjnius`, Cython 3.1.2) against this machine's JDK. Full
+  -e .` with `BUILD_TEST_HARNESS=ON`. jpy: fresh venv, wheel built
+  from a jpy checkout. jep: `jep-4.3.1.jar` + the Python-3.12-matched
+  native build, launched as a Java process. pyjnius: fresh venv, built
+  from source (Cython 3.1.2) against the same JDK. Full
   per-library setup in `project/benchmark/README.md`.
-- **Machine.** Single 16-core/7.7GB-RAM machine, one library's suite run
+- **Machine.** Single 16-core machine with 8GB RAM, one library's suite run
   at a time except where noted; no concurrent unrelated load.
 - **Scope.** `int`/`long`/`float`/`double` element types throughout
   unless noted. `Z`/`B`/`C`/`S` (boolean/byte/char/short) arrays are not
@@ -170,8 +167,7 @@ p("""**Result.** jpy has no separate proxy script (not benchmarked here).
 pyjnius's proxy Object-arg case is not benchmarked: it reliably
 segfaults this pyjnius checkout (`GetObjectClass`/`IsSameObject` called
 without a null check on a genuinely-null `Object` argument), reproduced
-independently against a fresh build before being treated as a real
-finding rather than stale-build noise, per this repo's CLAUDE.md. jpype
+independently against a fresh build in a disposable venv. jpype
 leads jep and pyjnius on dispatch by roughly 4-7x; jpy leads jpype on
 raw dispatch cost the same way it does on scalars.""")
 
@@ -529,11 +525,10 @@ out.append('')
 # ---------------------------------------------------------------
 h(2, '10. Known limitations of this run')
 p("""- **jep, `array_multidim.py`**: hit `java.lang.OutOfMemoryError`
-  partway through the `long` type sweep even at `-Xmx3g` (this
-  machine's stock ergonomic default was ~2GB; raising to 4GB and then
-  6GB each let it get further into the sweep before still OOMing --
-  6GB pushed total system memory to the edge of exhaustion on this
-  7.7GB machine and was not pursued further). This happens only in
+  partway through the `long` type sweep even at `-Xmx3g` (the stock
+  ergonomic default was ~2GB; raising to 4GB and then 6GB each let it
+  get further into the sweep before still OOMing -- 6GB approached the
+  test machine's total RAM and was not pursued further). This happens only in
   `array_multidim.py`, which runs all four (type x direction) sweeps
   back-to-back in one JVM process; the other jep array scripts
   (`array_ragged.py`, `array_noncontig.py`, `array_shape.py`), each a

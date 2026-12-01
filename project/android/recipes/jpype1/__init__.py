@@ -33,9 +33,8 @@ class JPype1Recipe(IncludedFilesBehaviour, PyProjectRecipe):
 
     # IncludedFilesBehaviour.prepare_build_dir() does a plain `cp -a` of
     # src_filename into the build dir. The jpype repo root also carries
-    # .git/, any host-arch build/ directory (CLAUDE.md's build-isolation
-    # note applies here too - a stale host build/ must never leak into an
-    # Android cross-build), test artifacts, and this project/android/ tree
+    # .git/, any host-arch build/ directory (a stale host build/ must
+    # never leak into an Android cross-build), test artifacts, and this project/android/ tree
     # itself. None of that belongs in the Android build, so this recipe
     # overrides prepare_build_dir to rsync with excludes instead of relying
     # on the mixin's unconditional copy.
@@ -64,8 +63,8 @@ class JPype1Recipe(IncludedFilesBehaviour, PyProjectRecipe):
         # CMAKE_SYSTEM_NAME=Android; this recipe passes the toolchain file
         # itself and the per-arch ABI/platform through scikit-build-core's
         # generic `cmake.define.<VAR>=<value>` config-settings mechanism
-        # (see CLAUDE.md - the same mechanism used for BUILD_TEST_HARNESS
-        # in the normal host build), so no pyproject.toml changes are
+        # (the same mechanism used for BUILD_TEST_HARNESS in the normal
+        # host build), so no pyproject.toml changes are
         # needed on jpype's side for the toolchain plumbing itself.
         toolchain_file = join(self.ctx.ndk_dir, 'build', 'cmake',
                                'android.toolchain.cmake')
@@ -194,7 +193,7 @@ class JPype1Recipe(IncludedFilesBehaviour, PyProjectRecipe):
                       self._NDK_TRIPLE[arch.arch], 'libc++_shared.so')
         self.install_libs(arch, libcxx)
 
-        # See jp_classloader.cpp: FindClass("org/jpype/JPypeClassLoader")
+        # See jp_classloader.cpp: FindClass("org/jpype/internal/DynamicClassLoader")
         # must resolve on-device. That class comes from the same
         # native/jpype_module Java sources the host build packages into
         # org.jpype.jar via Ant - on Android they need to reach the APK's
@@ -211,10 +210,10 @@ class JPype1Recipe(IncludedFilesBehaviour, PyProjectRecipe):
             # Reflector0.java lives outside that org/ tree on purpose -
             # native/build.xml excludes it from the normal javac pass and
             # compiles it separately (into META-INF/versions/0/, see that
-            # file), so its source sits at .../java/exclude/org/jpype/
-            # rather than .../java/org/jpype/ and the copy above misses it.
-            # JPypeContext.createContext() does
-            # `Class.forName("org.jpype.Reflector0", ...)` unconditionally
+            # file), so its source sits at .../java/exclude/org/jpype/internal/
+            # rather than .../java/org/jpype/internal/ and the copy above
+            # misses it. The NativeContext constructor does
+            # `Class.forName("org.jpype.internal.Reflector0", ...)` unconditionally
             # (not Android-specific) to get a dedicated stack frame for
             # invoking caller-sensitive Java methods correctly - without
             # this file compiled in, that lookup fails with "Unable to
@@ -222,8 +221,9 @@ class JPype1Recipe(IncludedFilesBehaviour, PyProjectRecipe):
             # recipe, not an Android/ART bytecode-generation limitation.
             shprint(sh.cp,
                     join('native', 'jpype_module', 'src', 'main', 'java',
-                         'exclude', 'org', 'jpype', 'Reflector0.java'),
-                    join(self.ctx.javaclass_dir, 'org', 'jpype', 'Reflector0.java'))
+                         'exclude', 'org', 'jpype', 'internal', 'Reflector0.java'),
+                    join(self.ctx.javaclass_dir, 'org', 'jpype', 'internal',
+                         'Reflector0.java'))
 
             # test/harness/jpype/* - the Java-side fixtures the ported
             # test/jpypetest/*.py tests need (e.g. jpype.common.Fixture,

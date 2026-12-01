@@ -81,7 +81,7 @@ test-python:
 	cd test && $(PYTHON) -m pytest -v jpypetest --checkjni
 
 # Coverage build + report, scoped to COVERAGE_FILTER (default: all of
-# native/). Per CLAUDE.md, PYTHON must point at a disposable venv --
+# native/). PYTHON must point at a disposable venv --
 # this target does not create one. Requires gcovr in that venv.
 #
 #   python3.12 -m venv /tmp/cov-venv
@@ -108,9 +108,8 @@ coverage:
 # Opt-in and separate from the normal fast correctness run above -- each
 # target in leak_targets.txt gets its own fresh, isolated small-heap JVM and
 # runs for its own configured wall-clock budget, so this is meant for a
-# dedicated (multi-minute-to-multi-hour) run, not every `make test`. Per
-# CLAUDE.md, PYTHON must point at a disposable venv; this target does not
-# create one.
+# dedicated (multi-minute-to-multi-hour) run, not every `make test`.
+# PYTHON must point at a disposable venv; this target does not create one.
 leak-sweep:
 	@echo "Running curated leak-detection sweep..."
 	cd test/jpypetest && $(PYTHON) leaksweep.py

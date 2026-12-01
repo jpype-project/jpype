@@ -1,9 +1,8 @@
 Miscellaneous Tooling Topics
 *****************************
 
-This chapter collects the remaining Python-calling-Java "Miscellaneous
-topics" from the original ``userguide.rst`` that don't have a
-reverse-direction (Java-embedding-Python) story: Javadoc integration,
+This chapter covers Python-calling-Java topics that have no
+reverse-direction (Java-embedding-Python) counterpart: Javadoc integration,
 autopep8 interaction, performance notes, code completion, and garbage
 collection. Of these, only garbage collection has a Java-side
 counterpart — see :doc:`tooling_java` for ``PyObject`` proxy lifetime vs.

@@ -948,6 +948,118 @@ GIL model
   Java thread lifetimes.
 
 
+How Python objects are presented to Java
+-----------------------------------------
+
+When a Python object crosses into Java, the bridge has to decide which
+Java interfaces it implements. That decision is represented by two
+objects:
+
+- a tuple of Java interfaces describing what the object can do, and
+- a ``dict`` mapping Java method names to the Python callables that
+  implement them.
+
+The object is then handed to Java as a JPype proxy built from those two
+pieces (``PyJP_pyobject`` in ``native/python/pyjp_probe.cpp``), so a call
+through any of the interfaces is dispatched by name to the matching Python
+callable.
+
+Concrete and protocol wrappers
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+The interfaces come from two tables populated by
+``jpype/_jbridge.py:initialize()``:
+
+``_jpype._concrete``
+  Maps a Python type to its concrete wrapper interface -- one per
+  builtin (``dict`` to ``PyDict``, ``list`` to ``PyList``, ``str`` to
+  ``PyString``, ``BaseException`` to ``PyExc``, ``object`` to
+  ``PyObject``, ...). SPI providers add entries to the same table (see
+  :doc:`spi`); that is how third-party types get specialized wrappers.
+
+``_jpype._protocol``
+  Maps a protocol name (``"callable"``, ``"buffer"``, ``"sequence"``,
+  ``"mapping"``, ``"iterable"``, ``"number"``, ...) to a purely
+  behavioral interface (``PyCallable``, ``PyBuffer``, ``PySequence``,
+  ``PyMapping``, ...), chosen from what the type supports rather than
+  what it is.
+
+``_jpype._methods`` holds the ``dict`` of Java-name-to-callable entries
+for each interface.
+
+Probing
+~~~~~~~
+
+``PyJP_probe`` computes the interface tuple and method dict for a Python
+*type* (not per object):
+
+1. The type's MRO, excluding ``object``, is scanned for the first entry in
+   ``_concrete``. On a match, the result is that concrete interface plus
+   every ``python.*`` interface it extends.
+2. Otherwise the type is interrogated for protocols: type slots
+   (``tp_call``, ``tp_as_buffer``, the number slots, ``__index__``) and
+   ``issubclass`` checks against the ``collections.abc`` classes
+   (``Sequence``, ``Mapping``, ``Iterable``, ``Iterator``, ``Set``, ...).
+   ``PyObject`` is always included, and each matching protocol interface
+   is added.
+
+The result is cached at three levels, all created in ``jpype/_core.py``:
+
+- ``_jpype._cache`` -- a ``WeakKeyDictionary`` from type to
+  ``(interfaces, methods)``, consulted first so each type is probed only
+  once. Its miss path is also where lazily registered SPI classes are
+  resolved (see :doc:`spi`).
+- ``_jpype._cache_interfaces`` -- interns the interface tuple, so every
+  type that probes to the same set shares one tuple.
+- ``_jpype._cache_methods`` -- one merged method ``dict`` per unique
+  interface tuple, built by combining the ``_methods`` entries of each
+  interface in it.
+
+Because many types end up with the same interface set, they also share
+the same method dict.
+
+Because the result is cached per type and never invalidated, changes made
+to a class after it was first probed are not seen from Java (see
+:doc:`limitations_java`).
+
+Interfaces that must not be combined
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Python's sequence and mapping protocols share the same dunder methods
+(``__getitem__``/``__setitem__``/``__delitem__``) with different meanings:
+a sequence accepts only an index, a mapping any key. On the Java side they
+become ``PySequence`` (a ``java.util.List``) and ``PyMapping`` (a
+``java.util.Map``), whose method names clash -- for example
+``List.remove(Object)`` returns ``boolean`` while ``Map.remove(Object)``
+returns the removed value. The two wrappers must therefore be mutually
+exclusive. This is why the probe classifies types with the
+``collections.abc.Sequence``/``Mapping`` checks rather than the raw
+``sq_item``/``mp_subscript`` slots, which ``list`` and ``dict`` both fill.
+
+The same concern applies to ``PyIterable`` and ``PyIter``/``PyGenerator``:
+their independently declared ``iter()``/``iterator()`` methods collide, so
+the probe drops the iterable protocol whenever the iterator protocol
+matches.
+
+Exceptions have two representations
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Java exceptions must be concrete classes extending ``Throwable``, which a
+proxy cannot provide. A Python exception is therefore represented twice:
+
+- ``python.lang.PyExc``, an interface proxy over the live Python exception
+  object (the concrete wrapper for ``BaseException``), and
+- a concrete class in ``python.exceptions`` (``PyBaseException`` and its
+  subclasses, ``PyValueError``, ...), which extends ``RuntimeException``,
+  holds the ``PyExc`` and returns it from ``get()``.
+
+When a Python exception propagates into Java, it is converted to the
+matching ``python.exceptions`` class (by exact type, then by MRO). When an
+exception object is passed as an ordinary value -- returned from a
+function, stored in a collection -- it arrives as a ``PyExc``. Users can
+therefore meet either form; see :doc:`types_java`.
+
+
 Tracing and crash diagnosis
 ----------------------------
 

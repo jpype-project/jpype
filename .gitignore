@@ -112,7 +112,7 @@ org.jpype.jar
 .build_history
 CLAUDE.md
 plan/
-bugs/
+/bugs/
 project/pr
 project/issues
 project/codescan
@@ -126,11 +126,12 @@ project/benchmark/**/*_results.csv
 # regenerated from it via gen_results.py. Not source, not committed.
 project/benchmark/helper/parsed.json
 
+# --- Visual Studio generator output (in-place CMake build on Windows) ---
 ALL_BUILD.vcxproj
 ALL_BUILD.vcxproj.filters
 INSTALL.vcxproj
 INSTALL.vcxproj.filters
-Release/
+/Release/
 ZERO_CHECK.vcxproj
 ZERO_CHECK.vcxproj.filters
 _jpyne.dir/
@@ -143,13 +144,8 @@ build_tests.vcxproj
 build_tests.vcxproj.filters
 copy_jar.vcxproj
 copy_jar.vcxproj.filters
-input*.txt
 jpype-native.sln
 jpype_jar.vcxproj
 jpype_jar.vcxproj.filters
-project/clgc.c
-project/input.sh
-x64/
-RelWithDebInfo/
-ai/
-.codexrc
+/x64/
+/RelWithDebInfo/

@@ -111,7 +111,7 @@ competitive with jpy/jep at every size (e.g. int @100,000: GraalPy
 3.4-5.7x slower here, in the same ballpark as pyjnius). jpype has since
 moved out of that ballpark on `list->array` specifically (378,957ns at
 this size, Section 4.5's `JPConversionList`/`JPConversionTuple`
-quality-check fast path plus this session's `setArrayRange`
+quality-check fast path plus the `setArrayRange`
 value-extraction fast path) -- GraalPy is now 11.9x slower than jpype
 there, well past the 3.4-5.7x range the other three libraries occupy;
 jpype's `array->list` pull is untouched by that change and still lands

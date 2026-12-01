@@ -6,6 +6,6 @@ java  \
     -Djpype.path=../..  \
     -cp target/test-classes/  \
     --enable-native-access=org.jpype \
-    --module-path=target/jpype-1.7.2.dev0.jar  \
+    --module-path=target/org.jpype-1.8.2.dev0.jar  \
     --add-modules=org.jpype runner/HelloWorldMain \
 

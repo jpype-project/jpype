@@ -38,6 +38,23 @@ purpose-built Java-shaped API the way ``java.util.Map`` gets from
 ``python.collections``.
 
 
+.. _reverse_bridge_limitations_monkey_patching:
+
+Classes changed after first use are not re-probed
+--------------------------------------------------
+
+The Java interfaces a Python object implements are worked out once per
+Python *type*, the first time an instance of that type crosses into Java,
+and then cached. If a class is monkey-patched after that -- methods added
+or removed, dunder methods replaced, the type's ``__dict__`` otherwise
+changed -- the Java side does not see the change: the object keeps the
+interfaces and method bindings from the first probe, and calls through
+methods that were removed or replaced may misbehave. Finish modifying a
+class before passing its instances to Java. See
+:doc:`develguide` ("How Python objects are presented to Java") for how
+probing works.
+
+
 .. _reverse_bridge_limitations_no_pickling_numpy:
 
 No reverse-direction serialization or NumPy story
