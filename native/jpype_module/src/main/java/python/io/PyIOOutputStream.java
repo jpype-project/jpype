@@ -27,7 +27,7 @@ import python.lang.PyBytes;
  * a single bulk {@link PyBufferedIOBase#write(python.lang.PyBuffer)} call
  * when the buffer fills, on {@link #flush()}, or on {@link #close()} — so
  * single-byte {@code write(int)} calls and small {@code write(byte[], int,
- * int)} requests no longer cost one bridge round trip each. A pending
+ * int)} requests do not each cost a bridge round trip. A pending
  * write must be flushed (explicitly, or via {@code close()}) before its
  * bytes are visible to the underlying Python stream. A request at least as
  * large as the buffer flushes what's pending and is written directly.

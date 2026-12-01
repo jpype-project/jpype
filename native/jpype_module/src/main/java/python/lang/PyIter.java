@@ -87,19 +87,17 @@ public interface PyIter<T> extends PyObject
    * {@code for} loops and other iteration constructs.
    * </p>
    * <p>
-   * <strong>Implementation note:</strong> the implementation uses
-   * {@link PyIterator} to wrap the Python iterator. The decision to "tee"
-   * (duplicate) the iterator has not been finalized.
+   * The returned iterator advances this Python iterator directly; it does not
+   * make a copy. Use {@link #tee()} first if this iterator must remain usable
+   * independently.
    * </p>
    *
    * @return a {@link java.util.Iterator} instance that wraps the Python
    * iterator.
    */
-    @Bypass
+  @Bypass
   default Iterator<T> iterator()
   {
-    // It is not clear if we should tee the iterator here or not.
-    //   return new PyIterator(backend.tee(this));    
     return new PyIterator<>(this);
   }
 

@@ -20,9 +20,8 @@ package python.io;
  * type — a text stream layered over a buffered binary stream, e.g. what
  * {@code open(path, "r")} returns.
  *
- * Create instances via {@code IO.using(context).fileIO(path, mode)} followed
- * by Python-side text wrapping (e.g. plain {@code open(path, "r")}), not
- * directly.
+ * {@link IO} has no factory for this type; instances come from Python code,
+ * for example the result of {@code open(path, "r")} returned to Java.
  */
 public interface PyTextIOWrapper extends PyTextIOBase
 {

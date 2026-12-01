@@ -22,7 +22,9 @@ import python.lang.PyExc;
  */
 public class PyKeyboardInterrupt extends PyBaseException
 {
-  
+
+  private static final long serialVersionUID = 1L;
+
   public PyKeyboardInterrupt(PyExc base)
   {
     super(base);

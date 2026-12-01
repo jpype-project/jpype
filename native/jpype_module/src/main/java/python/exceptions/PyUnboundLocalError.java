@@ -22,7 +22,9 @@ import python.lang.PyExc;
  */
 public class PyUnboundLocalError extends PyNameError
 {
-  
+
+  private static final long serialVersionUID = 1L;
+
   public PyUnboundLocalError(PyExc base)
   {
     super(base);

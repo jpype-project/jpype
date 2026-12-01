@@ -34,7 +34,7 @@ import python.lang.PyObject;
  * {@code -}/... operators do for this type.
  *
  * <p>
- * This first cut covers {@code Decimal} itself: construction, the four
+ * This interface covers {@code Decimal} itself: construction, the four
  * basic arithmetic operators, sign/special-value predicates, comparison,
  * and promotion to/from {@link java.math.BigDecimal}. It deliberately does
  * not cover {@code decimal.Context}, {@code localcontext}, or the

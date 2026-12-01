@@ -27,7 +27,7 @@ import python.lang.PyBytes;
  * real {@code InputStream}. Reads are served out of an internal buffer
  * (default 8KB) refilled with a single bulk {@link PyBufferedIOBase#read(int)}
  * call, so single-byte {@code read()} calls and small {@code read(byte[],
- * int, int)} requests no longer cost one bridge round trip each; a request
+ * int, int)} requests do not each cost a bridge round trip; a request
  * at least as large as the buffer bypasses it and reads straight into the
  * caller's array.
  */

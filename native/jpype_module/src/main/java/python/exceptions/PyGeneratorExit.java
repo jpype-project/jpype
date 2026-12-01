@@ -22,7 +22,9 @@ import python.lang.PyExc;
  */
 public class PyGeneratorExit extends PyBaseException
 {
-  
+
+  private static final long serialVersionUID = 1L;
+
   public PyGeneratorExit(PyExc base)
   {
     super(base);

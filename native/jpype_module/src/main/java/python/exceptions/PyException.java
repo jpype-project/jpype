@@ -23,6 +23,8 @@ import python.lang.PyExc;
 public class PyException extends PyBaseException
 {
 
+  private static final long serialVersionUID = 1L;
+
   public PyException(PyExc base)
   {
     super(base);

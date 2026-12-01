@@ -156,7 +156,6 @@ class PyMappingValues<K extends PyObject, V extends PyObject> implements Collect
   public Iterator<V> iterator()
   {
     Function<K, V> function = p -> this.map.get(p);
-    Iterator<?> iter = this.map.keySet().iterator();
     return FunctionalAdapters.mapIterator(this.map.keySet().iterator(), function);
   }
 

@@ -19,9 +19,8 @@ package python.io;
  * Java front-end interface for the concrete Python {@code io.BufferedReader}
  * type — a buffered wrapper around a raw binary stream, opened for reading.
  *
- * Create instances via {@code IO.using(context).fileIO(path, mode)} followed
- * by Python-side buffering (e.g. plain {@code open(path, "rb")}), not
- * directly.
+ * {@link IO} has no factory for this type; instances come from Python code,
+ * for example the result of {@code open(path, "rb")} returned to Java.
  */
 public interface PyBufferedReader extends PyBufferedIOBase
 {

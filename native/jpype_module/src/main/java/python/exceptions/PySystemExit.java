@@ -22,7 +22,9 @@ import python.lang.PyExc;
  */
 public class PySystemExit extends PyBaseException
 {
-  
+
+  private static final long serialVersionUID = 1L;
+
   public PySystemExit(PyExc base)
   {
     super(base);

@@ -22,7 +22,9 @@ import python.lang.PyExc;
  */
 public class PyMemoryError extends PyException
 {
-  
+
+  private static final long serialVersionUID = 1L;
+
   public PyMemoryError(PyExc base)
   {
     super(base);

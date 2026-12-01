@@ -21,8 +21,8 @@ import python.lang.PyBytes;
  * Java front-end interface for the concrete Python {@code io.BytesIO} type
  * — an in-memory binary stream.
  *
- * Create instances via {@code context.builtin().bytesIO()} /
- * {@code bytesIO(PyBuffer)}, not directly.
+ * Create instances via {@link IO#bytesIO()} /
+ * {@link IO#bytesIO(python.lang.PyBuffer)}, not directly.
  */
 public interface PyBytesIO extends PyBufferedIOBase
 {

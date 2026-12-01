@@ -22,7 +22,9 @@ import python.lang.PyExc;
  */
 public class PyTabError extends PyIndentationError
 {
-  
+
+  private static final long serialVersionUID = 1L;
+
   public PyTabError(PyExc base)
   {
     super(base);

@@ -20,9 +20,9 @@ import python.lang.PyExc;
 /**
  * Java front-end for Python's {@code BaseException}, the root of Python's exception hierarchy.
  */
-public class  PyBaseException extends RuntimeException
+public class PyBaseException extends RuntimeException
 {
-  
+
   private static final long serialVersionUID = 1L;
 
   private final PyExc base;
@@ -34,9 +34,9 @@ public class  PyBaseException extends RuntimeException
   }
 
   /**
-   * Fetch the native version of the Exception.
+   * Returns the Python exception object that this Java exception wraps.
    *
-   * @return
+   * @return the underlying Python exception.
    */
   public PyExc get()
   {

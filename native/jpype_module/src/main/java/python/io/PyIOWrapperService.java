@@ -27,11 +27,14 @@ import org.jpype.WrapperService;
  * abstract base classes report their {@code __module__}) and {@code "_io"}
  * (the C accelerator module, where every concrete class actually lives).
  *
- * Currently exposes {@code BytesIO}, {@code StringIO}, and their abstract
- * base classes ({@code IOBase}, {@code BufferedIOBase}, {@code TextIOBase}).
- * {@code BytesIO} and the abstract bases resolve eagerly (at interpreter
- * startup); {@code StringIO} resolves lazily, the first time an instance
- * of it actually crosses into Java.
+ * Exposes the abstract base classes ({@code IOBase}, {@code RawIOBase},
+ * {@code BufferedIOBase}, {@code TextIOBase}) and the concrete classes
+ * {@code BytesIO}, {@code StringIO}, {@code FileIO}, {@code BufferedReader},
+ * {@code BufferedWriter}, {@code BufferedRandom}, and {@code TextIOWrapper},
+ * plus the {@link IO} factory backend. {@code BytesIO} and the abstract
+ * bases resolve eagerly (at interpreter startup); the other concrete
+ * classes resolve lazily, the first time an instance of one actually
+ * crosses into Java.
  *
  * {@link #getResources()} scans this provider's own resource directory
  * ({@link SpiLoader#listPyspiResources}) — adding a class means dropping a

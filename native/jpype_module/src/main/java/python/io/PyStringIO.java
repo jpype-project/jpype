@@ -21,8 +21,8 @@ import python.lang.PyString;
  * Java front-end interface for the concrete Python {@code io.StringIO} type
  * — an in-memory text stream.
  *
- * Create instances via {@code context.builtin().stringIO()} /
- * {@code stringIO(CharSequence)}, not directly.
+ * Create instances via {@link IO#stringIO()} /
+ * {@link IO#stringIO(CharSequence)}, not directly.
  */
 public interface PyStringIO extends PyTextIOBase
 {

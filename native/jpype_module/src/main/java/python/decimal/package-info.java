@@ -27,7 +27,7 @@
  * exactly as they would in Python.
  *
  * <p>
- * This first cut covers {@code Decimal} itself: construction, the four
+ * The package covers {@code Decimal} itself: construction, the four
  * basic arithmetic operators ({@link PyDecimal#add}, {@link
  * PyDecimal#subtract}, {@link PyDecimal#multiply}, {@link
  * PyDecimal#divide}), sign/special-value predicates ({@link
@@ -42,7 +42,7 @@
  * standard Java equivalent, {@link PyDecimal#toBigDecimal()}, the reverse
  * of the conversion JPype's forward-bridge {@code JConversion} customizer
  * for {@code java.math.BigDecimal} already uses (see
- * {@code jpype/protocol.py}). This plan's {@link PyDecimal} instead gives
+ * {@code jpype/protocol.py}). {@link PyDecimal} complements that by giving
  * Java code a typed front-end object for a {@code Decimal} value received
  * *from* Python, which the forward-bridge customizer does not provide.
  */

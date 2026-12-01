@@ -35,13 +35,12 @@ import python.lang.PyObject;
  * directly. Instances are immutable, matching Python's own {@code Path}.
  *
  * <p>
- * This first cut covers {@code PurePath}'s pure string/segment operations
+ * This interface covers {@code PurePath}'s pure string/segment operations
  * (no OS access) plus a handful of cheap, commonly-paired filesystem
  * predicates ({@link #exists()}, {@link #isFile()}, {@link #isDirectory()},
  * {@link #isSymlink()}). It deliberately does not cover the rest of
  * {@code Path}'s I/O surface ({@code open}/{@code read_text}/{@code mkdir}/
- * {@code unlink}/...) — a {@code Path.open()} bridge to {@code python.io}'s
- * stream types is a natural candidate for a future extension.
+ * {@code unlink}/...).
  */
 public interface PyPath extends PyObject, Comparable<PyPath>
 {

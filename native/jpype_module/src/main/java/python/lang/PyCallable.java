@@ -106,13 +106,11 @@ public interface PyCallable extends PyObject
    * threads so a burst of async calls cannot spawn unbounded native GIL
    * acquisitions; threads are daemon so they never keep the JVM alive.
    * <p>
-   * This relies on the main thread actually releasing the GIL after
-   * interpreter startup (see the {@code PyEval_SaveThread()} fix in
-   * {@code jp_bridge.cpp}) - previously the main thread held the GIL
-   * permanently, so any background thread's first
-   * {@code PyGILState_Ensure()} blocked forever. With that fixed, each of
-   * these worker threads can acquire/release the GIL per call exactly like
-   * {@code JPPyCallAcquire} already does for synchronous calls.
+   * Each worker acquires the GIL for the duration of a single call and
+   * releases it afterwards, the same way a synchronous call from any Java
+   * thread does. This requires that the thread which started the interpreter
+   * does not hold the GIL while idle, which the bridge guarantees by releasing
+   * it once startup completes.
    */
   static final ExecutorService ASYNC_POOL = Executors.newFixedThreadPool(32, new ThreadFactory()
   {

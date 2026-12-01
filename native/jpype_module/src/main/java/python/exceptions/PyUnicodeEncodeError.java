@@ -22,7 +22,9 @@ import python.lang.PyExc;
  */
 public class PyUnicodeEncodeError extends PyUnicodeError
 {
-  
+
+  private static final long serialVersionUID = 1L;
+
   public PyUnicodeEncodeError(PyExc base)
   {
     super(base);

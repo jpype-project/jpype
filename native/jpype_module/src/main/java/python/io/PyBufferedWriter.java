@@ -19,9 +19,8 @@ package python.io;
  * Java front-end interface for the concrete Python {@code io.BufferedWriter}
  * type — a buffered wrapper around a raw binary stream, opened for writing.
  *
- * Create instances via {@code IO.using(context).fileIO(path, mode)} followed
- * by Python-side buffering (e.g. plain {@code open(path, "wb")}), not
- * directly.
+ * {@link IO} has no factory for this type; instances come from Python code,
+ * for example the result of {@code open(path, "wb")} returned to Java.
  */
 public interface PyBufferedWriter extends PyBufferedIOBase
 {

@@ -22,7 +22,9 @@ import python.lang.PyExc;
  */
 public class PyStopAsyncIteration extends PyException
 {
-  
+
+  private static final long serialVersionUID = 1L;
+
   public PyStopAsyncIteration(PyExc base)
   {
     super(base);

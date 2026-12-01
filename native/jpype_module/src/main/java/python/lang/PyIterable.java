@@ -26,10 +26,10 @@ import java.util.Iterator;
  * into Java code.
  *
  * <p>
- * Note: The `reversed` method was removed due to contract conflicts with
- * {@link java.util.List}.
+ * Note: there is no {@code reversed} method, because it would conflict with
+ * the contract of {@link java.util.List}.
  *
- * @param <T>
+ * @param <T> the type of the elements.
  */
 public interface PyIterable<T extends PyObject> extends PyObject, Iterable<T>
 {

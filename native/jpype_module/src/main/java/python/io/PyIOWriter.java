@@ -27,7 +27,7 @@ import java.util.Objects;
  * when the buffer fills, on {@link #flush()}, or on {@link #close()} — so
  * single-char {@code write(int)} calls (via {@link Writer}'s default
  * {@code write(int)}, which delegates to {@code write(char[], int, int)})
- * and small bulk requests no longer cost one bridge round trip each. A
+ * and small bulk requests do not each cost a bridge round trip. A
  * pending write must be flushed (explicitly, or via {@code close()})
  * before its characters are visible to the underlying Python stream. A
  * request at least as large as the buffer flushes what's pending and is

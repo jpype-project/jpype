@@ -26,16 +26,14 @@
  * exactly as they would in Python.
  *
  * <p>
- * This first cut covers {@code PurePath}'s pure string/segment surface
+ * The package covers {@code PurePath}'s pure string/segment surface
  * ({@link PyPath#name()}, {@link PyPath#parent()}, {@link PyPath#suffix()},
  * {@link PyPath#join(String...)}, ...) plus a handful of cheap filesystem
  * predicates that are commonly needed alongside path navigation
  * ({@link PyPath#exists()}, {@link PyPath#isFile()},
  * {@link PyPath#isDirectory()}, {@link PyPath#isSymlink()}). It does not
- * yet cover the rest of {@code Path}'s I/O surface ({@code open}/
- * {@code read_text}/{@code mkdir}/{@code unlink}/...). A
- * {@code Path.open()} bridge into {@code python.io}'s stream types is
- * a natural candidate for a future extension.
+ * cover the rest of {@code Path}'s I/O surface ({@code open}/
+ * {@code read_text}/{@code mkdir}/{@code unlink}/...).
  *
  * <p>
  * {@link PyPath} also offers promotion default methods to the standard
@@ -43,7 +41,7 @@
  * {@link PyPath#toFile()} — computed from {@link PyPath#toString()}, the
  * same conversion JPype's forward-bridge {@code SupportsPath} customizer
  * already uses for any {@code os.PathLike} (see {@code
- * jpype/protocol.py}). This plan's {@link PyPath} instead gives Java code
+ * jpype/protocol.py}). {@link PyPath} complements that by giving Java code
  * a typed front-end object for a {@code Path} value received *from*
  * Python, which the forward-bridge customizer does not provide.
  */

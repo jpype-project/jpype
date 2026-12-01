@@ -20,9 +20,8 @@ package python.io;
  * type — a buffered wrapper around a raw binary stream, opened for both
  * reading and writing with random access.
  *
- * Create instances via {@code IO.using(context).fileIO(path, mode)} followed
- * by Python-side buffering (e.g. plain {@code open(path, "rb+")}), not
- * directly.
+ * {@link IO} has no factory for this type; instances come from Python code,
+ * for example the result of {@code open(path, "rb+")} returned to Java.
  */
 public interface PyBufferedRandom extends PyBufferedIOBase
 {

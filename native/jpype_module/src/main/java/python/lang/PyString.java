@@ -232,15 +232,6 @@ public interface PyString extends PyObject, CharSequence
    * @return a formatted PyString instance.
    */
   PyString formatWith(PyTuple args, PyDict kwargs);
-// FIXME conflict
-//  /**
-//   * Formats the string using a format string and variable arguments.
-//   *
-//   * @param format is the format string.
-//   * @param args is the arguments to substitute into the format string.
-//   * @return a formatted PyString instance.
-//   */
-//  PyString formatWith(String format, Object... args);
 
   /**
    * Retrieves the character at the specified index.

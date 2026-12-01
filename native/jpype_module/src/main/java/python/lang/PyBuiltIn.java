@@ -183,21 +183,6 @@ public class PyBuiltIn
   {
     return backend.bytesFromHex(str);
   }
-//
-//  /**
-//   * Creates a new Python `bytes` object from an iterable of Python objects.
-//   *
-//   * Each object in the iterable must be convertible to a byte.
-//   *
-//   * @param iterable the iterable containing {@link PyObject} instances to
-//   * include in the `bytes` object.
-//   * @return a new {@link PyBytes} instance containing the bytes derived from
-//   * the iterable.
-//   */
-//  public PyBytes bytes(Iterable<PyObject> iterable)
-//  {
-//    return backend.newBytesFromIterator(iterable);
-//  }
 
   /**
    * Creates a new Python `bytes` object from a {@link PyBuffer}.
@@ -598,10 +583,6 @@ public class PyBuiltIn
    */
   public void setattr(PyObject obj, CharSequence key, Object value)
   {
-    // FIXME we may want special handling for String and Boxed types to 
-    // ensure the type that appears is a Python one rather than a 
-    // Java one especially on setattr in which the object is to be 
-    // held in Python.
     backend.setattrString(obj, key, value);
   }
 

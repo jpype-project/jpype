@@ -24,10 +24,10 @@ import org.jpype.WrapperService;
  * {@code python.io.PyIOWrapperService} and
  * {@code python.collections.PyCollectionsWrapperService}.
  *
- * Every class in {@code datetime} ({@code date}, {@code datetime},
- * {@code timedelta}, {@code time}) reports {@code "datetime"} as its
- * {@code __module__} — there is no {@code io}-style C-accelerator split to
- * account for — so a single module name covers all of them.
+ * The wrapped classes ({@code date}, {@code datetime}, {@code timedelta})
+ * report {@code "datetime"} as their {@code __module__} — there is no
+ * {@code io}-style C-accelerator split to account for — so a single module
+ * name covers all of them. {@code datetime.time} is not wrapped.
  *
  * {@link #getResources()} scans this provider's own resource directory
  * ({@link SpiLoader#listPyspiResources}) — adding a class means dropping a
