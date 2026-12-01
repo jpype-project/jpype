@@ -217,7 +217,18 @@ class JCharTestCase(common.JPypeTestCase):
         self.assertEqual(self.nc % JChar('A'), 66 % 65)
         # A str on the left is still string formatting.
         self.assertEqual("%s" % self.nc, "B")
+        self.assertEqual("%r" % self.nc, "'B'")
         self.assertEqual("<%s|%r>" % (self.nc, self.nc), "<B|'B'>")
+
+    def testTrueDiv(self):
+        # Promoted to int, then Python's true division, as for JInt.
+        self.assertEqual(self.nc / 4, 66 / 4)
+        self.assertIsInstance(self.nc / 2, float)
+        self.assertEqual(33 / self.nc, 33 / 66)
+        self.assertEqual(self.nc / 0.5, 66 / 0.5)
+        self.assertEqual(self.nc / JChar('!'), 66 / 33)
+        with self.assertRaises(ZeroDivisionError):
+            self.nc / 0
 
     def testPass(self):
         fixture = jpype.JClass('jpype.common.Fixture')()
@@ -335,6 +346,10 @@ class JCharBoxedTestCase(common.JPypeTestCase):
         self.assertEqual(self.nc % 5, 66 % 5)
         self.assertEqual(200 % self.nc, 200 % 66)
         self.assertEqual("%s" % self.nc, "B")
+
+    def testTrueDiv(self):
+        self.assertEqual(self.nc / 4, 66 / 4)
+        self.assertEqual(33 / self.nc, 33 / 66)
 
     def testInv(self):
         self.assertEqual(~self.nc, ~66)
@@ -474,6 +489,12 @@ class JCharBoxedNullTestCase(common.JPypeTestCase):
         with self.assertRaises(TypeError):
             divmod(1, self.nc)
 
+    def testTrueDiv(self):
+        with self.assertRaises(TypeError):
+            self.nc / 1
+        with self.assertRaises(TypeError):
+            1 / self.nc
+
     def testMod(self):
         with self.assertRaises(TypeError):
             self.nc % 1
@@ -564,7 +585,7 @@ class JCharTestCase_2(common.JPypeTestCase):
             "java.lang.Integer", "java.lang.Long", "java.lang.Double",
             "java.lang.Boolean")]
         ops = (lambda a, b: a + b, lambda a, b: a - b, lambda a, b: a * b,
-               lambda a, b: a // b, divmod, lambda a, b: a % b,
+               lambda a, b: a // b, lambda a, b: a / b, divmod, lambda a, b: a % b,
                lambda a, b: a & b,
                lambda a, b: a | b, lambda a, b: a ^ b,
                lambda a, b: a << b, lambda a, b: a >> b)

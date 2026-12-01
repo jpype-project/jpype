@@ -145,8 +145,9 @@ class _JBoolean(int, _JObject):
     # Takes the truth value of any object, like bool().
     def __new__(cls, value: object, /) -> Self: ...
 
-# Arithmetic on a Java char promotes it to int, as in Java.  Adding a str
-# concatenates.  / is not supported.
+# Arithmetic on a Java char promotes it to int, as in Java; the operation
+# itself is Python's, so / is true division.  Adding a str concatenates, and
+# a str on the left of % formats.
 class _JChar(str, _JObject):
     # A one-character str, bytes or bytearray, a code point, or a float
     # (truncated).
@@ -187,6 +188,8 @@ class _JChar(str, _JObject):
     def __rmul__(self, other: int, /) -> int: ...
     @overload
     def __rmul__(self, other: float, /) -> float: ...
+    def __truediv__(self, other: _JChar | float, /) -> float: ...
+    def __rtruediv__(self, other: float, /) -> float: ...
     @overload
     def __floordiv__(self, other: _JChar | int, /) -> int: ...
     @overload

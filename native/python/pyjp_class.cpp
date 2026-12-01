@@ -393,6 +393,9 @@ PyObject* PyJPClass_FromSpecWithBases(PyType_Spec *spec, PyObject *bases, Py_ssi
 			case Py_nb_floor_divide:
 				heap->as_number.nb_floor_divide = (binaryfunc) slot->pfunc;
 				break;
+			case Py_nb_true_divide:
+				heap->as_number.nb_true_divide = (binaryfunc) slot->pfunc;
+				break;
 			case Py_nb_divmod:
 				heap->as_number.nb_divmod = (binaryfunc) slot->pfunc;
 				break;

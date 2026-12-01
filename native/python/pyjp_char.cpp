@@ -523,6 +523,13 @@ static  PyObject *PyJPChar_floordiv(PyObject *first, PyObject *second)
 	JP_PY_CATCH(nullptr);  // GCOVR_EXCL_LINE
 }
 
+static  PyObject *PyJPChar_truediv(PyObject *first, PyObject *second)
+{
+	JP_PY_TRY("PyJPChar_truediv");
+	return apply(first, second, PyNumber_TrueDivide);
+	JP_PY_CATCH(nullptr);  // GCOVR_EXCL_LINE
+}
+
 static  PyObject *PyJPChar_mod(PyObject *first, PyObject *second)
 {
 	JP_PY_TRY("PyJPChar_mod");
@@ -691,6 +698,7 @@ static PyType_Slot charSlots[] = {
 	{Py_nb_positive,  (void*) PyJPChar_pos},
 	{Py_nb_invert,    (void*) PyJPChar_inv},
 	{Py_nb_floor_divide, (void*) PyJPChar_floordiv},
+	{Py_nb_true_divide, (void*) PyJPChar_truediv},
 	{Py_nb_divmod, (void*) PyJPChar_divmod},
 	// Without this slot % would fall through to str formatting.
 	{Py_nb_remainder, (void*) PyJPChar_mod},
