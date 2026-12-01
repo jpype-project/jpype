@@ -145,6 +145,33 @@ Use:
 
     sudo apt-get install g++ python3-dev
 
+Alpine Linux and other musl based distributions
+:::::::::::::::::::::::::::::::::::::::::::::::
+
+JPype does not publish binary wheels for musl based distributions such as
+Alpine, so pip builds JPype from the source distribution.  Install a C++
+compiler, the Python headers and a JDK first.  The source distribution
+includes the prebuilt JAR, so Ant is not required. ::
+
+    apk add build-base python3-dev openjdk17-jdk
+    pip install JPype1
+
+The JDK is needed at runtime anyway, since JPype starts the JVM from it.
+
+On musl the JVM's own libraries cannot find ``libjvm.so`` unless its
+directory is on the library search path, and ``startJVM()`` fails with
+``Error loading shared library libjvm.so: No such file or directory
+(needed by .../lib/libjava.so)``.  Set ``LD_LIBRARY_PATH`` before starting
+Python::
+
+    export JAVA_HOME=/usr/lib/jvm/default-jvm
+    export LD_LIBRARY_PATH=$JAVA_HOME/lib/server
+
+``LD_LIBRARY_PATH`` must be set in the environment that starts Python;
+setting ``os.environ`` from within Python is too late.  It must name the
+same JDK that JPype starts: if you pass ``jvmpath`` to ``startJVM()`` or
+use several JDKs, point it at that JDK's ``lib/server`` directory.
+
 Windows
 :::::::
 
@@ -237,3 +264,11 @@ Known Bugs/Limitations
    restart it.  Nor can you start more than one copy of the JVM.
 -  Mixing 64 bit Python with 32 bit Java and vice versa crashes on import 
    of the jpype module.
+-  Free-threaded Python (3.13t, 3.14t, 3.15t) is not supported yet; support
+   is planned for JPype 1.9.  From 1.8.0 on, importing JPype on a
+   free-threaded Python turns the GIL back on, and Python prints a
+   ``RuntimeWarning`` saying so.  JPype then works as on a regular Python.
+   Do not override this with ``PYTHON_GIL=0`` or ``-X gil=0``.  JPype 1.5.1
+   to 1.7.1 wrongly declared that they are safe without the GIL; with these
+   versions, start Python with ``PYTHON_GIL=1`` (or ``python -X gil=1``), or
+   upgrade.
