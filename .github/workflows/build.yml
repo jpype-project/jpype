@@ -139,6 +139,13 @@ jobs:
         run: ant -f test
       - name: Test
         run: python -m pytest -v -s test/jpypetest --junit-xml=test_coverage.xml --cov=jpype --cov-report=xml:coverage_py.xml --classpath="native/build/classes" --jacoco --checkjni
+      # Java unit tests for org.jpype code that needs no running Python.
+      # Maven compiles its own copy of the classes, so this JaCoCo report is
+      # uploaded separately and Codecov merges it with the pytest one.
+      - name: Java unit tests
+        run: |
+          mvn -B -f native/jpype_module/pom.xml test
+          cp native/jpype_module/target/site/jacoco/jacoco.xml coverage_java_unit.xml
       - name: Report
         run: |
           gcovr -r . --xml -o coverage.xml --exclude-unreachable-branches --exclude-throw-branches  --gcov-ignore-parse-errors=negative_hits.warn
@@ -154,7 +161,7 @@ jobs:
         continue-on-error: true
         with:
           report_type: coverage
-          files: coverage.xml,coverage_py.xml,coverage_java.xml
+          files: coverage.xml,coverage_py.xml,coverage_java.xml,coverage_java_unit.xml
           flags: coverage
           disable_search: true
           plugins: noop
