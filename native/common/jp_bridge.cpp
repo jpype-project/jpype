@@ -67,6 +67,10 @@ static void convertException(JNIEnv *env, JPBaseError& ex)
 		return;
 	}
 
+	// A JPPythonError has already fetched the Python exception off the
+	// thread state; put it back so it can be reported.
+	ex.restorePythonError();
+
 	// No guarantees that the exception will make it back so print it first
 	PyObject *err = PyErr_Occurred();
 	if (err != NULL)
@@ -75,9 +79,28 @@ static void convertException(JNIEnv *env, JPBaseError& ex)
 		env->ThrowNew(runtimeException, "Exception in Python");
 	} else
 	{
-		env->ThrowNew(runtimeException, "Internal error");
+		env->ThrowNew(runtimeException, ex.what());
 	}
 }
+
+#if PY_VERSION_HEX>=0x030c0000
+// Tear down a subinterpreter whose startup failed after
+// Py_NewInterpreterFromConfig() succeeded.  tstate must be the current
+// thread state; the calling thread is left detached.  The Java exception describing the failure is set aside while
+// the interpreter is finalized (teardown may release Java references) and
+// rethrown afterwards.
+static void abortSubInterpreter(JNIEnv *env, PyThreadState *tstate)
+{
+	jthrowable pending = env->ExceptionOccurred();
+	env->ExceptionClear();
+	Py_EndInterpreter(tstate);
+	PyThreadState_Swap(nullptr);
+	if (pending != nullptr)
+		env->Throw(pending);
+	else
+		fail(env, "Subinterpreter start failed");
+}
+#endif
 
 static wchar_t* toWideString(JNIEnv* env, jstring value)
 {
@@ -422,6 +445,7 @@ JNIEXPORT jobject JNICALL Java_org_jpype_internal_NativeLauncherControl_startSub
 	return nullptr;
 #else
 
+	PyThreadState *tstate = NULL;
 	try
 	{
 		// CPython's Python/pylifecycle.c's init_interp_settings() enforces
@@ -446,7 +470,6 @@ JNIEXPORT jobject JNICALL Java_org_jpype_internal_NativeLauncherControl_startSub
 			.check_multi_interp_extensions = checkMultiInterpExtensions,
 			.gil = ownGil ? PyInterpreterConfig_OWN_GIL : PyInterpreterConfig_DEFAULT_GIL
 		};
-		PyThreadState *tstate = NULL;
 
 		// Create the subinterpreter
 		PyStatus status = Py_NewInterpreterFromConfig(&tstate, &config);
@@ -472,8 +495,7 @@ JNIEXPORT jobject JNICALL Java_org_jpype_internal_NativeLauncherControl_startSub
 		// any failure path - don't dereference a null context here.
 		if (context == nullptr)
 		{
-			Py_EndInterpreter(tstate);
-			PyThreadState_Swap(nullptr);
+			abortSubInterpreter(env, tstate);
 			return nullptr;
 		}
 		// Remember the interpreter's original thread state so finishSub() can
@@ -485,9 +507,19 @@ JNIEXPORT jobject JNICALL Java_org_jpype_internal_NativeLauncherControl_startSub
 		fflush(stdout);
 		return javaContext;
 	}
+	catch (JPBaseError& ex)
+	{
+		// Only launch() throws, so the new subinterpreter is current and
+		// holds its GIL; report the error, then dispose of the interpreter.
+		convertException(env, ex);
+		if (tstate != NULL)
+			abortSubInterpreter(env, tstate);
+	}
 	catch (...)
 	{
 		fail(env, "C++ exception during subinterpreter start");
+		if (tstate != NULL)
+			abortSubInterpreter(env, tstate);
 	}
 	return nullptr;
 #endif

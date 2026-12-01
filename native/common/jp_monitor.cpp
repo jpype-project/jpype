@@ -31,10 +31,10 @@ JPMonitor::~JPMonitor()
 void JPMonitor::enter()
 {
 	// Build the frame (and resolve the global ref) before releasing the
-	// GIL: JPJavaFrame::outer()'s constructor calls assertJVMRunning(),
-	// which touches the Python C API (PyDict_GetItemString) -- doing that
-	// after JPPyCallRelease has already released the GIL is undefined
-	// behavior and crashes unpredictably deep in CPython. Only the actual
+	// GIL: when the JVM is not running, JPJavaFrame::outer()'s constructor
+	// raises through assertJVMRunning(), which looks the exception class up
+	// with the Python C API -- doing that after JPPyCallRelease has already
+	// released the GIL is undefined behavior. Only the actual
 	// blocking JNI call below needs the GIL released, matching the
 	// established pattern elsewhere (e.g. JPMethod::invoke/invokeConstructor).
 	JPJavaFrame frame = JPJavaFrame::outer(m_Context);

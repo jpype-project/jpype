@@ -248,30 +248,28 @@ bool JPContext::isRunning()
  */
 void assertJVMRunning(JPContext* context, const JPStackInfo& info)
 {
-    // Default fallback to the core, guaranteed-to-exist primitive; refined
-    // below to the active subinterpreter's own JVMNotRunning class when one
-    // is available, since a bare process-wide _JVMNotRunning global would
-    // hand out an exception class object belonging to a different
-    // subinterpreter than the caller's.
-    PyObject* jvm_not_running_exc = _JVMNotRunning;
+	// Hot path: this runs on every outer frame and array access, sometimes
+	// without the GIL, so the running check must not touch the Python C API.
+	if (context != nullptr && context->isRunning())
+		return;
 
-    if (context != nullptr && context->modulestate != nullptr && context->modulestate->module_dict != nullptr)
-    {
-        // Note: PyDict_GetItemString returns a borrowed reference
-        PyObject* obj = PyDict_GetItemString(context->modulestate->module_dict, "JVMNotRunning");
-        if (obj != nullptr)
-            jvm_not_running_exc = obj;
-    }
+	// Raise the calling interpreter's own JVMNotRunning class when it is
+	// registered; a process-wide class object would belong to a different
+	// subinterpreter.  RuntimeError (its base class) is the fallback.
+	PyObject* jvm_not_running_exc = PyExc_RuntimeError;
+	if (context != nullptr && context->modulestate != nullptr && context->modulestate->module_dict != nullptr)
+	{
+		// Borrowed reference
+		PyObject* obj = PyDict_GetItemString(context->modulestate->module_dict, "JVMNotRunning");
+		if (obj != nullptr)
+			jvm_not_running_exc = obj;
+	}
 
 	if (context == nullptr)
 	{
 		throw JPInternalError(jvm_not_running_exc, "Java Context is null", info);
 	}
-
-	if (!context->isRunning())
-	{
-		throw JPInternalError(jvm_not_running_exc, "Java Virtual Machine is not running", info);
-	}
+	throw JPInternalError(jvm_not_running_exc, "Java Virtual Machine is not running", info);
 }
 
 void JPContext::loadEntryPoints(const string& path)

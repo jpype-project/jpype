@@ -52,7 +52,7 @@ std::mutex trace_lock;
 #define JPYPE_TRACING_OUTPUT std::cerr
 static int INDENT_WIDTH = 2;
 static const char *INDENT =
-		"																				";
+		"                                                                                ";
 
 static void jpype_indent(int space)
 {
