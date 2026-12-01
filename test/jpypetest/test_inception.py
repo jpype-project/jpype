@@ -29,12 +29,11 @@ class InceptionTestCase(common.JPypeTestCase):
     separate CPython subinterpreter and pilot it via Java, from within
     Python.
 
-    Short answer: no singularity. Launching the subinterpreter and running
-    code inside it (``exec_``, side effects only) works fine. But pulling
-    an *evaluated result* back out of it (``eval``) - a live Python object
-    that belongs to the subinterpreter - and handing it to code running in
-    the outer interpreter is exactly the cross-interpreter proxy smuggling
-    scenario: it raises
+    Launching the subinterpreter and running code inside it (``exec_``,
+    side effects only) works fine. But pulling an *evaluated result* back
+    out of it (``eval``) - a live Python object that belongs to the
+    subinterpreter - and handing it to code running in the outer
+    interpreter is the cross-interpreter proxy smuggling scenario: it raises
     ``RuntimeError`` instead of touching memory owned by a different
     interpreter's allocator/arena under the wrong GIL.
     """
@@ -71,8 +70,7 @@ class InceptionTestCase(common.JPypeTestCase):
             # Always close, even (especially) when eval raised above - an
             # unclosed subinterpreter left dangling at process shutdown is
             # a *fatal* CPython error (PyInterpreterState_Delete: remaining
-            # subinterpreters), not just a leak. Confirmed the hard way
-            # while first exploring this scenario.
+            # subinterpreters), not just a leak.
             sub.close()
 
     def testExecSideEffectsWorkFine(self):

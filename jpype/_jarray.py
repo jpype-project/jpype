@@ -175,11 +175,9 @@ def _toJavaClass(tp):
 # Cannot be Mutable because java arrays are fixed in length
 
 # Iteration (list(arr), for x in arr, tuple(arr), *arr, ...) is handled by
-# the native sq_item slot (PyJPArray_sqItem, native/python/pyjp_array.cpp)
-# via CPython's built-in PySeqIter fallback -- no __iter__ defined here on
-# purpose. Defining a Python-level __iter__ would populate tp_iter and
-# permanently shadow that fallback, which is exactly the per-element
-# Python-call overhead this was changed to avoid.
+# the native tp_iter slot (PyJPArray_iter, native/python/pyjp_array.cpp).
+# No __iter__ is defined here on purpose: a Python-level __iter__ would
+# replace the native iterator and add a Python call per element.
 
 # **********************************************************
 # Char array customizer

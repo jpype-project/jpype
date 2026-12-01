@@ -25,7 +25,7 @@ class MyTest():
         pass
 
 class JBridgeTestCase(common.JPypeTestCase):
-    """ Test for methods of java.lang.Map
+    """ Tests for org.jpype.Backend and the python.lang wrapper interfaces.
     """
 
     def setUp(self):
@@ -114,13 +114,10 @@ class JBridgeTestCase(common.JPypeTestCase):
 
         jobj = self.PyIter@iter([1,2,3,4])
         jiter1 = jobj.iterator()
-# FIXME return type issue
-#        l = []
-#        while jiter1.hasNext():
-#            jiter1.append(jiter1.next())
-#        self.assertEqual(l, [1,2,3,4])
-          
-      
+        l = []
+        while jiter1.hasNext():
+            l.append(jiter1.next())
+        self.assertEqual(l, [1,2,3,4])
 
     def testList(self):
         obj = list()
@@ -198,7 +195,6 @@ class JBridgeTestCase(common.JPypeTestCase):
         setattr(o, "B", 2)
         j = self.PyObject@o
         a = j.getAttributes()
-        #print(dir(a))
         self.assertEqual(a.get("A"), 1)
         self.assertEqual(a.get("B"), 2)
         a.put("B",3)  # Note we end up with a Java Integer here
@@ -226,7 +222,7 @@ class TestPyBuiltInSuite(common.JPypeTestCase):
         self.Bridge = JClass("org.jpype.MainInterpreter")
         self.PyBuiltIn = self.Bridge.getInstance().getBuiltIn()
         
-        # Add the missing proxy classes your tests need!
+        # Wrapper interfaces used by the tests.
         self.PyObject = JClass("python.lang.PyObject")
         self.PyString = JClass("python.lang.PyString")
         self.PyInt = JClass("python.lang.PyInt")

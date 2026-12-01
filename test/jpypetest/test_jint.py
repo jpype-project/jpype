@@ -133,11 +133,9 @@ class JIntTestCase(common.JPypeTestCase):
         with self.assertRaises(BufferError):
             memoryview(ja[0:3])
         # ja[0:3] = bytes(...) and cloning a slice both go through
-        # tryFastBufferPush's DirectByteBuffer handoff now (setArrayRange
-        # tries it before falling back to the Get/ReleaseIntArrayElements
-        # critical section), so the fault point to arm is
-        # fillFlatIntoArray, not ReleaseIntArrayElements -- that release
-        # call is never reached for a buffer-protocol source.
+        # tryFastBufferPush's DirectByteBuffer handoff, which setArrayRange
+        # tries before the Get/ReleaseIntArrayElements critical section, so
+        # the fault point to arm is fillFlatIntoArray.
         _jpype.fault("JPJavaFrame::fillFlatIntoArray")
         with self.assertRaisesRegex(SystemError, "fault"):
             ja[0:3] = bytes([1, 2, 3])

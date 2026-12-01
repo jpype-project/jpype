@@ -140,11 +140,6 @@ def initialize():
     def _setitem_str(x, s, v):
         x[str(s)] = v
 
-    def _asfunc(x):
-        if hasattr(x,__call__):
-            return x
-        return None
-
     # Flips
     def _map(x,f):
         return map(f,x)
@@ -277,7 +272,6 @@ def initialize():
 
     def _type(x):
         return _jpype.pyobject(_PyType,type(x))
-        return _PyType@type(x)
 
     _PyJPBackendMethods: MutableMapping[str, Callable] = {
         # Core constructors / builtins
@@ -373,11 +367,9 @@ def initialize():
     }
 
 
-    # FIXME
-    #  The mappings must match the Java interface names exactly.
-    #  We do not provide bindings of default methods in Java as those are already covered
-    #  Some methods are removed from the interfaces as they were not needed.
-    #  Some classes were switched to concrete and thus no longer need mappings.
+    # The mappings must match the Java interface method names exactly.
+    # Default methods on the Java interfaces are not bound here, since the
+    # Java side already implements them.
 
     def _to_string(o):
         return JString(str(o))
@@ -1006,7 +998,6 @@ def initialize():
     bridge = _jpype.interpreter()
     Backend = JClass("org.jpype.Backend")
 
-    # DEBUG: Log dict state BEFORE Backend creation
     backend = Backend@JProxy(Backend, dict=_PyJPBackendMethods)
 
     #############################################################################
@@ -1024,15 +1015,13 @@ def initialize():
     _jpype._concrete[list] = _PyList
     _jpype._concrete[memoryview] =  _PyMemoryView
     _jpype._concrete[object] = _PyObject
-    _jpype._concrete[range] =  _PyList
     _jpype._concrete[set] =  _PySet
     _jpype._concrete[slice] = _PySlice
     _jpype._concrete[str] = _PyString
     _jpype._concrete[tuple] = _PyTuple
-    _jpype._concrete[type] =  _PyType
+    _jpype._concrete[type] = _PyType
     _jpype._concrete[zip] = _PyZip
     _jpype._concrete[range] = _PyRange
-    _jpype._concrete[type] = _PyType
     _jpype._concrete[type(Ellipsis)] = _PyEllipsis
     _jpype._concrete[type(NotImplemented)] = _PyNotImplemented
     _jpype._concrete[types.FunctionType] = _PyFunction

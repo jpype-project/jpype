@@ -26,7 +26,6 @@ class JavaCoverageTestCase(common.JPypeTestCase):
     def setUp(self):
         common.JPypeTestCase.setUp(self)
         self.fixture = JClass('jpype.common.Fixture')()
-        JPypeContext = JClass('org.jpype.internal.NativeContext')
         self.inst = _jpype.context()
         self.support = JClass('org.jpype.internal.Support')
 
@@ -111,7 +110,6 @@ class JavaCoverageTestCase(common.JPypeTestCase):
 
             @JOverride
             def destroy(self, ctx, resources, sz):
-                print("DESTROY", resources)
                 for i in range(sz):
                     del self.entities[resources[i]]
         factory = TF()
@@ -158,5 +156,4 @@ class JavaCoverageTestCase(common.JPypeTestCase):
         manager.shutdown()
 
         # See if we leaked any entities
-        print(factory.entities)
         self.assertEqual(len(factory.entities), 0)

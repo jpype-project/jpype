@@ -80,11 +80,9 @@ class ArrayTestCase(common.JPypeTestCase):
         _jpype.fault("PyJPArray_len")
         with self.assertRaisesRegex(SystemError, "fault"):
             len(ja)
-        # No second (PyJPModule_getContext) check here: PyJPArray_len
-        # returns a cached jsize set at construction and makes no JNI
-        # call at all (see the comment on PyJPArray_len itself,
-        # pyjp_array.cpp), so there is no longer any JNI-failure mode to
-        # inject for a plain length read.
+        # No PyJPModule_getContext check: PyJPArray_len returns a jsize
+        # cached at construction and makes no JNI call (pyjp_array.cpp),
+        # so there is no JNI failure to inject for a plain length read.
 
     @common.requireInstrumentation
     def testJPArray_getArrayItem(self):
@@ -172,7 +170,7 @@ class ArrayTestCase(common.JPypeTestCase):
         # indistinguishable from a legitimate Java null once the wrapper's
         # class comes from its type rather than per-instance storage (see
         # PyJPValue_getJValue in pyjp_value.cpp), so the raw C-level str()
-        # no longer errors here (JArray's own __str__ override still does).
+        # does not error here (JArray's own __str__ override still does).
         self.assertEqual(_jpype._JObject.__str__(null), 'null')
         self.assertEqual(hash(null), hash(None))
 
@@ -197,14 +195,11 @@ class ArrayTestCase(common.JPypeTestCase):
     @common.requireInstrumentation
     def testJArrayGetJavaConversion(self):
         ja = JArray(JInt)
-        # findJavaConversion is now a cache-checking wrapper on the base
-        # JPClass (see JPClass::findJavaConversion, jp_class.cpp) that
-        # only calls into the per-subclass findJavaConversionImpl
-        # (formerly plain findJavaConversion, still traced under the old
-        # "JPArrayClass::findJavaConversion" label) on a cache miss -- but
-        # the wrapper itself is the actual entry point _canConvertToJava
-        # reaches, and it fault-checks before ever delegating, so that's
-        # the fault point to arm.
+        # JPClass::findJavaConversion (jp_class.cpp) is a cache-checking
+        # wrapper that calls the per-subclass findJavaConversionImpl only on
+        # a cache miss. It is the entry point _canConvertToJava reaches and
+        # it fault-checks before delegating, so that is the fault point to
+        # arm.
         _jpype.fault("JPClass::findJavaConversion")
         with self.assertRaisesRegex(SystemError, "fault"):
             ja._canConvertToJava(object())

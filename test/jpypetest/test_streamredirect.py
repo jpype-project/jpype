@@ -100,8 +100,8 @@ class StreamRedirectTestCase(common.JPypeTestCase):
         self.assertEqual(bytes(baos.toByteArray()), b"via printstream\n")
 
     def testSysStdoutAssignmentRoundTrip(self):
-        # The "Python-side trigger" from the plan: no jpype internals
-        # required, just assign the wrapper to sys.stdout directly.
+        # Python-side trigger: no jpype internals required, just assign
+        # the wrapper to sys.stdout directly.
         import sys
         sw = self.StringWriter()
         original = sys.stdout

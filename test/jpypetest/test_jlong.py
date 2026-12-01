@@ -128,14 +128,9 @@ class JLongTestCase(common.JPypeTestCase):
         self.assertEqual(list(hints.returns), [jpype.JClass(JLong[:])])
 
     def testNumberConversions(self):
-        # Plain (non-fault-injected) exercise of int()/float()/str()/repr()
-        # on a JLong -- the testJPNumberLong_* tests above cover the same
-        # functions but are @requireInstrumentation-gated (fault
-        # injection), which makes them unsuitable as a leak_targets.txt
-        # entry: on a normal (non-ENABLE_COVERAGE) build, _jpype.fault
-        # doesn't exist and the whole test body would silently no-op via
-        # unittest.SkipTest every call, contributing nothing to a real
-        # `make leak-sweep` run.
+        # Plain (non-fault-injected) int()/float()/str()/repr() on a JLong.
+        # The testJPNumberLong_* tests above are instrumentation-only and
+        # skip on a normal build, so this is the leak_targets.txt entry.
         jd = JLong(1)
         self.assertEqual(int(jd), 1)
         self.assertEqual(float(jd), 1.0)
@@ -159,11 +154,9 @@ class JLongTestCase(common.JPypeTestCase):
         with self.assertRaises(BufferError):
             memoryview(ja[0:3])
         # ja[0:3] = bytes(...) and cloning a slice both go through
-        # tryFastBufferPush's DirectByteBuffer handoff now (setArrayRange
-        # tries it before falling back to the Get/ReleaseLongArrayElements
-        # critical section), so the fault point to arm is
-        # fillFlatIntoArray, not ReleaseLongArrayElements -- that release
-        # call is never reached for a buffer-protocol source.
+        # tryFastBufferPush's DirectByteBuffer handoff, which setArrayRange
+        # tries before the Get/ReleaseLongArrayElements critical section, so
+        # the fault point to arm is fillFlatIntoArray.
         _jpype.fault("JPJavaFrame::fillFlatIntoArray")
         with self.assertRaisesRegex(SystemError, "fault"):
             ja[0:3] = bytes([1, 2, 3])

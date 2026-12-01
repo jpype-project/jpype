@@ -269,11 +269,10 @@ class ArrayRaggedPushTestCase(common.JPypeTestCase):
     # leaf causes JPArrayClassNestedRagged::findJavaConversionImpl's
     # raggedSequenceConversion->matches() to decline and fall through to
     # plain sequenceConversion before matchRaggedNode's own TUPLE/GENERIC
-    # leaf-check or LIST-recursive-failure lines ever run -- confirmed via
-    # an isolated gcov reset-and-diff). Only the declared-array-parameter
-    # (method-call) dispatch actually exercises those specific lines, so
-    # these three targets are written against DeepBench.sum2DIntArray
-    # rather than the constructor.
+    # leaf-check or LIST-recursive-failure lines ever run). Only the
+    # declared-array-parameter (method-call) dispatch exercises those
+    # lines, so these three targets are written against
+    # DeepBench.sum2DIntArray rather than the constructor.
 
     def testTupleLeafFailureAsArgumentFallsBackAndRaises(self):
         # matchRaggedNode's leaf-level TUPLE loop's own return-false.

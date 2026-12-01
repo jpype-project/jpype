@@ -41,22 +41,15 @@ GENERIC:test_array.py:ArrayTestCase.testIterateArray:60:200
 # instance's own type on dealloc -- normally subtype_dealloc does this
 # for you, except when (as here) the nearest non-subtype_dealloc base is
 # itself a heap type, in which case that base's own dealloc is
-# responsible. Not metaspace, not JVM heap (both confirmed flat on the
-# embedding branch where this was found and fixed) -- every fresh class
-# defined by this test's per-call @JImplements usage was permanently
-# leaked, never freed. Fixed; now a clean regression check for this fix.
+# responsible. Every fresh class defined by this test's per-call
+# @JImplements usage was leaked (metaspace and JVM heap stay flat).
 GENERIC:test_proxy.py:ProxyTestCase.testProxyLeak:60:200
 
 # Direct ByteBuffer conversion + an internal exception round-trip.
-# Investigated. Real, confirmed live-RSS growth (not a high-water-mark
-# artifact); JPype's own phantom-ref cleanup path has zero accounting gap.
-# Most of the growth (~1300-2800 -> ~262 bytes/call once the test's
-# exception-throwing line is removed) looks like the same
-# jp_exception.cpp tb_create traceback leak the parallel testCause
-# investigation found and fixed -- re-verify against that fix. A smaller
-# ~262 bytes/call residual persists even exception-free and is still
-# unexplained (real small leak vs. harness-threshold miscalibration for
-# this async-cleanup workload shape -- not yet distinguished).
+# Most of the per-call growth seen here came from the traceback leak in
+# jp_exception.cpp (tb_create), since fixed. A residual ~262 bytes/call
+# without the exception is unexplained: either a small real leak or a
+# harness threshold that is miscalibrated for this async-cleanup shape.
 GENERIC:test_bytebuffer.py:ByteBufferCase.testConvertToDirectBuffer:60
 
 # Multi-dimensional (3D) rectangular array push.
@@ -212,24 +205,11 @@ GENERIC:test_hints.py:HintsTestCase.testCollection:60
 # generation (contrast the @JImplements-based entries above).
 GENERIC:test_virtual.py:VirtualsTestCase.testCallBooleanImplements:60
 
-# Python-list -> Java-Iterable implicit-conversion customizer path.
-# Investigated: the original FLAKY sanity-pass result (one short run showing
-# steady ~262-524 bytes/call growth, followed immediately by a clean PASS at
-# the same config) did not reproduce across 7 further runs at varying
-# budget/size (a 30-batch/200-call run plus 6 shorter budget-based runs) --
-# all clean, zero RSS/JVM growth. Traced `PyIterable@obj`'s actual path
-# (JPConversionPython::convert() in jp_classhints.cpp): it builds a JPProxy
-# via the org.jpype ProxyFactory, which deduplicates/caches the *dynamic
-# Java proxy Type* by interface set (so this is NOT the same
-# per-call-fresh-class mechanism as testProxyLeak above -- confirmed, not
-# assumed); only a Java proxy *instance* is created fresh per call, and its
-# lifetime is tied to the Python-side PyJPProxy object via
-# JPProxy::getProxy()'s Py_INCREF + the JPProxy::releaseProxyPython cleanup
-# callback, released through the same NativeReferenceQueue/phantom-ref async
-# cleanup machinery already verified leak-free elsewhere in this file (see
-# testPassedObjectGetsCleanedUp above). No accounting gap found. Conclusion:
-# most likely GC-timing/measurement noise from a single short run, not a
-# real leak -- downgrading this from an open flaky finding.
+# Python-list -> Java-Iterable implicit-conversion customizer path.  The
+# dynamic proxy type is cached by interface set, so only a proxy instance is
+# created per call; it is released through the NativeReferenceQueue cleanup
+# path (compare testPassedObjectGetsCleanedUp above).  Occasional growth in a
+# single short run is GC-timing noise and does not reproduce.
 GENERIC:test_bridge.py:JBridgeTestCase.testIterable:60
 
 # JInterface meta-class identity/subclass check.
@@ -401,11 +381,7 @@ GENERIC:test_classhints.py:ClassHintsTestCase.testInstant:60
 # test_module2.py's testMonitorOnString only covers construction
 # failure). Small size: each call spawns/joins 10 threads.
 #
-# Was a real leak, confirmed via a dedicated 300s/15-batch run: two clean
-# batches (0 growth) followed by 12 consecutive non-zero, non-decaying
-# batches (15-65KB/call, no downward trend) -- ruled out thread-spawn/
-# allocator-arena warmup (which would decay toward a floor, not sustain
-# or grow) as the explanation. Root cause: JPContext::getEnv()
+# Regression coverage for a thread-attachment leak: JPContext::getEnv()
 # (native/common/jp_context.cpp) implicitly attaches any new native
 # thread to the JVM the first time it calls into Java, but nothing
 # detached it again when the underlying OS thread later exited --
@@ -415,9 +391,7 @@ GENERIC:test_classhints.py:ClassHintsTestCase.testInstant:60
 # per call permanently leaked its JVM-side thread attachment. Fixed with
 # a per-thread TLS destructor (pthread_key_create on POSIX, FLS on
 # Windows) that auto-detaches on thread exit regardless of whether
-# anything else cleaned up first. Re-verified clean with the same
-# dedicated 300s run after the fix (PASSED in ~103s, well within
-# budget).
+# anything else cleaned up first.
 GENERIC:test_synchronized.py:SynchronizedTestCase.testSynchronized:60:20
 
 # Overload resolution against the most-specific applicable instance

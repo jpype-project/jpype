@@ -266,7 +266,6 @@ def _findSupport() -> tuple[str, typing.Optional[str]]:
     if not support_lib.isascii():
         import tempfile
         import shutil
-        # Mirroring the _findTemp logic from your _core.py
         fd, path = tempfile.mkstemp(dir=_findTemp(), suffix=".jar")
         if not path.isascii():
             raise ValueError("Unable to find ascii temp directory.")
@@ -357,13 +356,13 @@ def startJVM(
     extra_jvm_args: list[str] = []
     support_lib, tmp = _findSupport()
 
-    # --- 2. Build Module Path ---
+    # Module path
     user_mp = _expandClassPath(modulepath) if modulepath else []
     arg_mp = _getOption(jvm_args, "--module-path", _classpath._SEP)
     full_module_path = [support_lib] + user_mp + (arg_mp if isinstance(arg_mp, list) else [arg_mp] if arg_mp else [])
     extra_jvm_args.append(f'--module-path={_classpath._SEP.join(full_module_path)}')
 
-    # --- 3. Mandatory & User Modules/Opens/Exports ---
+    # Mandatory and user modules/opens/exports
     def _merge_options(user_val, mandatory_vals, flag):
         combined = set(mandatory_vals + (_expandClassPath(user_val) if user_val else []))
         for item in combined:
@@ -398,7 +397,7 @@ def startJVM(
     if os.path.exists("logging.jpype"):
         extra_jvm_args.append("-Djava.util.logging.config.file=logging.jpype")
 
-    # --- 4. Classpath Handling ---
+    # Classpath
     # Retrieve user-defined classpath
     old_cp = _getOption(jvm_args, "-Djava.class.path", _classpath._SEP)
     if old_cp and classpath is not None:
@@ -409,7 +408,6 @@ def startJVM(
     cp_string = _classpath._SEP.join(final_classpath)
 
     if final_classpath and not cp_string.isascii():
-        # RESTORED SAFETY CHECK:
         # https://bugs.openjdk.org/browse/JDK-8079633
         if system_class_loader:
             raise ValueError(
@@ -466,7 +464,7 @@ def startJVM(
             if match:
                 version = int(match.group(1)) - 44
                 raise RuntimeError(
-                    f"{jvmpath} is older than required Java version{version}") from ex
+                    f"{jvmpath} is older than required Java version {version}") from ex
         raise
 
     # Under PEP 810 global lazy imports (python -X lazy_imports=all) a bare
@@ -749,7 +747,5 @@ _jpype._cache = _LazyCache()
 # Dictionary of Tuple(Interface[]) to Tuple(Interface[])
 _jpype._cache_interfaces = {}
 _jpype._cache_methods = {}
-# Dictionary of Tuple(Interface) to Dict
-_jpype._methods = {}
 
 _jpype.JPypeDeprecationWarning = JPypeDeprecationWarning

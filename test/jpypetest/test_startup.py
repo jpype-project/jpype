@@ -284,7 +284,7 @@ class StartJVMCase(unittest.TestCase):
 
             jpype._core._findSupport = lambda: (shadow_jar, None)
             with self.assertRaisesRegex(
-                    RuntimeError, "is older than required Java version") as cm:
+                    RuntimeError, r"is older than required Java version \d+") as cm:
                 jpype.startJVM(convertStrings=False)
             self.assertNotEqual(
                 str(cm.exception), "Can't find org.jpype.jar support library")

@@ -30,10 +30,9 @@ def _mangle(name):
     # java.lang.reflect.Proxy special-cases these three and always
     # dispatches via Object.class's own Method (ProxyFactory.objectMethods),
     # never through ProxyType.buildDescriptor's interface-specific
-    # descriptor - see ProxyType.isObjectMethodSignature. Confirmed
-    # empirically: PyObjectNGTest.testIdentity/PyExcNGTest regressed when
-    # these were mangled, because the real runtime dispatch never looks at
-    # the mangled key.
+    # descriptor - see ProxyType.isObjectMethodSignature. Mangling them
+    # would break dispatch, because the runtime never looks up the mangled
+    # key.
     if name in _OBJECT_METHOD_NAMES:
         return name
     if name.startswith("$"):
@@ -129,10 +128,9 @@ class ProxyMangleCompletenessTestCase(common.JPypeTestCase):
                     continue
                 # Only python.lang/python.io interfaces are mangle-scoped; a plain java.util.List/Collection
                 # abstract method (e.g. add/clear/indexOf/toArray on
-                # PySequence's List<T> superinterface) was never routed
-                # through the Python dispatch map before this change either
-                # - that's pre-existing unimplemented API surface, not
-                # something the mangling rename could have broken.
+                # PySequence's List<T> superinterface) is not routed
+                # through the Python dispatch map at all; it is unimplemented
+                # API surface outside the scope of mangling.
                 if not all(str(c.getDeclaringClass().getPackageName()).startswith("python.")
                            for c in candidates):
                     continue
