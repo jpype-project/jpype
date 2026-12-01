@@ -19,6 +19,7 @@ import os
 import signal
 import sys
 import threading
+import time
 import unittest
 import jpype
 import subrun
@@ -74,3 +75,36 @@ class SignalsTest(unittest.TestCase):
         else:
             self.assertTrue(self.sigterm_event.is_set())
             self.assertFalse(self.sigint_event.is_set())
+
+
+@subrun.TestCase
+class DefaultSigIntTest(unittest.TestCase):
+    """Ctrl-C during a Python callback must raise KeyboardInterrupt.
+
+    Python's default SIGINT handler sets KeyboardInterrupt without an
+    instance, which crashed JPype on Python 3.10 and 3.11 (#1612).  The
+    test runs in a subprocess, so the signal never reaches the test runner,
+    and a crash shows up as a failed test.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        signal.signal(signal.SIGINT, signal.default_int_handler)
+        jpype.startJVM(interrupt=False)
+
+    def setUp(self):
+        if sys.platform == "win32":
+            raise unittest.SkipTest("signals test not applicable on windows")
+
+    def testSigIntInProxy(self):
+        def get():
+            signal.raise_signal(signal.SIGINT)
+            # The JVM catches the signal and JPype forwards it to Python
+            # from a Java thread, so wait for it to arrive here.
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline:
+                time.sleep(0.01)
+        supplier = jpype.JProxy("java.util.function.Supplier",
+                                dict={"get": get})
+        with self.assertRaises(KeyboardInterrupt):
+            jpype.JClass("java.util.Optional").empty().orElseGet(supplier)
