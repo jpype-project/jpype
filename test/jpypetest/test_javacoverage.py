@@ -40,6 +40,12 @@ class JavaCoverageTestCase(common.JPypeTestCase):
             JArray(JObject, 2)([JArray(JObject)(0)])), None)
         self.assertEqual(self.support.collectRectangular(
             JArray(JObject)([None, None])), None)
+        # Throwables that are not Python exception proxies carry no
+        # Python exception class/value pointers.
+        self.assertEqual(self.support.getExcValue(None), 0)
+        self.assertEqual(self.support.getExcClass(None), 0)
+        self.assertEqual(self.support.getExcValue(
+            JClass("java.lang.RuntimeException")("x")), 0)
 
     def testReference(self):
         JPypeReference = JClass('org.jpype.ref.NativeReference')

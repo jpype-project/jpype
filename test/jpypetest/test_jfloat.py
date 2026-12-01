@@ -178,6 +178,12 @@ class JFloatTestCase(common.JPypeTestCase):
         _jpype.fault("JPJavaFrame::fillFlatIntoArray")
         with self.assertRaisesRegex(SystemError, "fault"):
             jpype.JObject(ja[::2], jpype.JObject)
+        # A negative-stride buffer cannot be handed off as a direct byte
+        # buffer, so it falls back to the Get/ReleaseFloatArrayElements copy
+        # loop; a fault on that release must still be reported.
+        _jpype.fault("JPJavaFrame::ReleaseFloatArrayElements")
+        with self.assertRaisesRegex(SystemError, "fault"):
+            ja[0:3] = memoryview(bytes([1, 2, 3]))[::-1]
         _jpype.fault("JPJavaFrame::ReleaseFloatArrayElements")
 
         def f():

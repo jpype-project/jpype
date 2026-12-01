@@ -104,6 +104,9 @@ class FaultTestCase(common.JPypeTestCase):
             js.foo
         with self.assertRaises(TypeError):
             getattr(js, object())
+        # No PyJPModule_getContext check: class attribute lookup is resolved
+        # entirely through the Python type and never opens a Java frame,
+        # which is where that fault point now lives.
 
     @common.requireInstrumentation
     def testJPClass_setattro(self):
@@ -115,6 +118,9 @@ class FaultTestCase(common.JPypeTestCase):
             setattr(js, object(), 1)
         with self.assertRaises(AttributeError):
             js.substring = None
+        # No PyJPModule_getContext check: rejecting a write to a method
+        # attribute happens before any Java frame is opened, which is where
+        # that fault point now lives.
 
     @common.requireInstrumentation
     def testJPClass_subclasscheck(self):
@@ -887,6 +893,12 @@ class FaultTestCase(common.JPypeTestCase):
         _jpype.fault("JPJavaFrame::fillFlatIntoArray")
         with self.assertRaisesRegex(SystemError, "fault"):
             jpype.JObject(ja[::2], jpype.JObject)
+        # A negative-stride buffer cannot be handed off as a direct byte
+        # buffer, so it falls back to the Get/ReleaseBooleanArrayElements copy
+        # loop; a fault on that release must still be reported.
+        _jpype.fault("JPJavaFrame::ReleaseBooleanArrayElements")
+        with self.assertRaisesRegex(SystemError, "fault"):
+            ja[0:3] = memoryview(bytes([1, 2, 3]))[::-1]
         _jpype.fault("JPJavaFrame::ReleaseBooleanArrayElements")
 
         def f():

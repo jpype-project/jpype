@@ -112,7 +112,13 @@ class ArrayPullToTestCase(common.JPypeTestCase):
     def testEmptyArray(self):
         ja = JArray(JInt)([])
         dest = np.empty(0, dtype=np.int32)
-        ja.pullTo(dest)
+        self.assertIsNone(ja.pullTo(dest))
+        self.assertEqual(len(ja), 0)
+        self.assertEqual(dest.shape, (0,))
+        # The zero-length case still goes through the size check; it is
+        # not a blanket early return.
+        with self.assertRaises(ValueError):
+            JArray(JInt)([1, 2]).pullTo(dest)
 
     def testReadOnlyDestRaises(self):
         ja = JArray(JInt)(list(range(10)))
@@ -414,7 +420,14 @@ class ArrayPushFromTestCase(common.JPypeTestCase):
     def testEmptyArray(self):
         ja = JArray(JInt)([])
         src = np.empty(0, dtype=np.int32)
-        ja.pushFrom(src)
+        self.assertIsNone(ja.pushFrom(src))
+        self.assertEqual(len(ja), 0)
+        # The zero-length case still goes through the size check; it must
+        # not leave a non-empty destination silently untouched.
+        dest = JArray(JInt)([1, 2])
+        with self.assertRaises(ValueError):
+            dest.pushFrom(src)
+        self.assertEqual(list(dest), [1, 2])
 
     @unittest.skipUnless(sys.version_info >= (3, 12),
             "PEP 688 __buffer__ needed to force a buffer export that "

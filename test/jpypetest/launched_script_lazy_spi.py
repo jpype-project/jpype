@@ -13,8 +13,10 @@ WrapperService#getResources() with lazy: true is the only thing a
 provider has to do; the _jpype._cache probe-miss hook in _core.py takes
 care of the rest, from either language direction.
 
-Not collected by pytest (deliberately outside the test_*.py naming
-pattern) -- run directly, e.g. `python launched_script_lazy_spi.py`.
+Not collected by pytest directly (outside the test_*.py naming pattern);
+test_launched_scripts.py runs it in a fresh interpreter, since it needs
+to own JVM startup itself.  It can also be run by hand, e.g.
+`python launched_script_lazy_spi.py`.
 """
 import io
 
@@ -59,4 +61,4 @@ check("StringIO" not in _jpype._lazy_pending.get("_io", {}),
 print("OK: _lazy_pending was drained after resolution")
 
 jpype.shutdownJVM()
-print("test_lazy_spi.py: all checks passed")
+print("launched_script_lazy_spi.py: all checks passed")

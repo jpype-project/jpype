@@ -27,8 +27,10 @@ resources set up, exercised below via the java.io.InputStream/
 OutputStream JConversion (jpype/protocol.py), which is built on top of
 PyBufferedIOBase.asInputStream()/asOutputStream().
 
-Not collected by pytest (deliberately outside the test_*.py naming
-pattern) -- run directly, e.g. `python launched_script_io.py`.
+Not collected by pytest directly (outside the test_*.py naming pattern);
+test_launched_scripts.py runs it in a fresh interpreter, since it needs
+to own JVM startup itself.  It can also be run by hand, e.g.
+`python launched_script_io.py`.
 """
 import io
 
@@ -80,4 +82,4 @@ check(bytes(out.toByteArray()) == b"round trip through java.io",
 print("OK: raw JObject(pyBytesIO, java.io.InputStream) conversion works")
 
 jpype.shutdownJVM()
-print("test_io.py: all checks passed")
+print("launched_script_io.py: all checks passed")

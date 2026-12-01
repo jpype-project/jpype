@@ -283,10 +283,13 @@ class StartJVMCase(unittest.TestCase):
                     zout.writestr(item, data)
 
             jpype._core._findSupport = lambda: (shadow_jar, None)
-            with self.assertRaises(Exception) as cm:
+            with self.assertRaisesRegex(
+                    RuntimeError, "is older than required Java version") as cm:
                 jpype.startJVM(convertStrings=False)
             self.assertNotEqual(
                 str(cm.exception), "Can't find org.jpype.jar support library")
+            # The translated message is chained to the JVM's own report.
+            self.assertIn("UnsupportedClassVersion", str(cm.exception.__cause__))
         finally:
             jpype._core._findSupport = original
             shutil.rmtree(tmp_dir, ignore_errors=True)

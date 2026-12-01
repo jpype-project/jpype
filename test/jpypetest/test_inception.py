@@ -96,12 +96,18 @@ class InceptionTestCase(common.JPypeTestCase):
         try:
             script = self.Script(sub)
             script.exec_("y = 'alive'")
-            try:
+            with self.assertRaisesRegex(RuntimeError, "smuggled proxy"):
                 script.eval("y")
-            except RuntimeError:
-                pass
         finally:
             sub.close()
+
+        # The failed eval must not leave the subinterpreter's GIL held on
+        # this (outer, forward-bridge) thread.
+        self.assertFalse(self.NativeLauncherControl.isGilHeld(),
+                         "GIL leaked on the calling thread after a blocked "
+                         "cross-interpreter eval")
+        # The outer interpreter can still call into Java and get results.
+        self.assertEqual(jpype.JClass("java.lang.Math").max(21, 42), 42)
 
     def testWithStatementClosesSubInterpreter(self):
         # SubInterpreter implements java.lang.AutoCloseable, and jpype's
@@ -120,5 +126,5 @@ class InceptionTestCase(common.JPypeTestCase):
                           "after piloting a subinterpreter from Python-via-Java")
         # The outer interpreter - the actual process's Python, running this
         # test - is completely unaffected by the subinterpreter's creation,
-        # use, and teardown.
-        self.assertEqual(21 * 2, 42)
+        # use, and teardown: a value computed through Java comes back intact.
+        self.assertEqual(jpype.JClass("java.lang.Math").addExact(21, 21), 42)

@@ -17,7 +17,6 @@
 # *****************************************************************************
 import jpype
 import _jpype
-from jpype import _jbridge
 import common
 
 
@@ -52,16 +51,23 @@ class ProxyMangleCompletenessTestCase(common.JPypeTestCase):
     is the regression guard that turns it into an immediate test failure.
     """
 
-    def setUp(self):
-        common.JPypeTestCase.setUp(self)
-        # Force every still-lazy SPI class to resolve now, the same way
-        # _LazyCache does on first real probe, so this test covers the
-        # lazily-registered interfaces (io.Buffered*) too, not just the
-        # eagerly-registered ones already sitting in _jpype._methods.
-        pending = _jpype._lazy_pending
-        for modname in list(pending.keys()):
-            for clsname, (javaInterface, methodsSource) in pending.pop(modname).items():
-                _jbridge._installer_register_class(modname, clsname, javaInterface, methodsSource)
+    @staticmethod
+    def _registeredTables():
+        """Return {interface: dispatch table} for every registered interface,
+        including the still-lazy SPI ones (io.Buffered* and friends).
+
+        The lazy entries are evaluated into a private copy the same way
+        _jbridge._installer_register_class would, but without installing
+        them: draining _jpype._lazy_pending here would make laziness
+        disappear for every test that runs after this one.
+        """
+        tables = dict(_jpype._methods)
+        for classes in _jpype._lazy_pending.values():
+            for javaInterface, methodsSource in classes.values():
+                ns = {}
+                exec(str(methodsSource), ns)
+                tables[jpype.JClass(str(javaInterface))] = ns["METHODS"]
+        return tables
 
     def testAllMangleEligibleInterfacesHaveCompleteKeys(self):
         PyObject = jpype.JClass("python.lang.PyObject")
@@ -79,7 +85,9 @@ class ProxyMangleCompletenessTestCase(common.JPypeTestCase):
         # mangled key - replicate that merge here before checking, keyed off
         # of Java's own isAssignableFrom rather than reimplementing the
         # C++ crawl.
-        all_entries = list(_jpype._methods.items())
+        pending_before = {k: dict(v) for k, v in _jpype._lazy_pending.items()}
+        all_entries = list(self._registeredTables().items())
+        self.assertEqual(_jpype._lazy_pending, pending_before)
 
         checked = 0
         for iface, _ in all_entries:

@@ -296,14 +296,18 @@ class TestPyBuiltInSuite(common.JPypeTestCase):
         # range(int stop)
         r1 = self.PyBuiltIn.range(10)
         self.assertIsInstance(r1, range)
-        
+        self.assertEqual(r1, range(10))
+
         # range(int start, int stop)
         r2 = self.PyBuiltIn.range(1, 10)
         self.assertIsInstance(r2, range)
+        self.assertEqual(r2, range(1, 10))
 
         # range(int start, int stop, int step)
         r3 = self.PyBuiltIn.range(1, 10, 2)
         self.assertIsInstance(r3, range)
+        self.assertEqual(r3, range(1, 10, 2))
+        self.assertEqual(list(r3), [1, 3, 5, 7, 9])
 
     # ---------------------------------------------------------
     # 4. Evaluation and Execution Blocks (eval / exec)
@@ -343,7 +347,7 @@ class TestPyBuiltInSuite(common.JPypeTestCase):
         self.assertEqual(self.PyBuiltIn.len(test_list), 3)
 
         # Expected error path if type lacks len() capability
-        with self.assertRaises(Exception):
+        with self.assertRaisesRegex(TypeError, "has no len"):
             self.PyBuiltIn.len(12345)
 
     def test_vars_and_dir(self):
@@ -459,7 +463,7 @@ class TestPyBuiltInSuite(common.JPypeTestCase):
 
         j_indices = self.PyBuiltIn.indices(subscript1, subscript2)
         self.assertIsInstance(j_indices, tuple)
-        self.assertEqual(len(j_indices), 2)
+        self.assertEqual(j_indices, (slice(0, 2), slice(1, 5)))
 
     def test_memoryview_and_bytes(self):
         raw_data = b"hello"

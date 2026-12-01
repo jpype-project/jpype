@@ -16,6 +16,7 @@
 #
 # *****************************************************************************
 import jpype
+import _jpype
 import common
 
 
@@ -50,18 +51,37 @@ class JReflectMethodTestCase(common.JPypeTestCase):
         self.assertEqual(str(f(s, 1)), "e")
 
     def testDoesNotFallBackToFullDispatch(self):
-        # length() takes no arguments; a single-overload dispatch must not
-        # silently accept args that would only match some other same-named
-        # overload elsewhere on the class.
-        m = self.String.class_.getDeclaredMethod("length")
+        # Math.max has int, long, float and double overloads.  Full
+        # dispatch picks max(double, double) for float arguments and
+        # max(int, int) for small integers; a callable bound to
+        # max(long, long) must do neither.
+        self.assertEqual(self.Math.max(1.5, 2.5), 2.5)
+        self.assertIsInstance(self.Math.max(1, 2), jpype.JInt)
+        m = self.Math.class_.getDeclaredMethod(
+            "max", jpype.JLong, jpype.JLong)
         f = m.toPython()
-        s = self.String("hello")
         with self.assertRaises(TypeError):
-            f(s, 1)
+            f(1.5, 2.5)
+        r = f(1, 2)
+        self.assertIsInstance(r, jpype.JLong)
+        self.assertEqual(r, 2)
 
     def testRepeatedLookupReusesDispatch(self):
+        # getDeclaredMethod returns a fresh Method object each call; the
+        # type manager keys its dispatch cache on Method.equals, so both
+        # lookups must resolve to the same native dispatch entry.
+        tm = _jpype.context().getTypeManager()
+        field = tm.getClass().getDeclaredField("reflectMethodCache")
+        field.setAccessible(True)
+        cache = field.get(tm)
         m1 = self.Math.class_.getDeclaredMethod("max", jpype.JInt, jpype.JInt)
         m2 = self.Math.class_.getDeclaredMethod("max", jpype.JInt, jpype.JInt)
+        self.assertIsNot(m1, m2)
         f1 = m1.toPython()
+        size = cache.size()
         f2 = m2.toPython()
-        self.assertEqual(f1(1, 2), f2(1, 2))
+        self.assertEqual(cache.size(), size)
+        self.assertEqual(cache.get(m1), cache.get(m2))
+        self.assertNotEqual(cache.get(m1), None)
+        self.assertEqual(f1(1, 2), 2)
+        self.assertEqual(f2(1, 2), 2)
