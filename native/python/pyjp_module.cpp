@@ -189,6 +189,7 @@ static void PyJPModule_clearResources(PyObject *module)
 	Py_CLEAR(st->JArray);
 	Py_CLEAR(st->JChar);
 	Py_CLEAR(st->JException);
+	Py_CLEAR(st->JDeprecationWarning);
 	Py_CLEAR(st->JClassPre);
 	Py_CLEAR(st->JClassPost);
 	Py_CLEAR(st->JClassDoc);
@@ -245,6 +246,7 @@ void PyJPModule_loadResources(PyObject* module, PyJPModuleState *st)
 		st->JArray = loadAttr(module, "JArray");
 		st->JChar = loadAttr(module, "JChar");
 		st->JException = loadAttr(module, "JException");
+		st->JDeprecationWarning = loadAttr(module, "JPypeDeprecationWarning");
 
 		// Class (jpype._jclass)
 		st->JClassPre = loadAttr(module, "_jclassPre");
@@ -1239,6 +1241,7 @@ static int PyJPModule_traverse(PyObject *module, visitproc visit, void *arg)
 	Py_VISIT(st->JArray);
 	Py_VISIT(st->JChar);
 	Py_VISIT(st->JException);
+	Py_VISIT(st->JDeprecationWarning);
 	Py_VISIT(st->JClassPre);
 	Py_VISIT(st->JClassPost);
 	Py_VISIT(st->JClassDoc);
@@ -1359,13 +1362,10 @@ static PyModuleDef_Slot jpype_slots[] = {
 	// offered - see plan/MultiPhaseInit.md.
 	{Py_mod_multiple_interpreters, Py_MOD_PER_INTERPRETER_GIL_SUPPORTED},
 #endif
-#ifdef Py_GIL_DISABLED
-	// Declare-as-a-slot replaces the old post-hoc PyUnstable_Module_SetGIL
-	// call now that multi-phase init makes a real slot available; only
-	// defined by CPython headers new enough to have both this macro and
-	// Py_mod_gil (3.13+), so no separate PY_VERSION_HEX guard is needed.
-	{Py_mod_gil, Py_MOD_GIL_NOT_USED},
-#endif
+	// No {Py_mod_gil, Py_MOD_GIL_NOT_USED}: JPype is not safe without the
+	// GIL yet, so on a free-threaded Python the import re-enables the GIL
+	// (with a RuntimeWarning).  Add the slot once free-threading works
+	// (#1515), and drop test_gil.py then.
 	{0, nullptr}
 };
 
@@ -1411,7 +1411,7 @@ static int PyJPModule_exec(PyObject* module)
 	st->held = 1;
 
 	// TODO: we should probably pass the version directly from a scikit-build (cmake) defined macro.
-	PyModule_AddStringConstant(module, "__version__", "1.7.2.dev0");
+	PyModule_AddStringConstant(module, "__version__", "1.8.2.dev0");
 
 	// Our module will be used for PyFrame object and it is a requirement that
 	// we have a builtins in our dictionary.

@@ -1,0 +1,5 @@
+Added ``toPython()`` customizer to ``java.io.Writer``/``Reader``/
+``OutputStream``/``InputStream``, wrapping a Java stream as a Python
+``io.TextIOBase`` object suitable for ``sys.stdout``/``sys.stderr``/
+``sys.stdin``. Java embedders can trigger this explicitly via
+``Interpreter.setOutput()``/``setError()``/``setInput()``.

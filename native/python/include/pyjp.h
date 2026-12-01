@@ -221,6 +221,8 @@ struct PyJPModuleState
 	PyObject* JArray;
 	PyObject* JChar;
 	PyObject* JException;
+	// Category for JPype deprecations; visible by default (FutureWarning).
+	PyObject* JDeprecationWarning;
 
 	// Class
 	PyObject* JClassPre;

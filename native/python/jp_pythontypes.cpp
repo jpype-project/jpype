@@ -389,6 +389,16 @@ void JPPyErr::restore(JPPyObject& exceptionValue)
 	// traceback are then recoverable from the instance itself, so there
 	// is no need to have held separate references to them.
 	PyObject *value = exceptionValue.keepNull();
+	if (value == nullptr)
+	{
+		// GCOVR_EXCL_START
+		// Normalization always yields an instance; a null here means a
+		// Python error was raised without one pending.  Report that
+		// instead of dereferencing the null.
+		PyErr_SetString(PyExc_SystemError, "JPype raised a Python error without an exception set");
+		return;
+		// GCOVR_EXCL_STOP
+	}
 	PyObject *type = (PyObject*) Py_TYPE(value);
 	Py_INCREF(type);
 	PyErr_Restore(type, value, PyException_GetTraceback(value));
@@ -572,17 +582,24 @@ void JPPyErrFrame::clear()
 void JPPyErrFrame::normalize()
 {
 	// Python uses lazy evaluation on exceptions thus we can't modify it until
-	// we have forced it to realize the exception. A frame with no exception
-	// value at all (e.g. good == false, or fetch() came back empty) must
-	// not reach PyExceptionInstance_Check - it dereferences the PyObject*
-	// unconditionally, so a null m_ExceptionValue is a segfault, not a
-	// clean "not an exception instance" false.
-	if (m_ExceptionValue.get() != nullptr && !PyExceptionInstance_Check(m_ExceptionValue.get()))
+	// we have forced it to realize the exception.  Before Python 3.12 an
+	// exception raised from C with PyErr_SetNone (StopIteration from next(),
+	// KeyboardInterrupt from the SIGINT handler) is pending with a NULL value,
+	// and any value may be an argument rather than an instance.
+	// PyErr_NormalizeException handles all of these, and replaces the triple
+	// with the error if creating the instance fails.  See #1612.
+	if (m_ExceptionClass.get() == nullptr)
+		return;
+	if (m_ExceptionValue.get() == nullptr || !PyExceptionInstance_Check(m_ExceptionValue.get()))
 	{
-		JPPyObject args = JPPyTuple_Pack(m_ExceptionValue.get());
-		m_ExceptionValue = JPPyObject::call(PyObject_Call(m_ExceptionClass.get(), args.get(), nullptr));
-		PyException_SetTraceback(m_ExceptionValue.get(), m_ExceptionTrace.get());
-		JPPyErr::restore(m_ExceptionClass, m_ExceptionValue, m_ExceptionTrace);
-		JPPyErr::fetch(m_ExceptionClass, m_ExceptionValue, m_ExceptionTrace);
+		PyObject *type = m_ExceptionClass.keepNull();
+		PyObject *value = m_ExceptionValue.keepNull();
+		PyObject *trace = m_ExceptionTrace.keepNull();
+		PyErr_NormalizeException(&type, &value, &trace);
+		if (trace != nullptr)
+			PyException_SetTraceback(value, trace);
+		m_ExceptionClass = JPPyObject::accept(type);
+		m_ExceptionValue = JPPyObject::accept(value);
+		m_ExceptionTrace = JPPyObject::accept(trace);
 	}
 }

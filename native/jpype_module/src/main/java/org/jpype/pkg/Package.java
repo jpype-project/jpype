@@ -83,7 +83,18 @@ public class Package
    */
   public Object getObject(String name)
   {
-    String basename = pkg + "." + Keywords.unwrap(name);
+    // A Python keyword is shown with a trailing underscore (pass -> pass_),
+    // so try the unmangled name first.  The name as written is also tried
+    // because a class may genuinely be called pass_.
+    String unwrapped = Keywords.unwrap(name);
+    Object found = probe(pkg + "." + unwrapped);
+    if (found == null && !unwrapped.equals(name))
+      found = probe(pkg + "." + name);
+    return found;
+  }
+
+  private static Object probe(String basename)
+  {
     ClassLoader cl = PackageManager.classloader;
     try
     {
@@ -93,8 +104,8 @@ public class Package
         return basename;
       }
 
-      // Else probe for a class
-      Class<?> cls = Class.forName(basename, false, PackageManager.classloader);
+      // Else probe for a class.
+      Class<?> cls = Class.forName(basename, false, cl);
       if (Modifier.isPublic(cls.getModifiers()))
       {
         return Class.forName(basename, true, cl);

@@ -1,0 +1,4 @@
+Added ``toPython()`` customizer to ``java.lang.reflect.Method``, binding
+one already-resolved overload to a plain Python callable (instance
+methods take the instance as an explicit first argument) and skipping
+JPype's normal per-call overload search.

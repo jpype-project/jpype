@@ -27,6 +27,11 @@ build:
     - openjdk-11-jdk
     - ant
   jobs:
+    # Render the pending news fragments into the changelog, like the CI
+    # documentation job, so PR previews and "latest" show them.  Tagged
+    # releases keep their final changelog.
+    pre_build:
+      - test "$READTHEDOCS_VERSION_TYPE" = tag || sh doc/render-unreleased-changelog.sh
     post_build:
       # Java API reference: Sphinx/autodoc only covers the Python side, so
       # the Java-facing reverse-bridge API (python.*, org.jpype) is built

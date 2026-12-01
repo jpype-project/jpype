@@ -1,0 +1,5 @@
+Added ``jpype.addJVMOption()``/``jpype.getJVMOptions()``, mirroring
+``addClassPath()``/``getClassPath()``. Independent libraries can each
+accumulate JVM flags (memory settings, GC settings, ``-D`` properties,
+...) prior to ``startJVM()`` without needing to own the
+``startJVM()`` call site.

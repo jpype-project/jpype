@@ -1,0 +1,5 @@
+Added ``org.jpype.SubInterpreterBuilder``, a ``ProcessBuilder``-style
+configuration object for launching PEP 684 subinterpreters with
+non-default ``PyInterpreterConfig`` options (own GIL, own obmalloc,
+allow fork/exec/threads), including an ``ownGil()`` preset for genuine
+interpreter isolation.
