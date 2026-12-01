@@ -1,4 +1,3 @@
-// --- file: python/collections/PyCounterNGTest.java ---
 package python.collections;
 
 import java.util.HashMap;

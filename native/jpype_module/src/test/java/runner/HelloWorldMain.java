@@ -1,4 +1,3 @@
-// --- file: runner/HelloWorldMain.java ---
 package runner;
 
 import java.nio.file.Path;

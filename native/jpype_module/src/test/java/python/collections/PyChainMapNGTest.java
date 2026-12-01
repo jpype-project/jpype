@@ -1,4 +1,3 @@
-// --- file: python/collections/PyChainMapNGTest.java ---
 package python.collections;
 
 import java.util.Arrays;

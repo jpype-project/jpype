@@ -1,4 +1,3 @@
-// --- file: python/lang/PyAttributesNGTest.java ---
 package python.lang;
 
 import java.util.HashMap;

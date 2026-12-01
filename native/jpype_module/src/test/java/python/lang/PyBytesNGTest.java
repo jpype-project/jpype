@@ -1,4 +1,3 @@
-// --- file: python/lang/PyBytesNGTest.java ---
 package python.lang;
 
 import static org.testng.Assert.*;

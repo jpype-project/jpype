@@ -1,4 +1,3 @@
-// --- file: python/lang/PyDictItemsIteratorNGTest.java ---
 package python.lang;
 
 import java.util.Map;

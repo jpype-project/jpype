@@ -1,4 +1,3 @@
-// --- file: python/io/PyIOBufferingBenchmark.java ---
 package python.io;
 
 import java.io.IOException;

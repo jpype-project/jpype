@@ -1,4 +1,3 @@
-// --- file: python/decimal/PyDecimalNGTest.java ---
 package python.decimal;
 
 import python.exceptions.PyZeroDivisionError;

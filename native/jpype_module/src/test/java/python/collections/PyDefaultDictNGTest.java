@@ -1,4 +1,3 @@
-// --- file: python/collections/PyDefaultDictNGTest.java ---
 package python.collections;
 
 import static org.testng.Assert.*;

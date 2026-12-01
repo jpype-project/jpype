@@ -1,4 +1,3 @@
-// --- file: python/lang/PyCombinableNGTest.java ---
 package python.lang;
 
 import static org.testng.Assert.*;

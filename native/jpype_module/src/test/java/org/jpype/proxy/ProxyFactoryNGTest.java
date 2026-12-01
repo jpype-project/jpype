@@ -1,4 +1,3 @@
-// --- file: org/jpype/proxy/ProxyFactoryNGTest.java ---
 package org.jpype.proxy;
 
 import java.lang.reflect.Constructor;

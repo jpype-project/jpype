@@ -1,4 +1,3 @@
-// --- file: python/pathlib/PyPathNGTest.java ---
 package python.pathlib;
 
 import java.io.File;

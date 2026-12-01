@@ -1,4 +1,3 @@
-// --- file: org/jpype/proxy/ProxyTypeBridgeNGTest.java ---
 package org.jpype.proxy;
 
 import java.lang.reflect.Field;

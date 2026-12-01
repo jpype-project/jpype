@@ -1,4 +1,3 @@
-// --- file: python/lang/PyByteArrayNGTest.java ---
 package python.lang;
 
 import java.util.Arrays;

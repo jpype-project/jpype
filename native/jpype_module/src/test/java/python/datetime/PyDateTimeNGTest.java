@@ -1,4 +1,3 @@
-// --- file: python/datetime/PyDateTimeNGTest.java ---
 package python.datetime;
 
 import java.time.Instant;

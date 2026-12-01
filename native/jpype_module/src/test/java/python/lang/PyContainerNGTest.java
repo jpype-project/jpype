@@ -1,4 +1,3 @@
-// --- file: python/lang/PyContainerNGTest.java ---
 package python.lang;
 
 import java.util.Arrays;

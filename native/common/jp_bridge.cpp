@@ -1,4 +1,3 @@
-// --- file: common/jp_bridge.cpp ---
 #include <Python.h>
 #include <jni.h>
 #ifdef WIN32

@@ -1,4 +1,3 @@
-// --- file: org/jpype/internal/NativeContext.java ---
 package org.jpype.internal;
 
 import java.io.File;

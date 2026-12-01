@@ -1,4 +1,3 @@
-// --- file: python/datetime/PyTimeDeltaNGTest.java ---
 package python.datetime;
 
 import java.time.Duration;

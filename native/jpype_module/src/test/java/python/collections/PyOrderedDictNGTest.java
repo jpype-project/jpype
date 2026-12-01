@@ -1,4 +1,3 @@
-// --- file: python/collections/PyOrderedDictNGTest.java ---
 package python.collections;
 
 import java.util.Iterator;

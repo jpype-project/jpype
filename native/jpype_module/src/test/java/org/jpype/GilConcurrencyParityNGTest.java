@@ -1,4 +1,3 @@
-// --- file: org/jpype/GilConcurrencyParityNGTest.java ---
 package org.jpype;
 
 import static org.testng.Assert.*;

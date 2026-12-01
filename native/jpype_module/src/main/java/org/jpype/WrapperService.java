@@ -1,4 +1,3 @@
-// --- file: org/jpype/WrapperService.java ---
 package org.jpype;
 
 import java.util.Collections;

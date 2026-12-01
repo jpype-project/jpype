@@ -1,4 +1,3 @@
-// --- file: python/datetime/PyDateNGTest.java ---
 package python.datetime;
 
 import java.time.LocalDate;

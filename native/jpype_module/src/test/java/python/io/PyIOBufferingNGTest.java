@@ -1,4 +1,3 @@
-// --- file: python/io/PyIOBufferingNGTest.java ---
 package python.io;
 
 import static org.testng.Assert.*;

@@ -1,4 +1,3 @@
-// --- file: org/jpype/proxy/ProxyType.java ---
 package org.jpype.proxy;
 
 import java.lang.reflect.InvocationHandler;

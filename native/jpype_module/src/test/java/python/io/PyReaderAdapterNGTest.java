@@ -1,4 +1,3 @@
-// --- file: python/io/PyReaderAdapterNGTest.java ---
 package python.io;
 
 import static org.testng.Assert.*;

@@ -1,4 +1,3 @@
-// --- file: python/io/PyBufferedAndTextWrapperNGTest.java ---
 package python.io;
 
 import static org.testng.Assert.*;

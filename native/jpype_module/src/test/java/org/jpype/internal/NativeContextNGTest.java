@@ -1,4 +1,3 @@
-// --- file: org/jpype/internal/NativeContextNGTest.java ---
 package org.jpype.internal;
 
 import java.lang.reflect.Field;

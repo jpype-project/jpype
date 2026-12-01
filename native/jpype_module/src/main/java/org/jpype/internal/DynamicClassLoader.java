@@ -1,4 +1,3 @@
-// --- file: org/jpype/internal/DynamicClassLoader.java ---
 package org.jpype.internal;
 
 import java.io.BufferedReader;

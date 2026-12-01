@@ -1,4 +1,3 @@
-// --- file: python/collections/PyDequeNGTest.java ---
 package python.collections;
 
 import static org.testng.Assert.*;

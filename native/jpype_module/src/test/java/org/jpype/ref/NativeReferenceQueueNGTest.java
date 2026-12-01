@@ -1,4 +1,3 @@
-// --- file: org/jpype/ref/NativeReferenceQueueNGTest.java ---
 package org.jpype.ref;
 
 import java.lang.reflect.Field;

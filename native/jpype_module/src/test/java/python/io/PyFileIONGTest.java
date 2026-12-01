@@ -1,4 +1,3 @@
-// --- file: python/io/PyFileIONGTest.java ---
 package python.io;
 
 import static org.testng.Assert.*;

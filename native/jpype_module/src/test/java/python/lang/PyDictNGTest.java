@@ -1,4 +1,3 @@
-// --- file: python/lang/PyDictNGTest.java ---
 package python.lang;
 
 import java.util.AbstractMap;

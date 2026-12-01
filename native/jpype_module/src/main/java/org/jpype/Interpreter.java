@@ -1,4 +1,3 @@
-// --- file: org/jpype/Interpreter.java ---
 package org.jpype;
 
 import java.io.InputStream;

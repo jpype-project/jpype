@@ -1,4 +1,3 @@
-// --- file: python/io/PyBytesIONGTest.java ---
 package python.io;
 
 import static org.testng.Assert.*;

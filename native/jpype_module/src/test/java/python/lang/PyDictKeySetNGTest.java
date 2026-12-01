@@ -1,4 +1,3 @@
-// --- file: python/lang/PyDictKeySetNGTest.java ---
 package python.lang;
 
 import java.util.Arrays;

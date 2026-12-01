@@ -1,4 +1,3 @@
-// --- file: org/jpype/pickle/ByteBufferInputStreamNGTest.java ---
 package org.jpype.pickle;
 
 import java.io.IOException;
