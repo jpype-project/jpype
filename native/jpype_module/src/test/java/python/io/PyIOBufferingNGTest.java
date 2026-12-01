@@ -1,3 +1,18 @@
+/*
+ *  Licensed under the Apache License, Version 2.0 (the "License"); you may not
+ *  use this file except in compliance with the License. You may obtain a copy of
+ *  the License at
+ *
+ *  http://www.apache.org/licenses/LICENSE-2.0
+ *
+ *  Unless required by applicable law or agreed to in writing, software
+ *  distributed under the License is distributed on an "AS IS" BASIS, WITHOUT
+ *  WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the
+ *  License for the specific language governing permissions and limitations under
+ *  the License.
+ *
+ *  See NOTICE file for details.
+ */
 package python.io;
 
 import static org.testng.Assert.*;
@@ -15,9 +30,9 @@ import python.lang.PyBytes;
 import python.lang.PyTestHarness;
 
 /**
- * Regression guard for the buffered rewrite of the {@code python.io}
- * adapters: confirms N small Java-side calls collapse
- * into O(N / bufferSize) calls into Python, not O(N) — correctness alone
+ * Guards the buffering in the {@code python.io} adapters: confirms N small
+ * Java-side calls collapse into O(N / bufferSize) calls into Python, not
+ * O(N) - correctness alone
  * (covered by {@link PyIOStreamAdapterNGTest}/{@link PyReaderAdapterNGTest}/
  * {@link PyWriterAdapterNGTest}) wouldn't catch a regression back to 1:1
  * forwarding.

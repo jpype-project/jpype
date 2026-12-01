@@ -39,18 +39,11 @@ import python.exceptions.PyValueError;
  * <p>
  * {@link #makeFixtureViaConcreteRegistration()} exercises the *other*
  * construction: registering the fixture type into {@code _jpype._concrete}
- * the same way every real SPI provider does. Before a fix to
- * {@code JPProxyIndirectDict::getCallable} (native/common/jp_proxy.cpp),
- * that route could never
- * serve {@code $}-methods at all: its dict-miss fallback checked the proxy
- * wrapper's own attributes instead of the wrapped instance, so every
- * {@code $}-method threw {@code NoSuchMethodError}. The fix makes the
- * fallback check the real target instead - safe for every existing
- * {@code .}-mangled dict interface (the mangle-completeness test
- * guarantees their dict lookups always hit, so the fallback never fires
- * for them) while finally letting the SPI construction path serve
- * {@code $}-methods too, same as the explicit {@code JProxy(...)} route
- * always could.
+ * the same way every real SPI provider does. That route goes through
+ * {@code JPProxyIndirectDict::getCallable}, whose dict-miss fallback looks
+ * the attribute up on the wrapped instance. For {@code .}-mangled dict
+ * interfaces the dict lookup always hits (the mangle-completeness test
+ * guarantees it), so the fallback only serves {@code $}-methods.
  *
  * <p>
  * No dispatch dictionary entry is needed either way, since every method on
@@ -85,32 +78,24 @@ public class DispatchFallbackNGTest extends PyTestHarness
             + "_df_fixture = _DFAliceBobCharlieDerik()\n"
             // jpype.JProxy(intf, inst=..., convert=True) is the public,
             // documented "wrap a Python object with the same method names
-            // as the interface" API (jpype/_jproxy.py:186-227). With
-            // dict=None and inst given, it builds a JPProxyIndirectAttr
-            // (native/common/jp_proxy.cpp), whose getCallable does
-            // PyObject_GetAttr directly on the real instance - unlike the
-            // _jpype._concrete/_methods registration route used by real
-            // SPI providers, which always builds a JPProxyIndirectDict
-            // and never falls back to the wrapped object's own attributes
-            // at all (confirmed by first trying that route here and
-            // getting NoSuchMethodError for every $-method).
+            // as the interface" API. With dict=None and inst given, it
+            // builds a JPProxyIndirectAttr, whose getCallable does
+            // PyObject_GetAttr directly on the real instance.
             + "_df_iface_cls = jpype.JClass('python.lang.PyAliceBobCharlieDerik')\n"
             + "_df_py_proxy = jpype.JProxy(_df_iface_cls, inst=_df_fixture, convert=True)\n"
             // Script.eval()'s declared return type is the generic
             // PyObject, and JPPythonType::findJavaConversion always tries
-            // the probe-based pythonConversion before proxyConversion
-            // (native/common/jp_pythontype.cpp:34-41) - pythonConversion
-            // matches *any* object trivially against cls=PyObject, so it
-            // always wins first and proxyConversion (the one that would
+            // the probe-based pythonConversion before proxyConversion.
+            // pythonConversion matches *any* object trivially against
+            // cls=PyObject, so proxyConversion (the one that would
             // recognize _df_py_proxy as an already-built _JProxy and hand
             // back its real interface set) never gets a chance to run.
-            // Forcing the cast with `targetClass @ obj` instead invokes
-            // findJavaConversion with cls = the exact target interface
-            // (PyJPClass_cast, native/python/pyjp_class.cpp:881-905),
-            // which correctly makes pythonConversion miss (the probed
-            // object doesn't structurally match this custom interface)
-            // and lets proxyConversion match instead, producing a real
-            // java.lang.reflect.Proxy that already implements
+            // Forcing the cast with `targetClass @ obj` (PyJPClass_cast)
+            // instead invokes findJavaConversion with cls = the exact
+            // target interface, which makes pythonConversion miss (the
+            // probed object doesn't structurally match this custom
+            // interface) and lets proxyConversion match instead, producing
+            // a real java.lang.reflect.Proxy that already implements
             // PyAliceBobCharlieDerik. That real Java object then crosses
             // eval()'s generic return path by plain identity (no
             // re-wrapping), so the Java-side cast below just works.
@@ -124,11 +109,10 @@ public class DispatchFallbackNGTest extends PyTestHarness
    * directly into {@code _jpype._concrete} (same mechanism
    * {@code jpype._jbridge._installer_register_class} uses for every real
    * SPI provider), then just {@code context.eval()} + cast - no explicit
-   * {@code JProxy(...)} call, no {@code @}-cast dance. Before the
-   * {@code JPProxyIndirectDict::getCallable} fallback fix, this route always threw
-   * {@code NoSuchMethodError} for every {@code $}-method, because the
-   * fallback checked the proxy wrapper's own attributes instead of the
-   * wrapped instance. This method is the regression test for that fix.
+   * {@code JProxy(...)} call, no {@code @}-cast dance. {@code $}-methods
+   * then resolve through the {@code JPProxyIndirectDict::getCallable}
+   * fallback, which must look the attribute up on the wrapped instance
+   * rather than on the proxy wrapper.
    */
   private PyAliceBobCharlieDerik makeFixtureViaConcreteRegistration()
   {
@@ -175,11 +159,10 @@ public class DispatchFallbackNGTest extends PyTestHarness
   }
 
   @Test
-  public void testConcreteRegistrationRouteNowSupportsDollarMethods()
+  public void testConcreteRegistrationRouteSupportsDollarMethods()
   {
-    // Regression test for the JPProxyIndirectDict::getCallable fix: the
-    // exact construction real SPI providers use must now also serve
-    // $-methods, not just the explicit JProxy()+@-cast workaround.
+    // The construction real SPI providers use must serve $-methods too,
+    // not just the explicit JProxy()+@-cast route.
     PyAliceBobCharlieDerik obj = makeFixtureViaConcreteRegistration();
     try
     {
@@ -223,7 +206,7 @@ public class DispatchFallbackNGTest extends PyTestHarness
     PyAliceBobCharlieDerik obj = makeFixture();
 
     // Multi-element call is the case that actually distinguishes a correct
-    // Reflect.Proxy varargs unpack (ProxyInstance.invoke:50-61) from a
+    // Reflect.Proxy varargs unpack (ProxyInstance.invoke) from a
     // regression that re-nests the varargs array as a single tuple
     // argument - a 0- or 1-arg call wouldn't expose that bug.
     PyTuple result = obj.$charlie(1L, 2L, 3L);
@@ -257,8 +240,6 @@ public class DispatchFallbackNGTest extends PyTestHarness
 
   // --- Adversarial edge cases: the fallback path must fail *cleanly* on
   // every one of these, not crash, hang, or silently do the wrong thing.
-  // Exact exception shapes confirmed empirically (an exploratory
-  // catch-Throwable pass) before writing these, not guessed.
 
   @Test(expectedExceptions = PyValueError.class, expectedExceptionsMessageRegExp = "hazel always throws")
   public void testHazelAlwaysThrowsPropagatesRealPythonException()
@@ -274,10 +255,9 @@ public class DispatchFallbackNGTest extends PyTestHarness
   public void testGhostMissingAttributeIsCleanDispatchMiss()
   {
     // No "ghost" attribute exists on the fixture at all - getCallable's
-    // fallback to the real target (the fix under test) must still return
-    // a genuine miss here, not throw natively or crash; the miss should
-    // surface as the normal Java-side NoSuchMethodError, same as it
-    // always has for a totally unimplemented method.
+    // fallback to the real target must still return a genuine miss here,
+    // not throw natively or crash; the miss should surface as the normal
+    // Java-side NoSuchMethodError, as for any unimplemented method.
     makeFixture().$ghost();
   }
 

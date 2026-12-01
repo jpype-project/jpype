@@ -1,3 +1,18 @@
+/*
+ *  Licensed under the Apache License, Version 2.0 (the "License"); you may not
+ *  use this file except in compliance with the License. You may obtain a copy of
+ *  the License at
+ *
+ *  http://www.apache.org/licenses/LICENSE-2.0
+ *
+ *  Unless required by applicable law or agreed to in writing, software
+ *  distributed under the License is distributed on an "AS IS" BASIS, WITHOUT
+ *  WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the
+ *  License for the specific language governing permissions and limitations under
+ *  the License.
+ *
+ *  See NOTICE file for details.
+ */
 package org.jpype;
 
 import static org.testng.Assert.*;
@@ -23,7 +38,7 @@ import java.util.concurrent.atomic.AtomicLong;
  * what the guard itself provides?
  *
  * Parity baseline: jpy's {@code MultiThreadedEvalTestFixture} +
- * {@code jpy_mt_eval_exec_test.py} (~/devel/jpy/src/test/), which spawns
+ * {@code jpy_mt_eval_exec_test.py} (in jpy's {@code src/test}), which spawns
  * {@code NUM_THREADS} Java threads each calling
  * {@code PyObject.executeCode(...)} against one shared globals/locals
  * dict, no external synchronization. {@code NUM_THREADS = 20} here matches
@@ -205,10 +220,10 @@ public class GilConcurrencyParityNGTest extends PyTestHarness
   @Test(timeOut = 120_000, dependsOnMethods = "testConcurrentEvalNoCorruption")
   public void testConcurrentImportIsSafe() throws InterruptedException
   {
-    String moduleName = "study_a_scratch_module_" + System.nanoTime();
+    String moduleName = "gil_parity_import_module_" + System.nanoTime();
     context.exec(
             "import sys, os, tempfile\n"
-            + "_scratch_dir = tempfile.mkdtemp(prefix='study_a_import_')\n"
+            + "_scratch_dir = tempfile.mkdtemp(prefix='gil_parity_import_')\n"
             + "with open(os.path.join(_scratch_dir, '" + moduleName + ".py'), 'w') as _f:\n"
             + "    _f.write('X = 1\\n')\n"
             + "sys.path.insert(0, _scratch_dir)\n"

@@ -1,3 +1,18 @@
+/*
+ *  Licensed under the Apache License, Version 2.0 (the "License"); you may not
+ *  use this file except in compliance with the License. You may obtain a copy of
+ *  the License at
+ *
+ *  http://www.apache.org/licenses/LICENSE-2.0
+ *
+ *  Unless required by applicable law or agreed to in writing, software
+ *  distributed under the License is distributed on an "AS IS" BASIS, WITHOUT
+ *  WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the
+ *  License for the specific language governing permissions and limitations under
+ *  the License.
+ *
+ *  See NOTICE file for details.
+ */
 package python.io;
 
 import java.io.IOException;
@@ -9,13 +24,12 @@ import org.testng.annotations.Test;
 import python.lang.PyTestHarness;
 
 /**
- * Not run as part of the normal suite (excluded by surefire's default
- * {@code *Test.java} pattern, unlike the {@code *NGTest.java} suite). Run
- * explicitly with {@code mvn -o test -Dtest=PyIOBufferingBenchmark
- * -Dpython.executable=python3.10} to see real wall-clock numbers for the
- * buffered rewrite against the pre-buffering
- * baseline (one bridge round trip per single-byte call) on the real
- * reverse bridge, not a Java-only simulation.
+ * Not run as part of the normal suite (its name does not match surefire's
+ * default {@code *Test.java} pattern, unlike the {@code *NGTest.java}
+ * suite). Run explicitly with {@code mvn test -Dtest=PyIOBufferingBenchmark}
+ * to compare wall-clock time of the buffered adapters against an
+ * unbuffered baseline (one bridge round trip per single-byte call) on the
+ * real bridge, not a Java-only simulation.
  */
 public class PyIOBufferingBenchmark extends PyTestHarness
 {
@@ -27,12 +41,10 @@ public class PyIOBufferingBenchmark extends PyTestHarness
   {
     // Both sides go through the identical fill()/extraction path in
     // PyIOInputStream - the only difference is buffer size 1 (a fill, and
-    // therefore a stream.read(n) bridge call, on every single-byte read;
-    // this is exactly what the pre-buffering adapter did) vs the real
-    // default. This isolates the win this rewrite actually claims (fewer
-    // stream.read(n) round trips), rather than conflating it with the
-    // separately-scoped, still-open per-element PyBytes->byte[] extraction
-    // cost, which both sides pay equally.
+    // therefore a stream.read(n) bridge call, on every single-byte read)
+    // vs the real default. This isolates the effect of buffering (fewer
+    // stream.read(n) round trips) from the per-element PyBytes->byte[]
+    // extraction cost, which both sides pay equally.
     PyBytesIO a = IO.using(context).bytesIO(context.bytes(new byte[N]));
     long t0 = System.nanoTime();
     InputStream unbufferedStream = new PyIOInputStream(a, 1);

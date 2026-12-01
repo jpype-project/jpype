@@ -19,14 +19,13 @@ import static org.testng.Assert.*;
 import org.testng.annotations.Test;
 
 /**
- * Verifies the concrete-type registrations added for interfaces that
- * previously had no wiring in {@code _jbridge.py}'s {@code _jpype._concrete}
- * table: a bare Python function/lambda crossing the bridge is recognized as
- * {@link PyFunction}, a {@code filter(...)} object as {@link PyFilter}, and
- * the {@code ...}/{@code NotImplemented} singletons as {@link PyEllipsis}/
- * {@link PyNotImplemented}. Before this wiring, PyJP_probe had nothing to
- * match these Python types against, so they only ever surfaced as plain
- * PyObject.
+ * Verifies the concrete-type registrations in {@code _jbridge.py}'s
+ * {@code _jpype._concrete} table: a bare Python function/lambda crossing the
+ * bridge is recognized as {@link PyFunction}, a {@code filter(...)} object as
+ * {@link PyFilter}, and the {@code ...}/{@code NotImplemented} singletons as
+ * {@link PyEllipsis}/{@link PyNotImplemented}. Without these registrations
+ * the probe has nothing to match these Python types against, so they would
+ * surface as plain PyObject.
  */
 public class PyProtocolRegistrationNGTest extends PyTestHarness
 {

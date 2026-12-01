@@ -34,7 +34,7 @@ import static org.testng.Assert.assertTrue;
  * {@link Launcher#parseVersion} and the fresh-instance getters/
  * {@code isPrepared()}, plus the private {@code checkPath} and
  * {@code findLocalWheel} path-resolution helpers (invoked via reflection,
- * since both are package-private implementation details with no public
+ * since both are private implementation details with no public
  * entry point). The rest of {@code Launcher} (detective-probe subprocess
  * execution, pip self-healing, on-disk cache read/write, native library
  * loading) drives real subprocesses/network/filesystem access as part of

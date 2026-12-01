@@ -1,3 +1,18 @@
+/*
+ *  Licensed under the Apache License, Version 2.0 (the "License"); you may not
+ *  use this file except in compliance with the License. You may obtain a copy of
+ *  the License at
+ *
+ *  http://www.apache.org/licenses/LICENSE-2.0
+ *
+ *  Unless required by applicable law or agreed to in writing, software
+ *  distributed under the License is distributed on an "AS IS" BASIS, WITHOUT
+ *  WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the
+ *  License for the specific language governing permissions and limitations under
+ *  the License.
+ *
+ *  See NOTICE file for details.
+ */
 package python.lang;
 
 import static org.testng.Assert.*;
@@ -176,10 +191,10 @@ public class PyBuiltInNGTest extends PyTestHarness
   }
 
   /**
-   * Isolation harness for function retrieval: four combinations of
-   * {retrieval via getattr vs eval} x {invocation via PyCallable.call() vs
-   * context.call()} against the same plain module-level function, to
-   * determine which axis (retrieval or invocation) is actually broken.
+   * Fixture for function retrieval: four combinations of {retrieval via
+   * getattr vs eval} x {invocation via PyCallable.call() vs context.call()}
+   * against the same plain module-level function, so a failure pinpoints
+   * whether retrieval or invocation is at fault.
    */
   private void fnRetrievalFixture()
   {

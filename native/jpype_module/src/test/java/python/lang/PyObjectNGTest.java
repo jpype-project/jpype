@@ -50,9 +50,6 @@ public class PyObjectNGTest extends PyTestHarness
 
     // 3. Test Duck Typing (Check if it's callable)
     assertTrue(upperFunc instanceof PyCallable, "upper should be callable");
-//
-//    PyObject result = ((PyCallable) upperFunc).call();
-//    assertEquals("HELLO JPYPE", result.toString());
   }
 
   @Test

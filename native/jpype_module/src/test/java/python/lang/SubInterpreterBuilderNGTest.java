@@ -248,10 +248,9 @@ public class SubInterpreterBuilderNGTest extends PyTestHarness
   {
     // These setters are plain field assignments returning `this` for
     // chaining - no native launch needed, so unlike the rest of this class
-    // they don't need startOrSkip()/version gating. Only the OutputStream
-    // overload of setOutput and the wiring inside start() (env-gated, see
-    // testSetOutputCapturesPrint) were previously exercised; this covers
-    // the remaining Writer/Reader/InputStream overloads.
+    // they don't need startOrSkip()/version gating. This covers the
+    // Writer/Reader/InputStream overloads; the OutputStream overload and the
+    // wiring inside start() are covered by testSetOutputCapturesPrint.
     SubInterpreterBuilder builder = new SubInterpreterBuilder();
     assertSame(builder.setOutput(new OutputStreamWriter(new ByteArrayOutputStream())), builder);
     assertSame(builder.setError(new ByteArrayOutputStream()), builder);

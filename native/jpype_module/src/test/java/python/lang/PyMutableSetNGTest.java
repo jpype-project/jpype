@@ -24,16 +24,10 @@ import org.testng.annotations.Test;
  * default method bodies is to structurally probe a real Python
  * {@code collections.abc.MutableSet} through {@code _jpype.pyobject}.
  *
- * This required a native-side fix (see {@code native/python/pyjp_probe.cpp}
- * and {@code pyjp_module.cpp}): the structural probe's fixed protocol-flag
- * pipeline had no {@code mutable_set} slot, so {@code python.lang.PyMutableSet}
- * could never be matched regardless of registration - only
- * {@code python.lang.PyAbstractSet} was reachable via {@code is_set}. Fixed
- * by adding an {@code abc_mutable_set}/{@code is_mutable_set} check
- * (mirroring the existing {@code is_iterable}/{@code is_iterator}
- * more-specific-wins pattern) and a 16th pipeline slot; the Python side
- * (`jpype/_jbridge.py`'s `_jpype._protocol["mutable_set"] = _PyMutableSet`)
- * was already wired and waiting for it.
+ * <p>
+ * The structural probe matches {@code python.lang.PyMutableSet} through its
+ * {@code is_mutable_set} check, which takes precedence over the more general
+ * {@code is_set} check that maps to {@code python.lang.PyAbstractSet}.
  */
 public class PyMutableSetNGTest extends PyTestHarness
 {

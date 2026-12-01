@@ -23,14 +23,12 @@ import static org.testng.Assert.assertEquals;
 import static org.testng.Assert.assertSame;
 
 /**
- * Exercises {@code Script} directly. Most of the class is already covered
+ * Exercises {@code Script} directly. Most of the class is covered
  * indirectly through {@code PyTestHarness}'s own {@code context} field (a
- * single-arg {@code Script}), but the two-arg constructor (explicit
- * globals/locals) and {@code importModule(module, as)} were previously only
- * reachable through subinterpreter tests, which skip on a native library
- * built against Python &lt; 3.12 (see SubInterpreterNGTest). Neither actually
- * requires a subinterpreter - the main interpreter works just as well for
- * exercising this class's own logic.
+ * single-arg {@code Script}); this covers the two-arg constructor (explicit
+ * globals/locals) and {@code importModule(module, as)} on the main
+ * interpreter, so they are tested even where subinterpreter tests skip
+ * (native library built against Python &lt; 3.12).
  */
 public class ScriptNGTest extends PyTestHarness
 {

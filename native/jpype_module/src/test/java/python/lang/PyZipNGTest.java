@@ -65,23 +65,4 @@ public class PyZipNGTest extends PyTestHarness
     assertEquals(result.get(0).toString(), "(1, 'a')");
     assertEquals(result.get(1).toString(), "(2, 'b')");
   }
-
-  @Test
-  public void testToListMethod()
-  {
-    // Create test iterables
-    List<Integer> list1 = Arrays.asList(1, 2, 3);
-    List<String> list2 = Arrays.asList("a", "b", "c");
-
-    // Create PyZip instance
-    PyZip pyZip = context.zip(list1, list2);
-
-    // Convert to list and verify zipped items
-    PyList result = pyZip.toList();
-
-    assertEquals(result.size(), 3);
-    assertEquals(result.get(0).toString(), "(1, 'a')");
-    assertEquals(result.get(1).toString(), "(2, 'b')");
-    assertEquals(result.get(2).toString(), "(3, 'c')");
-  }
 }

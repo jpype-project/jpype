@@ -198,23 +198,16 @@ public class SubInterpreterNGTest extends PyTestHarness
   @Test(timeOut = 15000)
   public void testConcurrentThreadDoesNotBlockAfterSubEval() throws InterruptedException
   {
-    // isGilHeld() is known to report a spurious "still held" after
-    // subinterpreter eval calls (see jpype-subinterpreter-difficulty
-    // memory). This test distinguishes a real leak from a diagnostic false
-    // positive directly: if the GIL were genuinely still held by this
-    // thread, a *different* OS thread trying to acquire it for the main
-    // interpreter (GIL is process-wide/shared in this subinterpreter model)
-    // would block until this thread released it - i.e. it would still be
-    // alive after the join timeout below. If it's just stale
-    // PyGILState_Check() bookkeeping, the other thread proceeds immediately
-    // regardless of what isGilHeld() reports here.
+    // isGilHeld() only inspects this thread's view of the GIL. This checks
+    // the effect directly: after a subinterpreter eval, a different OS
+    // thread must be able to acquire the GIL for the main interpreter. If
+    // this thread still held it, the other thread would block and still be
+    // alive after the join timeout below.
     SubInterpreter sub = startOrSkip();
     try
     {
       Script script = new Script(sub);
       assertEquals(script.eval("1 + 1").toString(), "2");
-      // Intentionally not asserting on isGilHeld() here - it may or may not
-      // spuriously report true; that's the exact claim under test below.
 
       AtomicReference<String> result = new AtomicReference<>();
       AtomicReference<Throwable> failure = new AtomicReference<>();
@@ -233,8 +226,7 @@ public class SubInterpreterNGTest extends PyTestHarness
 
       assertFalse(other.isAlive(),
               "Second thread is still blocked 5s after starting a main-interpreter "
-              + "eval right after a subinterpreter eval - the GIL really is held "
-              + "elsewhere; isGilHeld() was NOT a false positive.");
+              + "eval right after a subinterpreter eval - the GIL is still held.");
       assertNull(failure.get(), "Second thread failed: " + failure.get());
       assertEquals(result.get(), "42");
     } finally

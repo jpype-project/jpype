@@ -27,11 +27,10 @@ import static org.testng.Assert.fail;
 
 /**
  * Exercises {@code TypeManager}'s class-creation/reflection bookkeeping
- * entirely off the native bridge, using {@link TypeFactoryHarness} - a
- * fake {@code TypeFactory} built for exactly this purpose (see its own
- * Javadoc). {@code new TypeManager(null, ...)} is TypeManager's
- * own documented unit-testing constructor path (see its Javadoc: "This is
- * used in unittesting, but it avoids all methods that call context").
+ * entirely off the native bridge, using {@link TypeFactoryHarness}, a fake
+ * {@code TypeFactory}. Constructing {@code TypeManager} with a null context
+ * is supported for unit testing; it avoids all methods that call into the
+ * context.
  */
 public class TypeManagerNGTest
 {
