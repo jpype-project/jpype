@@ -19,8 +19,9 @@
 # a candidate line's target is added.
 #
 # Usage: ./leak_coverage.sh [venv_dir]
-#   venv_dir defaults to /tmp/jpype-leak-coverage-venv (disposable, per
-#   CLAUDE.md -- never run this against a real/persistent environment).
+#   venv_dir defaults to /tmp/jpype-leak-coverage-venv (disposable:
+#   it builds and installs there, so never point it at a real/persistent
+#   environment).
 set -e
 
 VENV="${1:-/tmp/jpype-leak-coverage-venv}"

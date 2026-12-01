@@ -35,8 +35,9 @@
 #      needed here, unlike the Java side.
 #
 # Usage: ./coverage.sh [venv_dir]
-#   venv_dir defaults to /tmp/jpype-coverage-venv (disposable, per
-#   CLAUDE.md -- never run this against a real/persistent environment).
+#   venv_dir defaults to /tmp/jpype-coverage-venv (disposable:
+#   it builds and installs there, so never point it at a real/persistent
+#   environment).
 
 set -e
 
