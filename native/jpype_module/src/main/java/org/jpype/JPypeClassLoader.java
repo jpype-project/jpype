@@ -273,13 +273,19 @@ public class JPypeClassLoader extends URLClassLoader
     // add to the search tree
     super.addURL(url);
 
+    // Only a local file can be scanned.  Any other scheme (http, jar, ...)
+    // has no FileSystemProvider to resolve it, so Paths.get would throw.
+    if (!"file".equals(url.getProtocol()))
+      return;
+
     // See if it is a path
     Path path;
     try
     {
       path = Paths.get(url.toURI());
-    } catch (URISyntaxException ex)
+    } catch (URISyntaxException | IllegalArgumentException ex)
     {
+      // e.g. a file URL with an authority (file://host/x) or a query
       return;
     }
 
