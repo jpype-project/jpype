@@ -97,6 +97,23 @@ class ProxyTestCase(common.JPypeTestCase):
         al.add(runner)
         self.assertIs(al.get(0), runner)
 
+    def testJImplementsPreservesMetadata(self):
+        @JImplements(java.lang.Runnable)
+        class MyRun(object):
+            """My documented runnable."""
+            @JOverride
+            def run(self):
+                """Run docs."""
+                pass
+
+        self.assertEqual(MyRun.__doc__, "My documented runnable.")
+        self.assertEqual(MyRun.__name__, "MyRun")
+        self.assertEqual(MyRun.__qualname__.split(".")[-1], "MyRun")
+        self.assertEqual(MyRun.__module__, __name__)
+        self.assertEqual(MyRun.run.__name__, "run")
+        self.assertEqual(MyRun.run.__doc__, "Run docs.")
+        self.assertEqual(MyRun.run.__qualname__.split(".")[-1], "run")
+
     def testProxyLeak(self):
 
         @JImplements(java.lang.Runnable)
@@ -113,6 +130,43 @@ class ProxyTestCase(common.JPypeTestCase):
             self.assertIs(al.get(0), runner)
         final = sys.getrefcount(runner)
         self.assertEqual(initial, final)
+
+    @common.requireInstrumentation
+    def testProxyCreationFaultDoesNotLeak(self):
+        # Regression test for a Py_INCREF(m_Instance) in JPProxy::getProxy()
+        # (native/common/jp_proxy.cpp) with no exception-safety: the incref
+        # models a reference that's supposed to be released by
+        # releaseProxyPython(), but that release only ever fires via the
+        # Java-side phantom-ref callback on m_Ref -- which never gets
+        # created if java.lang.reflect.Proxy.newInstance() (or the
+        # subsequent NewWeakGlobalRef) throws. Before the fix, any
+        # exception there permanently leaked one reference to the proxy
+        # instance.
+        @JImplements(java.lang.Runnable)
+        class MyRun(object):
+            @JOverride
+            def run(self):
+                pass
+
+        runner = MyRun()
+        al = JClass('java.util.ArrayList')()
+        initial = sys.getrefcount(runner)
+
+        # runner has never been passed to Java before, so this is its
+        # first getProxy() call -- fault the very next JNI object-method
+        # call, which lands on Proxy.newInstance() inside getProxy().
+        _jpype.fault("JPJavaFrame::CallObjectMethodA")
+        with self.assertRaisesRegex(SystemError, "fault"):
+            al.add(runner)
+
+        final = sys.getrefcount(runner)
+        self.assertEqual(initial, final)
+
+        # The proxy must still be usable normally afterward (this is not
+        # testing the fault-handling itself, just that the leak, not the
+        # feature, was what got fixed).
+        al.add(runner)
+        self.assertIs(al.get(0), runner)
 
     def testProxyDeclFail1(self):
         itf1 = self.package.TestInterface1
@@ -147,6 +201,21 @@ class ProxyTestCase(common.JPypeTestCase):
 
         obj = itf1@MyImpl()
         self.assertEqual(obj.testDefault(), 1234)
+
+    def testDefaultArg(self):
+        # A default method that isn't overridden but takes an argument
+        # must still fall through to the interface's default
+        # implementation correctly. See #1256.
+        itf1 = self.package.TestInterface1
+
+        @JImplements(itf1)
+        class MyImpl(object):
+            @JOverride
+            def testMethod1(self):
+                pass
+
+        obj = itf1@MyImpl()
+        self.assertEqual(obj.testDefaultArg(41), 42)
 
     def testDefault2(self):
         itf1 = self.package.TestInterface1
@@ -493,6 +562,20 @@ class ProxyTestCase(common.JPypeTestCase):
         self.assertIsInstance(s.toString(), java.lang.String)
         self.assertIsInstance(s.hashCode(), int)
 
+    def testToStringUsesStr(self):
+        # Without a toString method, Java's toString() calls the
+        # instance's __str__.
+        @JImplements("java.util.function.DoubleUnaryOperator")
+        class R(object):
+            @JOverride
+            def applyAsDouble(self, d):
+                return d
+
+            def __str__(self):
+                return "R-str"
+        s = JObject(R(), "java.util.function.DoubleUnaryOperator")
+        self.assertEqual(s.toString(), "R-str")
+
     def testDeferredCheckingFailure(self):
         @JImplements("java.lang.Runnable", deferred=True)
         class MyImpl(object):
@@ -537,6 +620,53 @@ class ProxyTestCase(common.JPypeTestCase):
         js = JObject(lambda x: 2 * x, "java.util.function.DoubleUnaryOperator")
         self.assertEqual(js.applyAsDouble(1), 2.0)
 
+    @common.requireInstrumentation
+    def testFunctionalConversionFaultDoesNotLeak(self):
+        # Regression test for JPConversionFunctional::convert()
+        # (native/common/jp_functional.cpp): converting a plain Python
+        # callable into a Java functional interface builds a fresh
+        # PyJPProxy "self" by hand (tp_alloc, not going through
+        # PyJPProxy_new), and the JPProxyFunctional constructor plus
+        # getProxy() both do real JNI work that can throw. A manual
+        # Py_INCREF/Py_DECREF-with-try/catch version of this leaked self
+        # (and its incref'd target/dispatch refs) permanently on any
+        # exception there -- fixed by wrapping self in this codebase's
+        # own JPPyObject RAII instead of hand-rolling the equivalent.
+        #
+        # The successful path releases its extra references
+        # asynchronously (the usual NativeReferenceQueue phantom-ref
+        # cleanup, same as every other proxy in this file), not
+        # immediately on del -- so this settles Python and Java GC before
+        # comparing refcounts, same technique the leak-sweep
+        # investigations elsewhere in this codebase use, rather than
+        # checking immediately after the call.
+        import gc
+        import time
+
+        def settle():
+            gc.collect()
+            runtime.gc()
+            time.sleep(1.0)
+            runtime.gc()
+            gc.collect()
+
+        def f(x):
+            return 2 * x
+
+        runtime = java.lang.Runtime.getRuntime()
+
+        initial = sys.getrefcount(f)
+        _jpype.fault("JPJavaFrame::CallObjectMethodA")
+        with self.assertRaisesRegex(SystemError, "fault"):
+            JObject(f, "java.util.function.DoubleUnaryOperator")
+        settle()
+        final = sys.getrefcount(f)
+        self.assertEqual(initial, final)
+
+        # Still usable normally afterward.
+        js = JObject(f, "java.util.function.DoubleUnaryOperator")
+        self.assertEqual(js.applyAsDouble(1), 2.0)
+
     def testBadImplements(self):
         with self.assertRaises(TypeError):
             @JImplements("java.lang.Runnable")
@@ -545,6 +675,22 @@ class ProxyTestCase(common.JPypeTestCase):
                 def run(self):
                     pass
 
+    def testInitCalledOnce(self):
+        for deferred in (False, True):
+            calls = []
+
+            @JImplements("java.lang.Runnable", deferred=deferred)
+            class R:
+                def __init__(self, x, y=None):
+                    calls.append((x, y))
+
+                @JOverride
+                def run(self):
+                    pass
+
+            R(1, y=2)
+            self.assertEqual(calls, [(1, 2)], "deferred=%s" % deferred)
+
     def testInternal(self):
         with self.assertRaises(TypeError):
             _jpype._JProxy(None, None, None)
@@ -552,6 +698,37 @@ class ProxyTestCase(common.JPypeTestCase):
             _jpype._JProxy(None, None, [])
         with self.assertRaises(TypeError):
             _jpype._JProxy(None, None, [type])
+
+    def testInternalHashCodeOfUnhashableTarget(self):
+        # The hash error must surface as the original TypeError, not a
+        # SystemError from returning a result with an exception set.
+        proxy = _jpype._JProxy([], None, [JClass("java.lang.Runnable")])
+        with self.assertRaises(TypeError):
+            proxy.hashCode()
+
+    # Free-threaded runs (pytest-run-parallel): this counts process-wide gc
+    # objects, so once common.threadUnsafe is available on master, decorate
+    # this test with it.
+    def testInternalArgumentErrorsDoNotLeak(self):
+        import gc
+        gc.collect()
+        # Hold strong references to proxies left over from earlier tests.
+        # Their lifetime is otherwise tied to the Java side, which may
+        # release them while the loop runs and make the count drop; pinned
+        # here, the count can only change by what the loop itself leaks.
+        before = [o for o in gc.get_objects() if type(o) is _jpype._JProxy]
+        try:
+            for _ in range(100):
+                for bad in [(None, None, 5), (None, None, []),
+                            (None, None, [1]), ()]:
+                    with self.assertRaises(TypeError):
+                        _jpype._JProxy(*bad)
+            gc.collect()
+            after = sum(1 for o in gc.get_objects()
+                        if type(o) is _jpype._JProxy)
+            self.assertEqual(len(before), after)
+        finally:
+            del before
 
 
 @subrun.TestCase(individual=True)
@@ -605,4 +782,19 @@ class TestProxyDefinitionWithoutJVM(common.JPypeTestCase):
 
         startJVM()
         assert isinstance(MyImpl(), MyImpl)
-    
+
+    def testDeferredPreservesMetadata(self):
+        @JImplements("java.lang.Runnable", deferred=True)
+        class MyImpl(object):
+            """My deferred runnable."""
+            @JOverride
+            def run(self):
+                """Run docs."""
+                pass
+
+        self.assertEqual(MyImpl.__doc__, "My deferred runnable.")
+        self.assertEqual(MyImpl.__name__, "MyImpl")
+        self.assertEqual(MyImpl.__module__, __name__)
+        self.assertEqual(MyImpl.run.__name__, "run")
+        self.assertEqual(MyImpl.run.__doc__, "Run docs.")
+        self.assertEqual(MyImpl.run.__qualname__.split(".")[-1], "run")

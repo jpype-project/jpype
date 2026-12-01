@@ -21,9 +21,16 @@ import common
 from jpype.types import *
 
 
+def _Character():
+    # A plain JClass lookup, deferred until actually called (this module
+    # is imported at pytest collection time, before the jvm_session
+    # fixture starts the JVM - see conftest.py, so a module-level lookup
+    # or a `jpype.java.lang.Character` reference evaluated too early would
+    # fail on desktop). Works the same way on both platforms.
+    return jpype.JClass('java.lang.Character')
+
+
 class JChar2TestCase(common.JPypeTestCase):
-    def setUp(self):
-        common.JPypeTestCase.setUp(self)
 
     def testCharRange(self):
         self.assertEqual(ord(str(jpype.JChar(65))), 65)
@@ -90,7 +97,8 @@ class JChar2TestCase(common.JPypeTestCase):
             # Special case no fault is allowed
             memoryview(ja[0:3])
         f()
-        ja = JArray(JChar)(5)  # lgtm [py/similar-function]
+        # codeql[py/similar-function]
+        ja = JArray(JChar)(5)
         _jpype.fault("JPCharType::setArrayRange")
         with self.assertRaisesRegex(SystemError, "fault"):
             ja[1:3] = [0, 0]
@@ -203,7 +211,7 @@ class JCharTestCase(common.JPypeTestCase):
     def testPass(self):
         fixture = jpype.JClass('jpype.common.Fixture')()
         self.assertEqual(type(fixture.callChar(self.nc)), JChar)
-        self.assertEqual(type(fixture.callObject(self.nc)), jpype.java.lang.Character)
+        self.assertEqual(type(fixture.callObject(self.nc)), _Character())
 
     def check(self, u, v0, v1, v2):
         self.assertEqual(v1, u)
@@ -241,7 +249,7 @@ class JCharTestCase(common.JPypeTestCase):
 class JCharBoxedTestCase(common.JPypeTestCase):
     def setUp(self):
         common.JPypeTestCase.setUp(self)
-        self.nc = jpype.java.lang.Character('B')
+        self.nc = _Character()('B')
 
     def testStr(self):
         self.assertEqual(type(str(self.nc)), str)
@@ -365,7 +373,7 @@ class JCharBoxedTestCase(common.JPypeTestCase):
 class JCharBoxedNullTestCase(common.JPypeTestCase):
     def setUp(self):
         common.JPypeTestCase.setUp(self)
-        self.nc = jpype.JObject(None, jpype.java.lang.Character)
+        self.nc = jpype.JObject(None, _Character())
 
     def testStr(self):
         self.assertEqual(type(str(self.nc)), str)
@@ -491,3 +499,55 @@ class JCharTestCase_2(common.JPypeTestCase):
         self.assertEqual(1 & JChar("x"), 0)
         self.assertEqual(JChar("x") | 1, 121)
         self.assertEqual(1 | JChar("x"), 121)
+
+    def testArithmeticWithNonCharJavaOperand(self):
+        Integer = jpype.JClass("java.lang.Integer")
+        # The other operand must not be read as a char just because it is a
+        # Java value.
+        c = JChar('a')
+        self.assertEqual(c + Integer(7), 104)
+        self.assertEqual(Integer(7) + c, 104)
+        self.assertEqual(c * JDouble(2.0), 194.0)
+        self.assertEqual(c - JInt(7), 90)
+        self.assertEqual(c & JInt(0x0f), 1)
+        for op in (lambda a, b: a + b, lambda a, b: b + a,
+                   lambda a, b: a - b, lambda a, b: a * b):
+            with self.assertRaises(TypeError):
+                op(c, JString('xyz'))
+        self.assertEqual(c + JChar('b'), 97 + 98)
+
+    def testReflectedArithmeticWithNonCharJavaOperand(self):
+        # A non-char Java value on the left takes apply()'s reflected branch.
+        Integer = jpype.JClass("java.lang.Integer")
+        c = JChar('a')
+        self.assertEqual(JInt(100) - c, 3)
+        self.assertEqual(JDouble(2.0) * c, 194.0)
+        self.assertEqual(Integer(7) & c, 1)
+        self.assertEqual(Integer(7) | c, 103)
+
+    def testBoxedCharWithNonCharJavaOperand(self):
+        Character = jpype.JClass("java.lang.Character")
+        Integer = jpype.JClass("java.lang.Integer")
+        bc = Character('a')
+        self.assertEqual(bc + Integer(7), 104)
+        self.assertEqual(Integer(7) + bc, 104)
+        self.assertEqual(bc - JInt(7), 90)
+        self.assertEqual(JInt(100) - bc, 3)
+
+    def testNullNonCharJavaOperand(self):
+        # A null Java number must raise, not be treated as 0.
+        c = JChar('a')
+        nulls = [jpype.JObject(None, jpype.JClass(name)) for name in (
+            "java.lang.Integer", "java.lang.Long", "java.lang.Double",
+            "java.lang.Boolean")]
+        ops = (lambda a, b: a + b, lambda a, b: a - b, lambda a, b: a * b,
+               lambda a, b: a // b, divmod, lambda a, b: a & b,
+               lambda a, b: a | b, lambda a, b: a ^ b,
+               lambda a, b: a << b, lambda a, b: a >> b)
+        for null in nulls:
+            for op in ops:
+                with self.subTest(null=type(null).__name__, op=op):
+                    with self.assertRaises(TypeError):
+                        op(c, null)
+                    with self.assertRaises(TypeError):
+                        op(null, c)

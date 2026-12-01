@@ -15,6 +15,7 @@
 **************************************************************************** */
 package org.jpype.pkg;
 
+import java.io.EOFException;
 import java.io.IOException;
 import java.io.InputStream;
 import java.lang.reflect.Modifier;
@@ -78,7 +79,18 @@ public class JPypePackage
   {
     // We can't use the url contents as the contents may be incomplete due
     // to bugs in the JVM classloaders.  Instead we will have to probe.
-    String basename = pkg + "." + JPypeKeywords.unwrap(name);
+    // A Python keyword is shown with a trailing underscore (pass -> pass_),
+    // so try the unmangled name first.  The name as written is also tried
+    // because a class may genuinely be called pass_.
+    String unwrapped = JPypeKeywords.unwrap(name);
+    Object found = probe(pkg + "." + unwrapped);
+    if (found == null && !unwrapped.equals(name))
+      found = probe(pkg + "." + name);
+    return found;
+  }
+
+  private static Object probe(String basename)
+  {
     ClassLoader cl = JPypeContext.getInstance().getClassLoader();
     try
     {
@@ -89,7 +101,7 @@ public class JPypePackage
       }
 
       // Else probe for a class.
-      Class<?> cls = Class.forName(basename, false, JPypeContext.getInstance().getClassLoader());
+      Class<?> cls = Class.forName(basename, false, cl);
       if (Modifier.isPublic(cls.getModifiers()))
         return Class.forName(basename, true, cl);
     } catch (ClassNotFoundException ex)
@@ -134,6 +146,55 @@ public class JPypePackage
   }
 
   /**
+   * Read exactly buf.length bytes from is, looping over short reads.
+   *
+   * InputStream.read(byte[]) is allowed by contract to return fewer bytes
+   * than requested even before EOF; ignoring that would silently desync
+   * the constant-pool walk below on any stream that does.
+   *
+   * @throws EOFException if the stream ends before buf is filled.
+   */
+  private static void readFully(InputStream is, byte[] buf) throws IOException
+  {
+    int off = 0;
+    while (off < buf.length)
+    {
+      int n = is.read(buf, off, buf.length - off);
+      if (n < 0)
+        throw new EOFException("Unexpected end of class file");
+      off += n;
+    }
+  }
+
+  /**
+   * Skip exactly n bytes from is, looping over short skips.
+   *
+   * InputStream.skip(long) is allowed by contract to skip fewer bytes than
+   * requested for reasons other than EOF; a skip() that makes no progress
+   * falls back to reading (and discarding) a single byte to tell a stalled
+   * stream apart from one that is genuinely at EOF.
+   *
+   * @throws EOFException if the stream ends before n bytes are skipped.
+   */
+  private static void skipFully(InputStream is, long n) throws IOException
+  {
+    long remaining = n;
+    while (remaining > 0)
+    {
+      long skipped = is.skip(remaining);
+      if (skipped <= 0)
+      {
+        if (is.read() < 0)
+          throw new EOFException("Unexpected end of class file");
+        remaining--;
+      } else
+      {
+        remaining -= skipped;
+      }
+    }
+  }
+
+  /**
    * Determine if a class is public.
    *
    * This checks if a class file contains a public class. When importing classes
@@ -161,19 +222,20 @@ public class JPypePackage
 
       // Check the magic
       ByteBuffer header = ByteBuffer.allocate(4 + 2 + 2 + 2);
-      is.read(header.array());
+      readFully(is, header.array());
       ((Buffer) header).rewind();
       int magic = header.getInt();
       if (magic != (int) 0xcafebabe)
         return false;
       header.getShort(); // skip major
       header.getShort(); // skip minor
-      short cpitems = header.getShort(); // get the number of items
+      // The count and the UTF8 lengths below are unsigned 16 bit values.
+      int cpitems = header.getShort() & 0xffff; // get the number of items
 
       // Traverse the cp pool
       for (int i = 0; i < cpitems - 1; ++i)
       {
-        is.read(buffer3.array());
+        readFully(is, buffer3.array());
         ((Buffer) buffer3).rewind();
         byte type = buffer3.get(); // First byte is the type
 
@@ -181,7 +243,7 @@ public class JPypePackage
         switch (type)
         {
           case 1:  // Strings are variable length
-            is.skip(buffer3.getShort());
+            skipFully(is, buffer3.getShort() & 0xffff);
             break;
           case 7:
           case 8:
@@ -190,7 +252,7 @@ public class JPypePackage
           case 20:
             break;
           case 15:
-            is.skip(1);
+            skipFully(is, 1);
             break;
           case 3:
           case 4:
@@ -200,11 +262,11 @@ public class JPypePackage
           case 12:
           case 17:
           case 18:
-            is.skip(2);
+            skipFully(is, 2);
             break;
           case 5:
           case 6:
-            is.skip(6); // double and long are special as they are double entries
+            skipFully(is, 6); // double and long are special as they are double entries
             i++; // long and double take two slots
             break;
           default:
@@ -213,7 +275,7 @@ public class JPypePackage
       }
 
       // Get the flags
-      is.read(buffer3.array());
+      readFully(is, buffer3.array());
       ((Buffer) buffer3).rewind();
       short flags = buffer3.getShort();
       return (flags & 1) == 1; // it is public if bit zero is set

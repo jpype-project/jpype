@@ -70,7 +70,7 @@ import org.jpype.ref.JPypeReferenceQueue;
 public class JPypeContext
 {
 
-  public final String VERSION = "1.7.2.dev0";
+  public final String VERSION = "1.8.2.dev0";
 
   private static final JPypeContext INSTANCE = new JPypeContext();
   // This is the C++ portion of the context.
@@ -556,7 +556,8 @@ public class JPypeContext
     if (trace == null || enclosing == null)
       return toFrames(trace);
     StackTraceElement[] te = enclosing.getStackTrace();
-    if (te == null)
+    // An enclosing trace can be empty if it was cleared or never filled in.
+    if (te == null || te.length == 0)
       return toFrames(trace);
     for (int i = 0; i < trace.length; ++i)
     {
@@ -604,29 +605,4 @@ public class JPypeContext
     }
   }
 
-  private static long getTotalMemory()
-  {
-    return Runtime.getRuntime().totalMemory();
-  }
-
-  private static long getFreeMemory()
-  {
-    return Runtime.getRuntime().freeMemory();
-  }
-
-  private static long getMaxMemory()
-  {
-    return Runtime.getRuntime().maxMemory();
-  }
-
-  private static long getUsedMemory()
-  {
-    return Runtime.getRuntime().totalMemory() - Runtime.getRuntime().freeMemory();
-  }
-
-  private static long getHeapMemory()
-  {
-    java.lang.management.MemoryMXBean memoryBean = java.lang.management.ManagementFactory.getMemoryMXBean();
-    return memoryBean.getHeapMemoryUsage().getUsed();
-  }
 }

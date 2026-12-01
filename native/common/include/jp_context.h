@@ -149,6 +149,7 @@ public:
 	 * It cannot fail even if the JVM is no longer operating.
 	 */
 	void ReleaseGlobalRef(jobject obj);
+	void ReleaseWeakGlobalRef(jweak obj);
 
 	// JPype services
 
@@ -202,6 +203,7 @@ private:
 
 	jint(JNICALL * CreateJVM_Method)(JavaVM **pvm, void **penv, void *args){};
 	jint(JNICALL * GetCreatedJVMs_Method)(JavaVM **pvm, jsize size, jsize * nVms){};
+	jint(JNICALL * GetDefaultJavaVMInitArgs_Method)(void *args){};
 
 private:
 
@@ -217,6 +219,10 @@ private:
 public:
 	JPClassRef m_ContextClass;
 	JPClassRef m_RuntimeException;
+	// java.lang.reflect.Proxy - NOT org.jpype.proxy.JPypeProxy (that one's
+	// the unrelated, pre-existing m_ProxyClass below, JPype's own
+	// Python-callback proxy factory).
+	JPClassRef m_ReflectProxyClass;
 
 private:
 	JPClassRef m_Array;

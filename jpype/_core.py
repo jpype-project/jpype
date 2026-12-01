@@ -42,12 +42,29 @@ __all__ = [
     'isJVMStarted', 'startJVM', 'shutdownJVM',
     'getDefaultJVMPath', 'getJVMVersion', 'isThreadAttachedToJVM', 'attachThreadToJVM',
     'detachThreadFromJVM', 'synchronized',
-    'JVMNotFoundException', 'JVMNotSupportedException', 'JVMNotRunning'
+    'JVMNotFoundException', 'JVMNotSupportedException', 'JVMNotRunning',
+    'JPypeDeprecationWarning'
 ]
 
 
 class JVMNotRunning(RuntimeError):
     pass
+
+
+class JPypeDeprecationWarning(FutureWarning):
+    """ Warns about a JPype feature that will be removed or will change.
+
+    It derives from ``FutureWarning`` rather than ``DeprecationWarning``, so
+    Python shows it by default, also when JPype is called from inside a
+    library.  The default filter ``ignore::DeprecationWarning`` would hide a
+    ``DeprecationWarning`` subclass.
+
+    It is caught by ``pytest.deprecated_call()`` and by filters on
+    ``FutureWarning``.  To silence only JPype's deprecations::
+
+        import warnings
+        warnings.filterwarnings("ignore", category=jpype.JPypeDeprecationWarning)
+    """
 
 def _register_jedi():
     # Activate jedi tab completion
@@ -83,13 +100,13 @@ if typing.TYPE_CHECKING:
 def deprecated(*args):
     """ Marks a function a deprecated when used as decorator.
 
-    Be sure to start python with -Wd to see warnings.
+    The first call warns with :class:`JPypeDeprecationWarning`.
     """
     def func2(*args, **kwargs):
         import warnings
         if not func2._warned:
             warnings.warn(func2._warning % (func2._real.__module__, func2._real.__name__),
-                          category=DeprecationWarning, stacklevel=2)
+                          category=JPypeDeprecationWarning, stacklevel=2)
         func2._warned = True
         return func2._real(*args, **kwargs)
 
@@ -379,7 +396,7 @@ def startJVM(
             try:
                 locale.setlocale(i, j)
             except locale.Error:
-                pass
+                pass  # best-effort restore; a category we can't restore isn't fatal
 
         if minimum_version is not None:
             version = _jpype.JClass("java.lang.System").getProperty("java.version")
@@ -400,6 +417,12 @@ def startJVM(
                 raise RuntimeError(
                     f"{jvmpath} is older than required Java version{version}") from ex
         raise
+
+    # Under PEP 810 global lazy imports (python -X lazy_imports=all) a bare
+    # "import jpype.imports" is deferred until the name is used, so the Java
+    # import hook would never be installed.  Load it now if it was requested.
+    if "jpype.imports" in getattr(sys, "lazy_modules", ()):
+        from . import imports  # noqa: F401
 
 
 def initializeResources():
@@ -515,10 +538,14 @@ def _JTerminate():
         if jpype.config.onexit:
             _jpype.shutdown(jpype.config.destroy_jvm, False)
     except RuntimeError:
-        pass
+        pass  # we are exiting anyway, nothing to do about a shutdown failure here
 
 
-atexit.register(_JTerminate)
+# Android has no shutdownJVM()/_jpype.shutdown at all (DVM can't be
+# stopped mid-process, see doc/android.rst) - only register this hook where
+# there's something for it to call.
+if hasattr(_jpype, 'shutdown'):
+    atexit.register(_JTerminate)
 
 
 @deprecated("java.lang.Thread.isAttached")
@@ -623,3 +650,4 @@ class _JRuntime(object):
 
 
 _jpype.JVMNotRunning = JVMNotRunning
+_jpype.JPypeDeprecationWarning = JPypeDeprecationWarning

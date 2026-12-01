@@ -74,6 +74,7 @@ PyObject* _JChar = nullptr;
 PyObject* _JObject = nullptr;
 PyObject* _JInterface = nullptr;
 PyObject* _JException = nullptr;
+PyObject* _JDeprecationWarning = nullptr;
 PyObject* _JClassPre = nullptr;
 PyObject* _JClassPost = nullptr;
 PyObject* _JClassDoc = nullptr;
@@ -112,6 +113,9 @@ void PyJPModule_loadResources(PyObject* module)
 		_JException = PyObject_GetAttrString(module, "JException");
 		JP_PY_CHECK();
 		Py_INCREF(_JException);
+		_JDeprecationWarning = PyObject_GetAttrString(module, "JPypeDeprecationWarning");
+		JP_PY_CHECK();
+		Py_INCREF(_JDeprecationWarning);
 		_JClassPre = PyObject_GetAttrString(module, "_jclassPre");
 		JP_PY_CHECK();
 		Py_INCREF(_JClassPre);
@@ -123,6 +127,7 @@ void PyJPModule_loadResources(PyObject* module)
 		JP_PY_CHECK();
 		Py_INCREF(_JClassDoc);
 		_JMethodDoc = PyObject_GetAttrString(module, "getMethodDoc");
+		JP_PY_CHECK();
 		Py_INCREF(_JMethodDoc);
 		_JMethodAnnotations = PyObject_GetAttrString(module, "getMethodAnnotations");
 		JP_PY_CHECK();
@@ -271,9 +276,12 @@ int PyJP_IsInstanceSingle(PyObject* obj, PyTypeObject* type)
 	return PyJP_IsSubClassSingle(type, Py_TYPE(obj));
 }
 
-#ifndef ANDROID
+// Declared unconditionally so it is visible to PyJPModule_bootstrap()
+// below (#ifdef ANDROID), which is compiled outside this #ifndef ANDROID
+// block; the definition is supplied by the Android host bootstrap code.
 extern JNIEnv *Android_JNI_GetEnv();
 
+#ifndef ANDROID
 static string jarTmpPath;
 static PyObject* PyJPModule_startup(PyObject* module, PyObject* pyargs)
 {
@@ -772,12 +780,14 @@ static PyObject* PyJPModule_fault(PyObject *module, PyObject *args)
 
 static PyObject *PyJPModule_bootstrap(PyObject *module)
 {
+	JP_PY_TRY("PyJPModule_bootstrap");
 	// After all the internals are created we can connect the API with the internal module
 	JNIEnv * env = Android_JNI_GetEnv();
 	JPContext_global->attachJVM(env);
 	PyJPModule_installGC(module);
 	PyJPModule_loadResources(module);
 	Py_RETURN_NONE;
+	JP_PY_CATCH(nullptr);
 }
 #endif
 
@@ -788,7 +798,6 @@ static PyMethodDef moduleMethods[] = {
 	{"bootstrap", (PyCFunction) PyJPModule_bootstrap, METH_NOARGS, ""},
 #else
 	{"startup", (PyCFunction) PyJPModule_startup, METH_VARARGS, ""},
-	//	{"attach", (PyCFunction) (&PyJPModule_attach), METH_VARARGS, ""},
 	{"shutdown", (PyCFunction) PyJPModule_shutdown, METH_VARARGS, ""},
 #endif
 	{"_getClass", (PyCFunction) PyJPModule_getClass, METH_O, ""},
@@ -804,8 +813,6 @@ static PyMethodDef moduleMethods[] = {
 	{"detachThreadFromJVM", (PyCFunction) PyJPModule_detachThread, METH_NOARGS, ""},
 	{"attachThreadAsDaemon", (PyCFunction) PyJPModule_attachThreadAsDaemon, METH_NOARGS, ""},
 #endif
-
-	//{"dumpJVMStats", (PyCFunction) (&PyJPModule_dumpJVMStats), METH_NOARGS, ""},
 
 	{"convertToDirectBuffer", (PyCFunction) PyJPModule_convertToDirectByteBuffer, METH_VARARGS, ""},
 	{"arrayFromBuffer", (PyCFunction) PyJPModule_arrayFromBuffer, METH_VARARGS, ""},
@@ -842,11 +849,12 @@ PyMODINIT_FUNC PyInit__jpype()
 	// PyJPModule = module;
 	Py_INCREF(module);
 	PyJPModule = module;
-#ifdef Py_GIL_DISABLED
-    PyUnstable_Module_SetGIL(module, Py_MOD_GIL_NOT_USED);
-#endif
+	// No Py_MOD_GIL_NOT_USED: JPype is not safe without the GIL yet, so on a
+	// free-threaded Python the import re-enables the GIL (with a
+	// RuntimeWarning).  Declare it again once free-threading works (1.9,
+	// #1515), and drop test_gil.py then.
 // TODO: we should probably pass the version directly from a scikit-build (cmake) defined macro.
-	PyModule_AddStringConstant(module, "__version__", "1.7.2.dev0");
+	PyModule_AddStringConstant(module, "__version__", "1.8.2.dev0");
 
 	// Our module will be used for PyFrame object and it is a requirement that
 	// we have a builtins in our dictionary.
@@ -983,6 +991,14 @@ static PyObject *PyJPModule_convertBuffer(JPPyBuffer& buffer, PyObject *dtype, P
 	// the type.
 	auto *pcls = dynamic_cast<JPPrimitiveType *>( cls);
 
+	// A scalar buffer has no axis to index; the conversion below takes the
+	// last dimension as the row length.
+	if (view.ndim < 1)
+	{
+		PyErr_SetString(PyExc_TypeError, "0-dimensional buffers cannot be converted to a Java array");
+		return nullptr;
+	}
+
 	// Convert the shape
 	Py_ssize_t subs = 1;
 	Py_ssize_t base = 1;
@@ -1090,6 +1106,12 @@ void PyJPModule_installGC(PyObject* module)
 
 	// Hook up our callback
 	JPPyObject collect = JPPyObject::call(PyObject_GetAttrString(module, "_collect"));
-	PyList_Append(callbacks.get(), collect.get());
-	JP_PY_CHECK();
+	int installed = PySequence_Contains(callbacks.get(), collect.get());
+	if (installed < 0)
+		JP_PY_CHECK();
+	if (installed == 0)
+	{
+		PyList_Append(callbacks.get(), collect.get());
+		JP_PY_CHECK();
+	}
 }
