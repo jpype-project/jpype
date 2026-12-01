@@ -42,7 +42,7 @@ public class NativeReferenceQueueNGTest extends PyTestHarness
     Field hostReferencesField = NativeReferenceQueue.class.getDeclaredField("hostReferences");
     hostReferencesField.setAccessible(true);
     ReferenceSet set = (ReferenceSet) hostReferencesField.get(queue);
-    assertSame(set.size(), baseline);
+    assertEquals(set.size(), baseline);
 
     Field itemsField = ReferenceSet.class.getDeclaredField("items");
     itemsField.setAccessible(true);

@@ -51,8 +51,8 @@ Java Types
 
 JPype has a type for each of the Java primitives.  Calling one casts a Python
 value to that primitive, for example to pick an overload (``JInt(1)``), and
-``JInt[:]`` is the Java ``int[]`` array type.  See :ref:`userguide:primitive
-types` in the user guide for the conversion rules.
+``JInt[:]`` is the Java ``int[]`` array type.  See :ref:`types_py:primitive
+types` for the conversion rules.
 
 .. py:class:: jpype.JBoolean(value)
 

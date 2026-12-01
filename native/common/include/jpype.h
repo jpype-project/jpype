@@ -249,7 +249,10 @@ using JPMethodList = vector<JPMethod *>;
  */
 struct jref
 {
-	long value = 0;
+	// A GlobalPool handle keeps its pool prefix and stamp in the upper 32
+	// bits, so this must be 64 bits wide on every platform (long is 32 bits
+	// on Windows).
+	jlong value = 0;
 };
 
 class JPResource

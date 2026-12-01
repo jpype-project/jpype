@@ -103,13 +103,16 @@ static int PyJPPackage_init(PyObject *self, PyObject *args, PyObject *kwargs)
 static void dtor(PyObject *self)
 {
 	JP_PY_TRY("PyJPPackage_dtor");
-	void* payload = PyCapsule_GetPointer(self, nullptr);
+	// The capsule owns a heap copy of the 64-bit handle: a pointer-sized
+	// payload would truncate it on 32-bit platforms.
+	auto* payload = (jlong*) PyCapsule_GetPointer(self, nullptr);
 	if (payload == nullptr)
 	{
 		PyErr_Clear();
 		return;
 	}
-	jref ref{(long)(intptr_t) payload};
+	jref ref{*payload};
+	delete payload;
 	tryRelease(ref);
 	JP_PY_CATCH_NONE();
 }
@@ -120,8 +123,10 @@ static jobject getPackage(JPJavaFrame &frame, PyObject *self)
 	PyObject *capsule = PyDict_GetItemString(dict, "_jpackage"); // borrowed
 	if (capsule != nullptr)
 	{
-		jref ref{(long)(intptr_t) PyCapsule_GetPointer(capsule, nullptr)};
-		return frame.retrieveGlobal(ref);
+		auto* payload = (jlong*) PyCapsule_GetPointer(capsule, nullptr);
+		if (payload == nullptr)
+			JP_RAISE_PYTHON();
+		return frame.retrieveGlobal(jref{*payload});
 	}
 
 	const char *name = PyModule_GetName(self);
@@ -132,8 +137,18 @@ static jobject getPackage(JPJavaFrame &frame, PyObject *self)
 	if (jo != nullptr)
 	{
 		jref ref = frame.storeGlobal(jo);
-		capsule = PyCapsule_New((void*)(intptr_t) ref.value, nullptr, dtor);
-		PyDict_SetItemString(dict, "_jpackage", capsule); // no steal
+		auto* payload = new jlong(ref.value);
+		capsule = PyCapsule_New(payload, nullptr, dtor);
+		if (capsule == nullptr)
+		{
+			delete payload;
+			tryRelease(ref);
+			JP_RAISE_PYTHON();
+		}
+		int rc = PyDict_SetItemString(dict, "_jpackage", capsule); // no steal
+		Py_DECREF(capsule);
+		if (rc < 0)
+			JP_RAISE_PYTHON();
 		return frame.retrieveGlobal(ref);
 	}
 

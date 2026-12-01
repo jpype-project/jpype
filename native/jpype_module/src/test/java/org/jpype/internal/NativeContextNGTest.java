@@ -75,19 +75,27 @@ public class NativeContextNGTest extends PyTestHarness
   public void testClearInterruptClearsPendingInterruptFlag() throws Exception
   {
     NativeContext ctx = context.getContext();
+    // Only the main signal-handling thread acknowledges interrupts; on any
+    // other thread clearInterrupt() must leave the interrupt alone.
+    boolean isMain = Thread.currentThread() == Signal.main;
     Thread.currentThread().interrupt();
+    boolean threw = false;
     try
     {
-      // The interrupted-thread branch always clears the bit itself (via
-      // Thread.interrupted()) before the trailing throw-check runs, so this
-      // never actually throws - it just leaves the thread un-interrupted.
       ctx.clearInterrupt(true);
-    } finally
+    } catch (InterruptedException ex)
     {
-      // Guard against a leaked interrupt bit poisoning later tests, in case
-      // the above assumption ever changes.
-      Thread.interrupted();
+      threw = true;
     }
-    assertFalse(Thread.currentThread().isInterrupted());
+    boolean stillInterrupted = Thread.interrupted();
+    if (isMain)
+    {
+      assertTrue(threw, "an interrupt on the main thread must be propagated");
+      assertFalse(stillInterrupted, "propagating the interrupt must clear it");
+    } else
+    {
+      assertFalse(threw);
+      assertTrue(stillInterrupted, "another thread's interrupt must be left alone");
+    }
   }
 }

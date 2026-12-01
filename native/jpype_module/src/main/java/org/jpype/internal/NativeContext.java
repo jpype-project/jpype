@@ -342,7 +342,7 @@ public class NativeContext
       }
 
       // Inform Python no more calls are permitted
-      onShutdown();
+      onShutdown(this.contextAddress);
       LOGGER.info("JPype shutdown completed successfully.");
       Thread.yield();
 
@@ -393,7 +393,7 @@ public class NativeContext
 
   }
 
-  private static native void onShutdown();
+  private static native void onShutdown(long ctx);
 
   public void addShutdownHook(Thread th)
   {
@@ -461,37 +461,34 @@ public class NativeContext
   @Exported
   public void clearInterrupt(boolean x) throws InterruptedException
   {
-    LOGGER.info("Clear interrupt");
     try
     {
       Thread th = Thread.currentThread();
 
-      if (!x)
-      {
-        Signal.acknowledgePy(this.contextAddress);
-      }
+      // Only the main thread receives the interrupt that a signal posts, so
+      // only it may acknowledge the signal.  A call on any other thread must
+      // leave both the pending signal and its own interrupt status alone.
+      if (th != Signal.main)
+        return;
 
-      // Check if the current worker thread has been hit with a Java Thread.interrupt()
+      // Unconditionally clear the interrupt flag if we are called from
+      // C++.  This happens when a field get() or method call() is invoked.
+      if (!x)
+        Signal.acknowledgePy(this.contextAddress);
+
       if (th.isInterrupted())
       {
-        // Clear the flag in C++ for this isolated context block
+        // Clear the flag in C++.
         Signal.acknowledgePy(this.contextAddress);
 
-        // Clear the standard interrupted status bit on the Java thread.
-        // Thread.interrupted() reads and clears the bit automatically, which is 
-        // cleaner and faster than forcing a Thread.sleep(1) context switch.
-        Thread.interrupted();
+        // Clear the flag in Java: sleep() on an interrupted thread clears
+        // the flag and throws, which propagates the interrupt when asked to.
+        Thread.sleep(1);
       }
-    } catch (Exception ex)
+    } catch (InterruptedException ex)
     {
-      // Catch-all to insulate the call path
-    }
-
-    // If the check was meant to explicitly assert and propagate an interrupt,
-    // synthesize the throw here if we detected it.
-    if (x && Thread.currentThread().isInterrupted())
-    {
-      throw new InterruptedException("Java execution interrupted by Python context signal");
+      if (x)
+        throw ex;
     }
   }
 

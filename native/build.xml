@@ -70,7 +70,7 @@
 			>
 			<sourcepath path="${src}"/>
 			<arg value="--add-stylesheet"/>
-			<arg value="../doc/_static/javadoc_overrides.css"/>
+			<arg value="${basedir}/../doc/_static/javadoc_overrides.css"/>
 		</javadoc>
 	</target>
 

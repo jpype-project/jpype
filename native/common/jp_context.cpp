@@ -1166,11 +1166,12 @@ void tryRelease(jref ref)
 	env->CallStaticVoidMethod(s_GlobalPoolClass, s_TryReleaseID, (jlong) ref.value);
 }
 
-extern "C" JNIEXPORT void JNICALL Java_org_jpype_JPypeContext_onShutdown
-(JNIEnv *env, jobject obj, jlong ctx)
+extern "C" JNIEXPORT void JNICALL Java_org_jpype_internal_NativeContext_onShutdown
+(JNIEnv *env, jclass cls, jlong ctx)
 {
 	JPContext* context = (JPContext*) ctx;
-	context->onShutdown();
+	if (context != nullptr)
+		context->onShutdown();
 }
 
 /**********************************************************************

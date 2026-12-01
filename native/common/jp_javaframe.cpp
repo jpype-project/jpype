@@ -228,7 +228,7 @@ jref JPJavaFrame::storeGlobal(jobject obj)
 	jvalue args[1];
 	args[0].l = obj;
 	jlong handle = CallLongMethodA(m_Context->m_JavaContext, m_Context->m_Context_StoreGlobalID, args);
-	return jref{(long) handle};
+	return jref{handle};
 }
 
 jobject JPJavaFrame::retrieveGlobal(jref ref)

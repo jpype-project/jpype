@@ -290,6 +290,44 @@ class StartJVMCase(unittest.TestCase):
         finally:
             jpype._core._findSupport = original
             shutil.rmtree(tmp_dir, ignore_errors=True)
+
+    @common.requireAscii
+    def testOldStyleASCIIPathWithSystemClassLoader(self):
+        jpype.startJVM(
+            self.jvmpath,
+            "-Djava.system.class.loader=jpype.startup.TestSystemClassLoader",
+            f"-Djava.class.path={cp}"
+        )
+        classloader = jpype.JClass("java.lang.ClassLoader").getSystemClassLoader()
+        test_classLoader = jpype.JClass("jpype.startup.TestSystemClassLoader")
+        self.assertEqual(type(classloader), test_classLoader)
+        assert dir(jpype.JPackage('jpype.startup')) == ['TestSystemClassLoader']
+
+    @common.requireAscii
+    def testDefaultSystemClassLoader(self):
+        # we introduce no behavior change unless absolutely necessary
+        jpype.startJVM(jvmpath=Path(self.jvmpath))
+        cl = jpype.JClass("java.lang.ClassLoader").getSystemClassLoader()
+        self.assertNotEqual(type(cl), jpype.JClass("org.jpype.internal.DynamicClassLoader"))
+
+    def testServiceWithNonASCIIPath(self):
+        jpype.startJVM(
+            self.jvmpath,
+            "-Djava.locale.providers=SPI,CLDR",
+            classpath=f"{test_jar}/unicode_à😎/service.jar",
+        )
+        ZoneId = jpype.JClass("java.time.ZoneId")
+        ZoneRulesException = jpype.JClass("java.time.zone.ZoneRulesException")
+        try:
+            ZoneId.of("JpypeTest/Timezone")
+        except ZoneRulesException:
+            self.fail("JpypeZoneRulesProvider not loaded")
+
+    def testShutdown(self):
+        jpype.startJVM(self.jvmpath, classpath=cp)
+        # Install a coverage hook
+        jpype.JClass("jpype.common.OnShutdown").addCoverageHook(_jpype.JPypeContext)
+
         # Shutdown
         jpype.shutdownJVM()
 
