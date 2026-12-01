@@ -193,6 +193,22 @@ class ExceptionTestCase(common.JPypeTestCase):
         Th = jpype.JClass('java.lang.Throwable')('abc')
         self.assertEqual(str(Th), 'java.lang.Throwable: abc')
 
+    # Before Python 3.12, next() on an exhausted iterator raises StopIteration
+    # with PyErr_SetNone, leaving it pending without an instance.  JPype kept
+    # the missing instance and crashed restoring it (#1612).
+    def testBareExceptionFromProxy(self):
+        def get():
+            next(iter([]))
+        supplier = JProxy("java.util.function.Supplier", dict={"get": get})
+        with self.assertRaises(StopIteration):
+            JClass("java.util.Optional").empty().orElseGet(supplier)
+
+    def testBareExceptionFromConversion(self):
+        class Number:
+            def __index__(self):
+                next(iter([]))
+        with self.assertRaises(StopIteration):
+            JInt(Number())
 
 class StackTraceTestCase(common.JPypeTestCase):
 

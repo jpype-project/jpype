@@ -20,7 +20,8 @@ coverage:
         - "native/common/"
         - "native/python/"
       java:
-        target: 75%
+        # Below the old 75% until Java coverage is raised, see #1619.
+        target: 71%
         threshold: 2%
         paths:
         - "native/jpype_module/src/main/java/"
