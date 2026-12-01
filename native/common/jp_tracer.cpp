@@ -151,12 +151,12 @@ void JPypeTracer::tracePythonObject(const char* msg, PyObject* ref)
 	{
 		std::stringstream str;
 		str << msg << " " << (void*) ref << " "<<
-	#ifndef Py_GIL_DISABLED
-		Py_REFCNT(ref)
-	#else
-		-1
-	#endif
-		<< " " << Py_TYPE(ref)->tp_name;
+    #ifndef Py_GIL_DISABLED
+        Py_REFCNT(ref)
+    #else
+        -1
+    #endif
+        << " " << Py_TYPE(ref)->tp_name;
 		JPypeTracer::trace1("PY", str.str().c_str());
 
 	} else

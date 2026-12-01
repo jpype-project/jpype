@@ -134,8 +134,7 @@ JPMatch::Type JPArrayClassNestedRagged::findJavaConversionImpl(JPMatch &match)
 {
 	JP_TRACE_IN("JPArrayClassNestedRagged::findJavaConversion");
 	// raggedSequenceConversion must never be reached for a flat, depth-1
-	// array (see RESULTS.md for the measured ~50-70% int[] push
-	// slowdown from doing so): at depth 1, sequenceConversion::convert()
+	// array (doing so slows an int[] push by roughly 50-70%): at depth 1, sequenceConversion::convert()
 	// calls the primitive-type-specific setArrayRange override (e.g.
 	// JPIntType::setArrayRange, a single JNI critical-pin + tight write
 	// loop, no verify/copy split) rather than JPClass::setArrayRange's

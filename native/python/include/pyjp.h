@@ -365,19 +365,6 @@ PyObject* PyJP_NewUnboundSafeGetSet(getter get, setter set);
 
 // JPype resources
 extern PyObject *PyJPModule;
-extern PyObject *_JArray;
-extern PyObject *_JChar;
-extern PyObject *_JObject;
-extern PyObject *_JInterface;
-extern PyObject *_JException;
-extern PyObject *_JClassPre;
-extern PyObject *_JClassPost;
-extern PyObject *_JClassDoc;
-extern PyObject *_JMethodDoc;
-extern PyObject *_JMethodAnnotations;
-extern PyObject *_JMethodCode;
-extern PyObject *_JObjectKey;
-extern PyObject *_JVMNotRunning;
 // for caching type checks with Numpy bool after np version 2.1
 extern PyObject* _num_bool_type;
 
@@ -455,7 +442,6 @@ PyTypeObject* PyJP_GetNumPyBaseType(PyJPModuleState* st, PyTypeObject* obj);
 
 PyObject* PyJP_probe(PyJPModuleState* st, PyTypeObject *other);
 PyObject* PyJP_pyobject(PyJPModuleState* st, PyTypeObject* type, PyObject *object);
-PyObject *PyJPModule_convertBuffer(PyJPModuleState* st, JPPyBuffer& buffer, PyObject *dtype);
 
 void	   PyJPClass_hook(JPJavaFrame &frame, JPClass* cls);
 

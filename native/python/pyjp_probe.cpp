@@ -35,19 +35,9 @@ static void interrogate(PyJPModuleState* st, JPPyObject& interfaces, PyTypeObjec
 	bool is_callable = (type->tp_call != nullptr);
 	bool is_buffer = (type->tp_as_buffer != nullptr);
 
-	bool seq_get = (type->tp_as_sequence != nullptr) && (type->tp_as_sequence->sq_item != nullptr);
-	bool seq_set = (type->tp_as_sequence != nullptr) && (type->tp_as_sequence->sq_ass_item != nullptr);
-	bool map_get = (type->tp_as_mapping != nullptr) && (type->tp_as_mapping->mp_subscript != nullptr);
-	bool map_set = (type->tp_as_mapping != nullptr) && (type->tp_as_mapping->mp_ass_subscript != nullptr);
-
 	bool as_float = (type->tp_as_number != nullptr) && (type->tp_as_number->nb_float != nullptr);
 	bool as_int = (type->tp_as_number != nullptr) && (type->tp_as_number->nb_int != nullptr);
-	bool logical = (type->tp_as_number != nullptr) && ((type->tp_as_number->nb_and != nullptr)
-		|| (type->tp_as_number->nb_or != nullptr)
-		|| (type->tp_as_number->nb_xor != nullptr));
-	bool as_matrix = (type->tp_as_number != nullptr) && (type->tp_as_number->nb_matrix_multiply != nullptr);
 
-	bool as_resource = (PyObject_HasAttrString((PyObject*) type, "__enter__") != 0);
 	bool as_index = (PyObject_HasAttrString((PyObject*) type, "__index__") != 0);
 
 	// High-speed subclass validations utilizing our pre-cached ABC objects
@@ -74,42 +64,7 @@ static void interrogate(PyJPModuleState* st, JPPyObject& interfaces, PyTypeObjec
 	bool is_coroutine = (st->abc_coroutine != nullptr
 			&& PyObject_IsSubclass((PyObject*) type, st->abc_coroutine) != 0);
 
-	bool nb_and = (type->tp_as_number != nullptr) && (type->tp_as_number->nb_and != nullptr);
 	bool nb_or = (type->tp_as_number != nullptr) && (type->tp_as_number->nb_or != nullptr);
-	bool nb_xor = (type->tp_as_number != nullptr) && (type->tp_as_number->nb_xor != nullptr);
-
-#if 0
-	printf("probe type=%s\n", type->tp_name);
-	printf("  is_callable=%d\n", is_callable);
-	printf("  is_buffer=%d\n", is_buffer);
-
-	printf("  seq_get=%d\n", seq_get);
-	printf("  seq_set=%d\n", seq_set);
-	printf("  map_get=%d\n", map_get);
-	printf("  map_set=%d\n", map_set);
-
-	printf("  as_float=%d\n", as_float);
-	printf("  as_int=%d\n", as_int);
-	printf("  logical=%d\n", logical);
-	printf("  as_matrix=%d\n", as_matrix);
-
-	printf("  as_resource=%d\n", as_resource);
-	printf("  as_index=%d\n", as_index);
-
-	printf("  is_collection=%d\n", is_collection);
-	printf("  is_container=%d\n", is_container);
-	printf("  is_sequence=%d\n", is_sequence);
-	printf("  is_mapping=%d\n", is_mapping);
-	printf("  is_set=%d\n", is_set);
-	printf("  is_generator=%d\n", is_generator);
-	printf("  is_iterable=%d\n", is_iterable);
-	printf("  is_iterator=%d\n", is_iterator);
-	printf("  is_awaitable=%d\n", is_awaitable);
-	printf("  is_coroutine=%d\n", is_coroutine);
-	printf("  nb_and=%d nb_or=%d nb_xor=%d\n", nb_and, nb_or, nb_xor);
-	printf("\n");
-	fflush(stdout);
-#endif
 
 	JPPyObject cls;
 
@@ -324,8 +279,8 @@ PyObject* PyJP_probe(PyJPModuleState* st, PyTypeObject *type)
 		// Fallback to structural duck-typing analysis
 		interrogate(st, interfaces, type);
 
-		// FIXME remove this once we confirm the interface lists are all synced up
-		// We look to see if there is a concrete method
+		// Also pick up a concrete registration for the type's outermost
+		// base class (the MRO entry just before object).
 		if (sz > 1)
 		{
 			PyObject *primary = PyTuple_GetItem(mro, sz - 2); // borrowed
@@ -439,7 +394,8 @@ PyObject* PyJP_pyobject(PyJPModuleState* st, PyTypeObject *target_type, PyObject
 	jvalue v = proxy->getProxy(frame);
 
 	// Convert using the exact target class type, not a generic context type
-	// FIXME we can make this more efficient by passing the class to the backend and get 0 if the cast would fail
+	// This takes two JNI round trips (class lookup, then assignability);
+	// the backend could do the check in one by taking the target class.
 	JPClass* clz = frame.findClassForObject(v.l);
 	if (frame.IsAssignableFrom(clz->getJavaClass(frame), targetClass->getJavaClass(frame)) != 1)
 	{

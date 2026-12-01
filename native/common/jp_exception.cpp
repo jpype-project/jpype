@@ -223,12 +223,6 @@ void convertPythonToJava(JPContext* context, const char* mesg)
 	// context->m_PyExcConvert by PyJPModule_loadResources) so Java-side
 	// code can catch a specific exception subtype (PyKeyError, etc.)
 	// instead of only ever seeing the generic rerouting carrier below.
-	// This is reverse's original mechanism - dropped from this call site
-	// during the array-transfer-phase3/reverse merge in favor of the
-	// generic path only, which is why every Java test expecting a typed
-	// catch clause on a proxied Python exception was failing (see
-	// witty-purring-canyon.md plan item 4). _pyexc_convert itself was
-	// never removed - only this call site calling it was.
 	if (context->m_PyExcConvert != nullptr)
 	{
 		JPPyObject typed = JPPyObject::accept(PyObject_CallFunctionObjArgs(

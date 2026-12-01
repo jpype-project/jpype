@@ -62,19 +62,6 @@ public:
 	Py_buffer *view;
 } ;
 
-PyObject* _JArray = nullptr;
-PyObject* _JChar = nullptr;
-PyObject* _JObject = nullptr;
-PyObject* _JInterface = nullptr;
-PyObject* _JException = nullptr;
-PyObject* _JClassPre = nullptr;
-PyObject* _JClassPost = nullptr;
-PyObject* _JClassDoc = nullptr;
-PyObject* _JMethodDoc = nullptr;
-PyObject* _JMethodAnnotations = nullptr;
-PyObject* _JMethodCode = nullptr;
-PyObject* _JObjectKey = nullptr;
-PyObject* _JVMNotRunning = nullptr;
 
 #ifdef __cplusplus
 extern "C"
@@ -396,15 +383,9 @@ static PyObject* PyJPModule_ready(PyObject* self, PyObject* args)
 	}
 
 	JPContext* context = st->context;
-	if (context == nullptr || !context->isRunning())
+	if (!context->isRunning())
 	{
 		PyErr_SetString(PyExc_RuntimeError, "JPype engine context is not active.");
-		return nullptr;
-	}
-
-	if (st == nullptr)
-	{
-		PyErr_SetString(PyExc_RuntimeError, "Failed to extract extension module state.");
 		return nullptr;
 	}
 
@@ -849,8 +830,6 @@ static PyObject *PyJPModule_hasClass(PyObject* self, PyObject *obj)
 	if (!context->isRunning())
 		Py_RETURN_FALSE; // GCOVR_EXCL_LINE
 
-	if (context == nullptr)
-		return nullptr;
 	JPJavaFrame frame = JPJavaFrame::outer(context);
 
 	JPClass* cls;
@@ -1581,11 +1560,7 @@ static PyObject *PyJPModule_convertBuffer(JPContext* context, JPPyBuffer& buffer
 	// constructor (which also lands in `setArrayRange` -- numpy arrays
 	// satisfy `PySequence_Check` too) -- one bulk JNI handoff instead of
 	// the N-D `newMultiArray`/`convertMultiArrayObject` path's per-element
-	// `pack(converter(src))` loop, which has no such shortcut and was
-	// never meant to carry the common flat case. Measured: this closed a
-	// ~5-6x regression where `JArray.of()` was slower than the "naive"
-	// non-buffer constructor for the exact same input (see
-	// project/benchmark/jpype/array_of.py).
+	// `pack(converter(src))` loop, which has no such shortcut.
 	if (view.ndim == 1)
 	{
 		Py_ssize_t length = view.shape != nullptr ? view.shape[0] : view.len / view.itemsize;

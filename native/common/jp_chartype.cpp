@@ -272,13 +272,10 @@ JPPyObject JPCharType::getFastArrayItem(JPJavaAccess& frame, jarray a, jsize ndx
 	auto array = (array_t) a;
 	type_t val;
 	frame.GetCharArrayRegion(array, ndx, 1, &val);
-	// _JChar (the bare process-wide global) is declared but never
-	// assigned anywhere in the tree -- the live per-interpreter value is
-	// st->JChar (see JPCharType::convertToPythonObject just above). Using
-	// the always-null bare global here crashed PyJPChar_Create with a
-	// null type pointer. frame.getContext() is this JPJavaAccess's own
-	// captured context (see the caller, JPArrayChar::getItem()), not an
-	// ambient global -- correct under multiple sub-interpreters.
+	// The JChar type is per-interpreter (st->JChar). frame.getContext()
+	// is this JPJavaAccess's own captured context (see the caller,
+	// JPArrayChar::getItem()), not an ambient global -- correct under
+	// multiple sub-interpreters.
 	return JPPyObject::call(PyJPChar_Create(
 			(PyTypeObject*) frame.getContext()->modulestate->JChar, val));
 }

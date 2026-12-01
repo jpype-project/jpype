@@ -98,12 +98,6 @@ public:
 			JPClassList& interfaces,
 			jint modifiers);
 	~JPProxyInstance() override;
-
-public: // JPClass implementation
-//	JPPyObject convertToPythonObject(JPJavaFrame& frame, jvalue val, bool cast) override;
-
-private:
-	jclass m_ProxyClass; // FIXME I think this goes away
 } ;
 
 #endif // JPPROXY_H

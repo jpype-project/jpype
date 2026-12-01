@@ -275,15 +275,6 @@ extern "C" JNIEXPORT jobject JNICALL Java_org_jpype_proxy_ProxyInstance_hostInvo
 			auto* returnClass = (JPClass*) returnTypePtr;
 			JP_TRACE("Get return type", returnClass->getCanonicalName());
 
-#if 0
-			// Get the name attribute from the callable
-			const char* nameStr = PyUnicode_AsUTF8(pyMethodName);
-			if (nameStr) {
-				printf("DEBUG: Calling Python method: %s callable=%p %s:%s\n", returnClass->getCanonicalName().c_str(), callable.get(), Py_TYPE(proxy->m_Instance->m_Target)->tp_name, nameStr);
-				fflush(stdout);
-			}
-#endif
-
 			// If method can't be called, throw an exception
 			if (callable.isNull() || callable.get() == Py_None)
 				return parameterTypePtrs;

@@ -197,7 +197,7 @@ JPContext::JPContext(PyJPModuleState *state)
 	m_Package_GetObjectID = nullptr;
 	m_Package_GetContentsID = nullptr;
 	m_Context_NewWrapperID = nullptr;
-	
+
 	m_SupportClass = nullptr;
 	m_Support_GetStackFrameID = nullptr;
 	m_Support_collectRectangularID = nullptr;
@@ -444,20 +444,14 @@ void JPContext::startJVM(const string& vmPath, const StringVector& args,
 
 void JPContext::attachJVM(JNIEnv* env)
 {
-	if (m_Interpreter == nullptr)
-	{
-		printf("Interpreter not set\n");
-	}
 	env->GetJavaVM(&m_JavaVM);
 	_JavaVM = m_JavaVM;
 #ifndef ANDROID
 	m_Embedded = true;
 #endif
 	// isRunning() (and thus assertJVMRunning(), checked on every subsequent
-	// JPJavaFrame::outer()) requires m_Running - startJVM() sets this after
-	// a successful launch, but attachJVM() (currently only called from
-	// PyJPModule_bootstrap() on Android) never did, so every Java call
-	// after a successful Android bootstrap failed with JVMNotRunning.
+	// JPJavaFrame::outer()) requires m_Running; startJVM() sets it after a
+	// successful launch, and an attached JVM is already running.
 	m_Running = true;
 	initializeResources(env, false);
 }
@@ -505,13 +499,13 @@ void JPContext::detachJVM()
 	m_Resources.clear();
 }
 
-std::string getShared() 
+std::string getShared()
 {
 #ifdef WIN32
 	// Windows specific
 	char path[MAX_PATH];
 	HMODULE hm = NULL;
-	if (GetModuleHandleEx(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | 
+	if (GetModuleHandleEx(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
 		GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
 		(LPCSTR) &getShared, &hm) != 0 &&
 		GetModuleFileName(hm, path, sizeof(path)) != 0)
@@ -593,7 +587,7 @@ void JPContext::initializeResources(JNIEnv* env, bool interrupt)
 
 	jclass classClass = frame.FindClass("java/lang/Class");
 	m_Class_GetNameID = frame.GetMethodID(classClass, "getName", "()Ljava/lang/String;");
-	
+
 	// Bootloader needs to go first so we can load classes
 	m_ClassLoader = new JPClassLoader(frame);
 
@@ -678,7 +672,7 @@ void JPContext::initializeResources(JNIEnv* env, bool interrupt)
 			"()[Ljava/lang/String;");
 
 	// ========================================================================
-	// Resolve Support_2.java Utilities Class and Static Method Handles
+	// Resolve the org.jpype.internal.Support class and its static methods
 	// ========================================================================
 	jclass supportLocal = (jclass) m_ClassLoader->findClass(frame, "org.jpype.internal.Support");
 	m_SupportClass = (jclass) frame.NewGlobalRef(supportLocal);
@@ -688,9 +682,7 @@ void JPContext::initializeResources(JNIEnv* env, bool interrupt)
 	m_Support_GetStackFrameID = frame.GetStaticMethodID(supportClass, "getStackTrace",
 			"(Ljava/lang/Throwable;Ljava/lang/Throwable;)[Ljava/lang/Object;");
 	// Back the JPJavaError/JPPythonError/JPInternalError hierarchy (see
-	// jp_exception.h) -- ported here as static methods when the
-	// JPypeContext singleton these used to be instance methods on was
-	// retired in favor of NativeContext.
+	// jp_exception.h).
 	m_Support_CreateExceptionID = frame.GetStaticMethodID(supportClass, "createException",
 			"(JJ)Ljava/lang/Exception;");
 	m_Support_GetExcClassID = frame.GetStaticMethodID(supportClass, "getExcClass",
@@ -705,7 +697,7 @@ void JPContext::initializeResources(JNIEnv* env, bool interrupt)
 	m_Support_assembleID = frame.GetStaticMethodID(supportClass, "assemble",
 			"([ILjava/lang/Object;)Ljava/lang/Object;");
 
-	// --- Bulk buffer/ragged array transfer (array-transfer-phase3) ---
+	// --- Bulk buffer/ragged array transfer ---
 	m_Support_fillFromBufferID = frame.GetStaticMethodID(supportClass,
 			"fillFromBuffer",
 			"(CILjava/nio/ByteBuffer;[I)Ljava/lang/Object;");
@@ -726,7 +718,7 @@ void JPContext::initializeResources(JNIEnv* env, bool interrupt)
 			"(CCIZLjava/nio/ByteBuffer;IILjava/lang/Object;II)V");
 
 	// --- Endianness / Byte Ordering ---
-	m_Support_OrderID = frame.GetStaticMethodID(supportClass, "order", 
+	m_Support_OrderID = frame.GetStaticMethodID(supportClass, "order",
 			"(Ljava/nio/Buffer;)Z");
 
 	// --- Memory Profiling and Diagnostics ---
@@ -739,16 +731,16 @@ void JPContext::initializeResources(JNIEnv* env, bool interrupt)
 	// =================================================================
 
 	// ========================================================================
-	// Resolve ProxyFactory (via NativeContext_2.java Explicit Getter)
+	// Resolve ProxyFactory (via NativeContext.getProxyFactory())
 	// ========================================================================
 	JP_TRACE("Connect Proxy Factory");
 
-	// 1. Look up the modernized ProxyFactory class
+	// 1. Look up the ProxyFactory class
 	jclass factoryClass = getClassLoader()->findClass(frame, "org.jpype.proxy.ProxyFactory");
 	m_ProxyFactoryClass = (jclass) frame.NewGlobalRef(factoryClass);
 
 	// 2. Look up the explicit getter method on NativeContext and safely pull the instance
-	jmethodID getProxyFactoryMethod = frame.GetMethodID(contextClass, "getProxyFactory", 
+	jmethodID getProxyFactoryMethod = frame.GetMethodID(contextClass, "getProxyFactory",
 		"()Lorg/jpype/proxy/ProxyFactory;");
 	m_JavaProxyFactory = frame.NewGlobalRef(frame.CallObjectMethodA(m_JavaContext, getProxyFactoryMethod, nullptr));
 
@@ -762,10 +754,10 @@ void JPContext::initializeResources(JNIEnv* env, bool interrupt)
 
 	// 5. Look up ProxyType instance and utility methods
 	m_ProxyType_newInstanceID = frame.GetMethodID(proxyTypeClass, "newInstance", "(J)Ljava/lang/Object;");
-	
+
 	m_ProxyType_UnwrapPythonExceptionID = frame.GetStaticMethodID(
-		proxyTypeClass, 
-		"unwrapPythonException", 
+		proxyTypeClass,
+		"unwrapPythonException",
 		"(Ljava/lang/Throwable;)J"
 	);
 	m_ProxyType_GetInstanceID = frame.GetStaticMethodID(proxyTypeClass, "getInstance", "(Ljava/lang/Object;)J");
@@ -805,11 +797,6 @@ void JPContext::initializeResources(JNIEnv* env, bool interrupt)
 	// happens later, back in jp_bridge.cpp's launch(), so the call lives
 	// there instead of here.
 
-	//_java_nio_ByteBuffer = (jclass) frame.NewGlobalRef(frame.findClassByName("java.nio.ByteBuffer"));
-
-	// Testing code to make sure C++ exceptions are handled.
-	// FIXME find a way to call this from instrumentation.
-	// throw std::runtime_error("Failed");
 	// Everything is started.
 	m_Running = true;
 }
@@ -1154,9 +1141,9 @@ void tryRelease(jref ref)
 	if (ref.value == 0 || vm == nullptr || s_TryReleaseID == nullptr)
 		return;
 	JNIEnv* env = nullptr;
-	// If we get detached here it usually means the JVM is not active as any thread
-	// that can reach this point was once we attached.   I will need to assess that
-	// assumption later to make sure we don't leak.
+	// A detached thread here means the JVM is no longer active: any thread
+	// that reaches this point was attached when the reference was created.
+	// The reference is not released in that case.
 	jint res = vm->functions->GetEnv(vm, (void**) &env, USE_JNI_VERSION);
 	if (res == JNI_EDETACHED)
 		return;
@@ -1172,22 +1159,22 @@ extern "C" JNIEXPORT void JNICALL Java_org_jpype_internal_NativeContext_onShutdo
 }
 
 /**********************************************************************
- * Interrupts are complex.   Both Java and Python want to handle the 
- * interrupt, but only one can be in control.  Java starts later and 
+ * Interrupts are complex.   Both Java and Python want to handle the
+ * interrupt, but only one can be in control.  Java starts later and
  * installs its handler over Python as a chain.  If Java handles it then
  * the JVM will terminate which leaves Python with a bunch of bad
  * references which tends to lead to segfaults.  So we need to disable
- * the Java one by routing it back to Python.  But if we do so then 
+ * the Java one by routing it back to Python.  But if we do so then
  * Java wont respect Ctrl+C.  So we need to handle the interrupt, convert
- * it to a wait interrupt so that Java can break at the next I/O and 
+ * it to a wait interrupt so that Java can break at the next I/O and
  * then trip Python signal handler so the Python gets the interrupt.
  *
  * But this leads to a few race conditions.
  *
- * If the control is in Java then it will get the interrupt next time 
+ * If the control is in Java then it will get the interrupt next time
  * it hits Python code when the returned object is checked resulting
  * InterruptedException.  Now we have two exceptions on the stack,
- * the one from Java and the one from Python.  We check to see if 
+ * the one from Java and the one from Python.  We check to see if
  * Python has a pending interrupt and eat the Java one.
  *
  * If the control is in Java and it hits an I/O call.  This generates

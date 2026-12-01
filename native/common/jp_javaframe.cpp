@@ -1533,15 +1533,9 @@ void JPJavaAccess::checkFast()
 // Fault-injection labels below deliberately reuse the JPJavaFrame::Get*
 // names (not JPJavaAccess::Get*) even though these are JPJavaAccess
 // methods: the fault name identifies which JNI operation is being
-// exercised (matching the pre-existing test suite's _jpype.fault(...)
-// names, e.g. test_jlong.py's "JPJavaFrame::GetLongArrayRegion"), not
-// which C++ wrapper class currently happens to implement it. Was
-// missing entirely until this fix -- JAVA_FAST_CHECK never called
-// PyJPModuleFault_throw, so every fault-injection test targeting a
-// primitive array element read silently passed straight through
-// (findable as "SystemError not raised" test failures) once
-// JPArray*::getItem started routing reads through JPJavaAccess instead
-// of JPJavaFrame.
+// exercised (matching the test suite's _jpype.fault(...) names, e.g.
+// test_jlong.py's "JPJavaFrame::GetLongArrayRegion"), not which C++
+// wrapper class implements it.
 #ifdef JP_INSTRUMENTATION
 #define JAVA_FAST_CHECK(Y,Z) \
   PyJPModuleFault_throw(compile_hash(Y)); \

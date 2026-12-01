@@ -105,7 +105,6 @@ public:
 	}
 
 	// Cast operators to jvalue.
-	// TODO: these could be explicit too, right?
 	operator jvalue&()
 	{
 		return m_Value;

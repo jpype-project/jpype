@@ -147,7 +147,6 @@ public:
 	JPClass* _java_lang_reflect_Method{};
 	JPClass* _java_lang_Throwable{};
 	JPStringType* _java_lang_String{};
-	//JPClass* _java_nio_ByteBuffer{};
 	JPClass* _python_lang_PyObject{};
 
 private:
@@ -227,7 +226,7 @@ public:
 	jmethodID m_Support_GetUsedMemoryID{};
 	jmethodID m_Support_GetHeapMemoryID{};
 
-	// --- Proxy Management (Refactored for NativeContext_2.java) ---
+	// --- Proxy Management (ProxyFactory obtained from NativeContext) ---
 	friend class JPProxy;
 	jobject   m_JavaProxyFactory; // Holds the instance extracted from the context getter
 	jclass	m_ProxyFactoryClass;

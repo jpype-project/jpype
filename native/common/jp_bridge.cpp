@@ -136,10 +136,13 @@ static PyStatus appendStringArray(
 			continue;
 
 		wchar_t* wide_str = toWideString(env, value);
+		env->DeleteLocalRef(value);
 		if (wide_str == nullptr)
 			return PyStatus_Error("failed to convert Java string");
 
+		// PyWideStringList_Append() stores its own copy.
 		status = PyWideStringList_Append(target, wide_str);
+		PyMem_RawFree(wide_str);
 		if (PyStatus_Exception(status))
 			return status;
 	}
@@ -200,8 +203,6 @@ JPContext* launch(JNIEnv* env, jobject interpreter, const char* expectedJpypeLib
 
 	if (!jpypep.isValid())
 	{
-		printf("missing _jpype\n");
-		fflush(stdout);
 		fail(env, "_jpype module not found");
 		return nullptr;
 	}
@@ -209,8 +210,6 @@ JPContext* launch(JNIEnv* env, jobject interpreter, const char* expectedJpypeLib
 	// Import the Python side to create the hooks
 	if (!jpype.isValid())
 	{
-		printf("missing jpype\n");
-		fflush(stdout);
 		fail(env, "jpype module not found");
 		return nullptr;
 	}
@@ -298,13 +297,6 @@ JNIEXPORT jobject JNICALL Java_org_jpype_internal_NativeLauncherControl_startMai
 	PyConfig config;
 
 	PyGILState_STATE gstate;
-	jboolean isCopy;
-	const char *cstr;
-	int length;
-	std::string str;
-	jsize items;
-	wchar_t* wide_str;
-	jobject v;
 
 	try
 	{
@@ -327,8 +319,7 @@ JNIEXPORT jobject JNICALL Java_org_jpype_internal_NativeLauncherControl_startMai
 		if (!assignWideString(env, home, config.home)) goto error_config;
 		if (!assignWideString(env, executable, config.executable)) goto error_config;
 		// prefix/exec_prefix are not accepted as parameters here - Python
-		// calculates them itself from 'home', and there was never a caller
-		// that set them (config.prefix/config.exec_prefix were dead fields).
+		// calculates them itself from 'home'.
 
 		// 4. THE READ: This calculates the default sys.path
 		status = PyConfig_Read(&config);
@@ -361,7 +352,6 @@ JNIEXPORT jobject JNICALL Java_org_jpype_internal_NativeLauncherControl_startMai
 			fprintf(stderr, "  func: %s\n", status.func ? status.func : "<null>");
 			fprintf(stderr, "  err_msg: %s\n", status.err_msg ? status.err_msg : "<null>");
 			fprintf(stderr, "  exitcode: %d\n", status.exitcode);
-			printf("Init failed\n");
 			goto error_config;
 		}
 
@@ -381,10 +371,8 @@ success_config:
 		gstate = PyGILState_Ensure();
 
 		// Module paths are already in sys.path via config.module_search_paths
-		// (step 5 above, before Py_InitializeFromConfig) - no separate
-		// post-init append here. There used to be one; it duplicated every
-		// entry in sys.path, since Py_InitializeFromConfig already applies
-		// config.module_search_paths to sys.path during initialization.
+		// (step 5 above, before Py_InitializeFromConfig), which
+		// Py_InitializeFromConfig applies to sys.path during initialization.
 		const char* expectedLibCstr = expectedJpypeLibrary == nullptr
 			? nullptr : env->GetStringUTFChars(expectedJpypeLibrary, nullptr);
 		JPContext* context = launch(env, interpreter, expectedLibCstr);
@@ -410,7 +398,6 @@ success_config:
 		// PyGILState_Ensure() blocks indefinitely.
 		(void) gstate;
 		PyEval_SaveThread();
-		fflush(stdout);
 		return context->getJavaContext();
 
 	} catch (JPBaseError& ex)
@@ -420,7 +407,7 @@ success_config:
 		// a throw) - so the GIL is always held here. convertException() needs
 		// the GIL to inspect the Python exception state, so release it only
 		// *after* that call, not before (releasing first crashes inside
-		// PyErr_Occurred() - confirmed the hard way). Same leak hazard as the
+		// PyErr_Occurred()). Same leak hazard as the
 		// success path above: without this, this thread holds the GIL
 		// forever and a later shutdown call on another thread deadlocks.
 		convertException(env, ex);
@@ -503,7 +490,6 @@ JNIEXPORT jobject JNICALL Java_org_jpype_internal_NativeLauncherControl_startSub
 		// Next, we need to release the state so we can return to Java.
 		jobject javaContext = context->getJavaContext();
 		PyThreadState_Swap(nullptr);
-		fflush(stdout);
 		return javaContext;
 	}
 	catch (JPBaseError& ex)

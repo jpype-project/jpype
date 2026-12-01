@@ -808,7 +808,6 @@ PyObject *PyJPClass_getattro(PyJPClass *self, PyObject *name)
 int PyJPClass_setattro(PyJPClass *self, PyObject *attr_name, PyObject *v)
 {
 	JP_PY_TRY("PyJPClass_setattro");
-	PyJPClass_checkContext(self);
 	if (!PyUnicode_Check(attr_name))
 	{
 		PyErr_Format(PyExc_TypeError,
@@ -820,6 +819,9 @@ int PyJPClass_setattro(PyJPClass *self, PyObject *attr_name, PyObject *v)
 	// Private members are accessed directly
 	if (PyUnicode_GetLength(attr_name) && PyUnicode_ReadChar(attr_name, 0) == '_')
 		return PyType_Type.tp_setattro((PyObject*) self, attr_name, v);
+
+	if (!PyJPClass_checkContext(self))
+		return -1;
 
 	JPPyObject f = JPPyObject::accept(PyJP_GetAttrDescriptor((PyTypeObject*) self, attr_name));
 	if (f.isNull())
@@ -946,7 +948,8 @@ static int PyJPClass_setClass(PyJPClass *self, PyObject *type, PyObject *closure
 static PyObject *PyJPClass_hints(PyJPClass *self, PyObject *closure)
 {
 	JP_PY_TRY("PyJPClass_hints");
-	PyJPClass_checkContext(self);
+	if (!PyJPClass_checkContext(self))
+		return nullptr;
 	JPJavaFrame frame = JPJavaFrame::outer(PyJPClass_getContext(self));
 	JPPyObject hints = JPPyObject::use(self->m_Class->getHints(frame));
 	if (hints.get() == nullptr)
@@ -983,7 +986,8 @@ static PyObject *PyJPClass_hints(PyJPClass *self, PyObject *closure)
 static int PyJPClass_setHints(PyJPClass *self, PyObject *value, PyObject *closure)
 {
 	JP_PY_TRY("PyJPClass_setHints", self);
-	PyJPClass_checkContext(self);
+	if (!PyJPClass_checkContext(self))
+		return -1;
 	JPJavaFrame frame = JPJavaFrame::outer(PyJPClass_getContext(self));
 	PyObject *hints = self->m_Class->getHints(frame);
 	if (hints != nullptr)

@@ -344,7 +344,7 @@ void copyBufferViewToFlat(Py_buffer &view, char *dest, Py_ssize_t itemsize, Py_s
 // cap, and generalizes to any depth.
 // Raises on a non-rectangular (ragged) source (collectRectangular
 // returns null) or a shape mismatch against the destination -- no fill/
-// pad semantics, by design (see RESULTS.md/plan notes).
+// pad semantics, by design.
 void pullToRectangular(JPJavaFrame &frame, jarray arr, JPPrimitiveType *pcls, int depth, Py_buffer &view)
 {
 	if (depth <= 4)

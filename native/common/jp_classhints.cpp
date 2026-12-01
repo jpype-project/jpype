@@ -1924,10 +1924,10 @@ public:
 		JP_TRACE_IN("JPConversionPython::matches");
 		// PyJP_probe's result set is late-binding -- new python.lang.Py*
 		// interfaces (and their structural/concrete registrations) can be
-		// added at any point over the session, and the probe itself has
-		// its own separate memoization (st->cacheDict). Caching a match
-		// result here too, on top of that, at the JPClass level (1470's
-		// per-target-class m_ConversionCache, keyed by Py_TYPE(object))
+		// added at any time, and the probe itself has its own separate
+		// memoization (st->cacheDict). Caching a match result here too, on
+		// top of that, at the JPClass level (the per-target-class
+		// m_ConversionCache, keyed by Py_TYPE(object))
 		// would permanently freeze in whatever the probe returned the
 		// first time a given python type was ever checked against this
 		// target -- including a too-early "_none" from before the
