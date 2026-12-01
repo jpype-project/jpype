@@ -138,8 +138,22 @@ public interface DateTime
    */
   default PyDateTime dateTimeFromInstant(Instant instant)
   {
-    return dateTimeFromEpochSeconds(instant.getEpochSecond() + instant.getNano() / 1e9);
+    // Passed as integers: a double cannot hold epoch seconds and
+    // microseconds exactly once the instant is far enough from 1970.
+    return dateTimeFromEpochMicros(instant.getEpochSecond(), instant.getNano() / 1000);
   }
+
+  /**
+   * Creates a new, UTC-aware {@code datetime.datetime} whose instant is
+   * {@code epochSeconds} seconds plus {@code microseconds} microseconds
+   * since the Unix epoch, computed exactly in integer arithmetic.
+   *
+   * @param epochSeconds whole seconds since the Unix epoch.
+   * @param microseconds microseconds added to {@code epochSeconds}.
+   * @return a new, timezone-aware {@link PyDateTime} instance
+   * ({@link PyDateTime#isAware()} is {@code true}).
+   */
+  PyDateTime dateTimeFromEpochMicros(long epochSeconds, int microseconds);
 
   /**
    * @return a new, naive {@code datetime.datetime} for the current moment,
@@ -167,12 +181,14 @@ public interface DateTime
    */
   default PyTimeDelta timeDeltaFromDuration(Duration duration)
   {
-    // Duration's (seconds, nanos) pair already carries the sign in seconds
-    // with nanos held to a canonical non-negative [0, 1e9) range; Python's
-    // timedelta constructor normalizes an out-of-range seconds/microseconds
-    // pair the same way its days/seconds/microseconds trio would be, so no
-    // day/second split needs to happen on the Java side first.
-    return timeDelta(0, (int) duration.getSeconds(), duration.getNano() / 1000);
+    // Duration's seconds carry the sign, with nanos held to a canonical
+    // non-negative [0, 1e9) range. The seconds are split into days so a
+    // long duration fits timeDelta's int fields; a day count beyond int
+    // range is also beyond timedelta's own limit, so it is an error.
+    long seconds = duration.getSeconds();
+    int days = Math.toIntExact(Math.floorDiv(seconds, 86400L));
+    int secs = (int) Math.floorMod(seconds, 86400L);
+    return timeDelta(days, secs, duration.getNano() / 1000);
   }
 
 }

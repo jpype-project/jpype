@@ -20,6 +20,11 @@ def _date_time_from_epoch_seconds(epoch_seconds):
     return datetime.datetime.fromtimestamp(float(epoch_seconds), tz=datetime.timezone.utc)
 
 
+def _date_time_from_epoch_micros(epoch_seconds, microseconds):
+    return datetime.datetime(1970, 1, 1, tzinfo=datetime.timezone.utc) + datetime.timedelta(
+        seconds=int(epoch_seconds), microseconds=int(microseconds))
+
+
 def _now():
     return datetime.datetime.now()
 
@@ -33,6 +38,7 @@ METHODS = {
     "today": _today,
     "dateTime": _date_time,
     "dateTimeFromEpochSeconds": _date_time_from_epoch_seconds,
+    "dateTimeFromEpochMicros": _date_time_from_epoch_micros,
     "now": _now,
     "timeDelta": _time_delta,
 }

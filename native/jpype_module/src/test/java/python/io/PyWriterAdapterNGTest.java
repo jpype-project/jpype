@@ -77,4 +77,63 @@ public class PyWriterAdapterNGTest extends PyTestHarness
 
     assertEquals(dest.getvalue().toString(), "test");
   }
+
+  @Test
+  public void testWriterSurrogatePairAcrossBufferBoundary() throws IOException
+  {
+    PyStringIO real = IO.using(context).stringIO();
+    Writer out = new PyIOWriter(real, 4);
+    String text = "abc\uD83D\uDE00d";
+    for (int i = 0; i < text.length(); i++)
+      out.write(text.charAt(i));
+    out.flush();
+
+    assertEquals(real.getvalue().toString(), text);
+    assertEquals(real.getvalue().length(), 5);
+  }
+
+  @Test
+  public void testWriterSurrogatePairAcrossFlush() throws IOException
+  {
+    PyStringIO real = IO.using(context).stringIO();
+    Writer out = new PyIOWriter(real, 8);
+    out.write("a\uD83D");
+    out.flush();
+
+    assertEquals(real.getvalue().toString(), "a");
+
+    out.write("\uDE00");
+    out.flush();
+
+    assertEquals(real.getvalue().toString(), "a\uD83D\uDE00");
+    assertEquals(real.getvalue().length(), 2);
+  }
+
+  @Test
+  public void testWriterSurrogatePairAcrossLargeWrites() throws IOException
+  {
+    PyStringIO real = IO.using(context).stringIO();
+    Writer out = new PyIOWriter(real, 2);
+    out.write("x\uD83D");
+    out.write("\uDE00y");
+    out.write("\uD83D");
+    out.write("\uDE01");
+    out.flush();
+
+    assertEquals(real.getvalue().toString(), "x\uD83D\uDE00y\uD83D\uDE01");
+    assertEquals(real.getvalue().length(), 4);
+  }
+
+  @Test
+  public void testWriterBadBoundsThrow() throws IOException
+  {
+    PyStringIO real = IO.using(context).stringIO();
+    Writer out = real.asWriter();
+    char[] buf = new char[4];
+
+    assertThrows(IndexOutOfBoundsException.class, () -> out.write(buf, 3, 2));
+    assertThrows(IndexOutOfBoundsException.class, () -> out.write(buf, -1, 1));
+    out.flush();
+    assertEquals(real.getvalue().toString(), "");
+  }
 }

@@ -58,4 +58,61 @@ public class PyReaderAdapterNGTest extends PyTestHarness
 
     assertTrue(instance.closed());
   }
+
+  private static String readAll(Reader in) throws IOException
+  {
+    StringBuilder sb = new StringBuilder();
+    char[] buf = new char[3];
+    int n;
+    while ((n = in.read(buf, 0, buf.length)) != -1)
+      sb.append(buf, 0, n);
+    return sb.toString();
+  }
+
+  @Test
+  public void testReaderNonBmpBulkRead() throws IOException
+  {
+    String text = "\uD83D\uDE00ab";
+    Reader in = IO.using(context).stringIO(text).asReader();
+    char[] buf = new char[16];
+    int n = in.read(buf);
+
+    assertEquals(new String(buf, 0, n), text);
+    assertEquals(in.read(), -1);
+  }
+
+  @Test
+  public void testReaderNonBmpThroughSmallBuffer() throws IOException
+  {
+    String text = "x\uD83D\uDE00\uD83D\uDE01yz\uD83D\uDE02";
+    assertEquals(readAll(new PyIOReader(IO.using(context).stringIO(text), 1)), text);
+    assertEquals(readAll(new PyIOReader(IO.using(context).stringIO(text), 2)), text);
+  }
+
+  @Test
+  public void testReaderNonBmpLargeRead() throws IOException
+  {
+    String text = "\uD83D\uDE00\uD83D\uDE01\uD83D\uDE02\uD83D\uDE03";
+    Reader in = new PyIOReader(IO.using(context).stringIO(text), 4);
+    char[] buf = new char[4];
+    StringBuilder sb = new StringBuilder();
+    int n;
+    while ((n = in.read(buf, 0, buf.length)) != -1)
+      sb.append(buf, 0, n);
+
+    assertEquals(sb.toString(), text);
+  }
+
+  @Test
+  public void testReaderBadBoundsThrowWithoutConsuming() throws IOException
+  {
+    Reader in = IO.using(context).stringIO("abc").asReader();
+    char[] buf = new char[4];
+
+    assertThrows(IndexOutOfBoundsException.class, () -> in.read(buf, 3, 2));
+    assertThrows(IndexOutOfBoundsException.class, () -> in.read(buf, -1, 1));
+    assertThrows(IndexOutOfBoundsException.class, () -> in.read(buf, 0, -1));
+    assertEquals(in.read(buf, 4, 0), 0);
+    assertEquals(readAll(in), "abc");
+  }
 }

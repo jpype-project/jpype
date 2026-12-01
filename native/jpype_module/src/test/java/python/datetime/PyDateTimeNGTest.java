@@ -129,4 +129,20 @@ public class PyDateTimeNGTest extends PyTestHarness
     assertTrue(later.compareTo(earlier) > 0);
   }
 
+  @Test
+  public void testFromInstantFarFromEpochKeepsMicros()
+  {
+    Instant[] instants =
+    {
+      Instant.parse("9999-12-31T23:59:59.999999Z"),
+      Instant.parse("0001-01-01T00:00:00.000001Z"),
+      Instant.parse("2400-06-15T12:34:56.123457Z"),
+      Instant.ofEpochSecond(-1, 999_999_000)
+    };
+    for (Instant instant : instants)
+    {
+      PyDateTime dt = DateTime.using(context).dateTimeFromInstant(instant);
+      assertEquals(dt.toInstant(), instant);
+    }
+  }
 }

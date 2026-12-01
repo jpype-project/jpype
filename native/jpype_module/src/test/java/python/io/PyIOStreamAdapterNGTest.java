@@ -103,4 +103,26 @@ public class PyIOStreamAdapterNGTest extends PyTestHarness
 
     assertEquals(dest.getvalue().decode("utf-8", null).toString(), "test");
   }
+
+  @Test
+  public void testInputStreamBadBoundsThrowWithoutConsuming() throws IOException
+  {
+    InputStream in = IO.using(context).bytesIO(context.bytesFromHex("616263")).asInputStream();
+    byte[] buf = new byte[4];
+
+    assertThrows(IndexOutOfBoundsException.class, () -> in.read(buf, 3, 2));
+    assertThrows(IndexOutOfBoundsException.class, () -> in.read(buf, -1, 1));
+    assertThrows(IndexOutOfBoundsException.class, () -> in.read(buf, 0, -1));
+    assertEquals(in.read(buf, 4, 0), 0);
+    assertEquals(in.read(buf, 0, 4), 3);
+    assertEquals(new String(buf, 0, 3, java.nio.charset.StandardCharsets.US_ASCII), "abc");
+  }
+
+  @Test
+  public void testOutputStreamBadBoundsThrow() throws IOException
+  {
+    OutputStream out = IO.using(context).bytesIO().asOutputStream();
+
+    assertThrows(IndexOutOfBoundsException.class, () -> out.write(new byte[4], 3, 2));
+  }
 }

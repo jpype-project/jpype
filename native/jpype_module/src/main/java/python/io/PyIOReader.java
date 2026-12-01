@@ -17,20 +17,25 @@
 package python.io;
 
 import java.io.Reader;
-import python.lang.PyString;
+import java.util.Objects;
 
 /**
  * Adapts a {@link PyTextIOBase} to {@link java.io.Reader}, backing
  * {@link PyTextIOBase#asReader()}.
  *
  * Lets a {@code python.io} text object stand in wherever Java code expects a
- * real {@code Reader}. Reads are served out of an internal buffer (default
- * 8KB chars) refilled with a single bulk {@link PyTextIOBase#read(int)}
- * call, so single-char {@code read()} calls (via {@link Reader}'s default
- * {@code read()}, which delegates to {@code read(char[], int, int)}) and
- * small bulk requests no longer cost one bridge round trip each; a request
- * at least as large as the buffer bypasses it and reads straight into the
- * caller's array.
+ * real {@code Reader}. Reads are served out of the text returned by the
+ * last bulk {@link PyTextIOBase#read(int)} call, which asks for at least
+ * the buffer size (default 8K) characters, so single-char {@code read()}
+ * calls (via {@link Reader}'s default {@code read()}, which delegates to
+ * {@code read(char[], int, int)}) and small bulk requests do not cost one
+ * bridge round trip each; a request at least as large as the buffer is
+ * served by a single call sized to the request.
+ *
+ * Python counts string length in code points while Java counts UTF-16
+ * units, so a chunk holding non-BMP characters can be longer than the
+ * number of characters requested. The undelivered remainder is kept and
+ * returned by the following calls.
  */
 final class PyIOReader extends Reader
 {
@@ -38,9 +43,9 @@ final class PyIOReader extends Reader
   static final int DEFAULT_BUFFER_SIZE = 8192;
 
   private final PyTextIOBase stream;
-  private final char[] buffer;
+  private final int bufferSize;
+  private String pending = "";
   private int pos;
-  private int limit;
 
   PyIOReader(PyTextIOBase stream)
   {
@@ -50,40 +55,25 @@ final class PyIOReader extends Reader
   PyIOReader(PyTextIOBase stream, int bufferSize)
   {
     this.stream = stream;
-    this.buffer = new char[bufferSize];
-  }
-
-  private int fill()
-  {
-    PyString chunk = stream.read(buffer.length);
-    int n = chunk.length();
-    chunk.toString().getChars(0, n, buffer, 0);
-    pos = 0;
-    limit = n;
-    return n;
+    this.bufferSize = bufferSize;
   }
 
   @Override
   public int read(char[] cbuf, int off, int len)
   {
+    Objects.checkFromIndexSize(off, len, cbuf.length);
     if (len == 0)
       return 0;
-    if (pos >= limit)
+    if (pos >= pending.length())
     {
-      if (len >= buffer.length)
-      {
-        PyString chunk = stream.read(len);
-        int n = chunk.length();
-        if (n == 0)
-          return -1;
-        chunk.toString().getChars(0, n, cbuf, off);
-        return n;
-      }
-      if (fill() == 0)
+      String chunk = stream.read(Math.max(len, bufferSize)).toString();
+      if (chunk.isEmpty())
         return -1;
+      pending = chunk;
+      pos = 0;
     }
-    int n = Math.min(len, limit - pos);
-    System.arraycopy(buffer, pos, cbuf, off, n);
+    int n = Math.min(len, pending.length() - pos);
+    pending.getChars(pos, pos + n, cbuf, off);
     pos += n;
     return n;
   }

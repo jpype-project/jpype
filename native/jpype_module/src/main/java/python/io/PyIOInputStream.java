@@ -17,6 +17,7 @@
 package python.io;
 
 import java.io.InputStream;
+import java.util.Objects;
 import python.lang.PyBytes;
 
 /**
@@ -79,6 +80,7 @@ final class PyIOInputStream extends InputStream
   @Override
   public int read(byte[] b, int off, int len)
   {
+    Objects.checkFromIndexSize(off, len, b.length);
     if (len == 0)
       return 0;
     if (pos >= limit)

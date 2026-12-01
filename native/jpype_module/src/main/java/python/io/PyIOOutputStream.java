@@ -17,6 +17,7 @@
 package python.io;
 
 import java.util.Arrays;
+import java.util.Objects;
 import python.lang.PyBytes;
 
 /**
@@ -72,6 +73,7 @@ final class PyIOOutputStream extends java.io.OutputStream
   @Override
   public void write(byte[] b, int off, int len)
   {
+    Objects.checkFromIndexSize(off, len, b.length);
     if (len == 0)
       return;
     if (len >= buffer.length)

@@ -67,4 +67,20 @@ public class PyTimeDeltaNGTest extends PyTestHarness
     assertTrue(longer.compareTo(shorter) > 0);
   }
 
+  @Test
+  public void testTimeDeltaFromLargeDuration()
+  {
+    Duration[] durations =
+    {
+      Duration.ofSeconds(3_000_000_000L, 123_456_000),
+      Duration.ofSeconds(-3_000_000_000L, 5_000),
+      Duration.ofDays(999_999_999L),
+      Duration.ofSeconds(-1, 1_000)
+    };
+    for (Duration duration : durations)
+    {
+      PyTimeDelta td = DateTime.using(context).timeDeltaFromDuration(duration);
+      assertEquals(td.toDuration(), duration);
+    }
+  }
 }
