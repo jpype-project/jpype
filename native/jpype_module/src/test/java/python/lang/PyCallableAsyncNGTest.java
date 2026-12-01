@@ -58,12 +58,26 @@ public class PyCallableAsyncNGTest extends PyTestHarness
     assertEquals(result.toString(), "42");
   }
 
-  @Test(timeOut = 15000, expectedExceptions = {TimeoutException.class, ExecutionException.class})
+  @Test(timeOut = 15000)
   public void testCallAsyncWithTimeoutExpires() throws Exception
   {
     PyCallable fn = (PyCallable) context.eval("__import__('time').sleep");
     Future<PyObject> future = fn.callAsyncWithTimeout(context.tuple(2.0), context.dict(), 200);
-    future.get(10, TimeUnit.SECONDS);
+    // The returned future surfaces the expired deadline as an
+    // ExecutionException wrapping TimeoutException; a Python error or any
+    // other failure from the call must not satisfy this test.
+    try
+    {
+      future.get(10, TimeUnit.SECONDS);
+      fail("expected the call to time out");
+    } catch (TimeoutException ex)
+    {
+      fail("the outer wait should not expire before the call's own timeout", ex);
+    } catch (ExecutionException ex)
+    {
+      assertTrue(ex.getCause() instanceof TimeoutException,
+              "expected TimeoutException as the cause, got: " + ex.getCause());
+    }
   }
 
 }

@@ -104,8 +104,14 @@ public class PyTypeNGTest extends PyTestHarness
   @Test
   public void testGetSubclasses()
   {
+    // __subclasses__() order depends on what has been imported so far, so
+    // check membership rather than position.
+    context.importModule("collections");
     PyType type = dictType;
-    assertEquals(((PyType) type.getSubclasses().get(0)).getName(), "OrderedDict");
+    java.util.Set<String> names = new java.util.HashSet<>();
+    for (Object sub : type.getSubclasses())
+      names.add(((PyType) sub).getName());
+    assertTrue(names.contains("OrderedDict"), "dict subclasses: " + names);
   }
 
 }

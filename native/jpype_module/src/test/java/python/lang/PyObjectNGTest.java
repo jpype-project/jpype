@@ -59,12 +59,16 @@ public class PyObjectNGTest extends PyTestHarness
   @Test
   public void testIdentity()
   {
-    PyObject str1 = (PyObject) context.eval("'A'");
+    context.exec("identity_probe = 'A'");
+    // Two separate lookups of one Python object give two Java references.
+    PyObject str1 = (PyObject) context.eval("identity_probe");
+    PyObject sameObject = (PyObject) context.eval("identity_probe");
     PyObject str2 = (PyObject) context.eval("'B'");
 
-    // Python identity test
-    assertNotEquals(str1, str2, "Distinct Python objects should not be equal");
-    assertEquals(str1, str1, "Same object should be equal");
+    assertTrue(str1.equals(sameObject), "Two references to one Python object must be equal");
+    assertEquals(str1.hashCode(), sameObject.hashCode(),
+            "Two references to one Python object must share a hash code");
+    assertFalse(str1.equals(str2), "Unequal Python objects must not be equal");
 
     // Verify hashCode consistency
     int initialHash = str1.hashCode();

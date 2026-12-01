@@ -146,11 +146,33 @@ public class DispatchFallbackNGTest extends PyTestHarness
             + "        return ('charlie', args)\n"
             + "\n"
             + "_df_concrete_iface = jpype.JClass('python.lang.PyAliceBobCharlieDerik')\n"
+            // Remember any existing method table so the registration can
+            // be undone (see removeConcreteRegistration); the harness
+            // interpreter is shared by every test class.
+            + "_df_saved_methods = _jpype._methods.get(_df_concrete_iface, _DFViaConcrete)\n"
             + "_jpype._concrete[_DFViaConcrete] = _df_concrete_iface\n"
             + "_jpype._methods[_df_concrete_iface] = {}\n"
             + "_df_concrete_fixture = _DFViaConcrete()\n"
     );
     return (PyAliceBobCharlieDerik) context.eval("_df_concrete_fixture");
+  }
+
+  /**
+   * Undoes {@link #makeFixtureViaConcreteRegistration()}'s additions to the
+   * process-wide {@code _jpype._concrete}/{@code _methods} tables. The
+   * fixture class itself is the "nothing was there" sentinel.
+   */
+  private void removeConcreteRegistration()
+  {
+    context.exec(
+            "import _jpype\n"
+            + "_jpype._concrete.pop(_DFViaConcrete, None)\n"
+            + "if _df_saved_methods is _DFViaConcrete:\n"
+            + "    _jpype._methods.pop(_df_concrete_iface, None)\n"
+            + "else:\n"
+            + "    _jpype._methods[_df_concrete_iface] = _df_saved_methods\n"
+            + "del _df_saved_methods, _df_concrete_fixture\n"
+    );
   }
 
   @Test
@@ -160,11 +182,16 @@ public class DispatchFallbackNGTest extends PyTestHarness
     // exact construction real SPI providers use must now also serve
     // $-methods, not just the explicit JProxy()+@-cast workaround.
     PyAliceBobCharlieDerik obj = makeFixtureViaConcreteRegistration();
-
-    assertEquals(obj.$alice(42L).toString(), "('alice', 42)");
-    assertEquals(obj.$bob(1L, 2L).toString(), "('bob', 1, 2, None)");
-    assertEquals(obj.$bob(1L, 2L, PyKwArgs.of().kw("key", "K")).toString(), "('bob', 1, 2, 'K')");
-    assertEquals(obj.$charlie(1L, 2L, 3L).toString(), "('charlie', (1, 2, 3))");
+    try
+    {
+      assertEquals(obj.$alice(42L).toString(), "('alice', 42)");
+      assertEquals(obj.$bob(1L, 2L).toString(), "('bob', 1, 2, None)");
+      assertEquals(obj.$bob(1L, 2L, PyKwArgs.of().kw("key", "K")).toString(), "('bob', 1, 2, 'K')");
+      assertEquals(obj.$charlie(1L, 2L, 3L).toString(), "('charlie', (1, 2, 3))");
+    } finally
+    {
+      removeConcreteRegistration();
+    }
   }
 
   @Test
@@ -279,21 +306,25 @@ public class DispatchFallbackNGTest extends PyTestHarness
   {
     PyAliceBobCharlieDerik obj = makeFixture();
 
-    // Not asserting obj.equals(obj) here: this fixture crosses through an
-    // extra explicit `targetClass @ pyProxy` cast (see makeFixture) to
-    // dodge the pythonConversion-wins-first ordering issue, and that
-    // appears to produce two distinct native proxy wrappers around the
-    // same underlying Python target - equals() came back false even
-    // though both sides' toString() printed identically. Plausibly a
-    // real, separate finding about identity through a double-hop
-    // construction, but orthogonal to this plan's actual subject ($
-    // dispatch fallback), so left as a noted anomaly rather than chased
-    // down here.
+    // obj.equals(obj) is not asserted here; it currently fails for this
+    // fixture and is tracked by testAtCastProxyEqualsIsReflexive.
     int h1 = obj.hashCode();
     int h2 = obj.hashCode();
     assertEquals(h1, h2, "Hash code must be stable");
     assertNotNull(obj.toString());
     assertNotNull(obj.getAttributes());
     assertNotNull(obj.getType());
+  }
+
+  @Test(enabled = false, description = "equals() is not reflexive for a proxy built through an explicit `iface @ JProxy(...)` cast")
+  public void testAtCastProxyEqualsIsReflexive()
+  {
+    // makeFixture() crosses through an extra `targetClass @ pyProxy` cast,
+    // which appears to yield two distinct native proxy wrappers around one
+    // Python target: equals() on the same Java reference returns false even
+    // though both sides print identically. Object.equals requires
+    // reflexivity.
+    PyAliceBobCharlieDerik obj = makeFixture();
+    assertTrue(obj.equals(obj), "equals() must be reflexive");
   }
 }

@@ -33,6 +33,7 @@ import static org.testng.Assert.assertNotNull;
 import static org.testng.Assert.assertNull;
 import static org.testng.Assert.assertThrows;
 import static org.testng.Assert.assertTrue;
+import static org.testng.Assert.expectThrows;
 
 /**
  * Exercises PEP 684 subinterpreter lifecycle: creation, GIL release back to
@@ -271,7 +272,9 @@ public class SubInterpreterNGTest extends PyTestHarness
       PyDict globals2 = bootstrap.dictFromMap(vars);
       Script script2 = new Script(sub2, globals2, globals2);
 
-      assertThrows(RuntimeException.class, () -> script2.eval("container.get(0)"));
+      RuntimeException ex = expectThrows(RuntimeException.class, () -> script2.eval("container.get(0)"));
+      assertTrue(String.valueOf(ex.getMessage()).contains("different interpreter"),
+              "expected the cross-interpreter guard to reject the proxy, got: " + ex);
     } finally
     {
       sub1.close();
@@ -304,7 +307,8 @@ public class SubInterpreterNGTest extends PyTestHarness
     SubInterpreter sub = startOrSkip();
     try
     {
-      assertThrows(RuntimeException.class, () -> sub.setBackend(null, (Backend) null));
+      RuntimeException ex = expectThrows(RuntimeException.class, () -> sub.setBackend(null, (Backend) null));
+      assertEquals(ex.getMessage(), "Backend reconfigured");
     } finally
     {
       sub.close();
@@ -317,7 +321,8 @@ public class SubInterpreterNGTest extends PyTestHarness
     SubInterpreter sub = startOrSkip();
     try
     {
-      assertThrows(RuntimeException.class, () -> sub.setInstaller((Installer) null));
+      RuntimeException ex = expectThrows(RuntimeException.class, () -> sub.setInstaller((Installer) null));
+      assertEquals(ex.getMessage(), "Installer reconfigured");
     } finally
     {
       sub.close();

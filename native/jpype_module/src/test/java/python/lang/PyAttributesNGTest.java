@@ -84,7 +84,7 @@ public class PyAttributesNGTest extends PyTestHarness
     PyList dir = attrs.dir();
 
     assertNotNull(dir);
-    assertTrue(dir.contains(context.str("name")) || dir.toString().contains("name"));
+    assertTrue(dir.contains(context.str("name")));
   }
 
   @Test

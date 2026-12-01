@@ -45,7 +45,7 @@ public class PyDictNGTest extends PyTestHarness
   {
     PyDict dict = dictOf("key1", context.str("value1"));
 
-    assertTrue(dict.containsValue(context.str("value1")) || dict.values().toString().contains("value1"));
+    assertTrue(dict.containsValue(context.str("value1")));
     assertFalse(dict.containsValue(context.str("missing")));
   }
 

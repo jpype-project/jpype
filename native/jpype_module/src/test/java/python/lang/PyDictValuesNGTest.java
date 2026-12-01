@@ -59,8 +59,7 @@ public class PyDictValuesNGTest extends PyTestHarness
             "c", context.str("z"));
     PyDictValues<?> values = new PyDictValues<>(dict);
 
-    assertTrue(values.containsAll(Arrays.asList(context.str("x"), context.str("y")))
-            || values.toString().contains("x") && values.toString().contains("y"));
+    assertTrue(values.containsAll(Arrays.asList(context.str("x"), context.str("y"))));
     assertFalse(values.containsAll(Arrays.asList(context.str("x"), context.str("missing"))));
   }
 
@@ -70,8 +69,8 @@ public class PyDictValuesNGTest extends PyTestHarness
     PyDict dict = dictOf("a", context.str("x"), "b", context.str("y"));
     PyDictValues<?> values = new PyDictValues<>(dict);
 
-    assertTrue(values.contains(context.str("x")) || values.toString().contains("x"));
-    assertTrue(values.contains(context.str("y")) || values.toString().contains("y"));
+    assertTrue(values.contains(context.str("x")));
+    assertTrue(values.contains(context.str("y")));
   }
 
   @Test

@@ -3,6 +3,8 @@ package python.lang;
 
 import static org.testng.Assert.*;
 import org.testng.annotations.Test;
+import python.exceptions.PyIndexError;
+import python.exceptions.PyValueError;
 
 public class PyBytesNGTest extends PyTestHarness
 {
@@ -72,7 +74,7 @@ public class PyBytesNGTest extends PyTestHarness
     assertEquals(instance.get(4).toNumber().intValue(), 111);
   }
 
-  @Test(expectedExceptions = RuntimeException.class)
+  @Test(expectedExceptions = PyValueError.class)
   public void testFromHexInvalidThrows()
   {
     context.bytesFromHex("not_hex");
@@ -88,7 +90,7 @@ public class PyBytesNGTest extends PyTestHarness
     assertEquals(instance.get(2).toNumber().intValue(), 67);
   }
 
-  @Test(expectedExceptions = RuntimeException.class)
+  @Test(expectedExceptions = PyIndexError.class)
   public void testGetOutOfBoundsThrows()
   {
     PyBytes instance = context.bytesFromHex("41");

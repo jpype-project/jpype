@@ -39,6 +39,7 @@ public class PyAbstractSetNGTest extends PyTestHarness
     assertFalse(set.iterator().hasNext());
   }
 
+  @Test
   public void testIteratorTraversesElements()
   {
     PyAbstractSet<PyObject> set = context.set(Arrays.asList("a", "b", "c"));

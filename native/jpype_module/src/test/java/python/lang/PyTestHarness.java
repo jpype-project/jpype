@@ -49,14 +49,6 @@ public class PyTestHarness
     }
   }
 
-  @BeforeMethod
-  public void logTestStart(java.lang.reflect.Method method)
-  {
-    // Standard out is often more reliable than loggers during a hard native crash
-    System.out.println(">>> RUNNING TEST: " + method.getName());
-    System.out.flush();
-  }
-
   @AfterMethod
   public void checkGilReleased(java.lang.reflect.Method method)
   {
@@ -70,19 +62,7 @@ public class PyTestHarness
   @AfterSuite(alwaysRun = true)
   public void tearDownBridge()
   {
-    System.out.println(">>> Shutting down JPype Bridge...");
     if (MainInterpreter.getInstance().isStarted())
-    {
-      System.out.println("Close bridge");
       MainInterpreter.getInstance().close();
-      System.out.println("Bridge down");
-      try
-      {
-        System.out.println(context.eval("hello"));
-      } catch (Throwable ex)
-      {
-        System.out.println("Got " + ex);
-      }
-    }
   }
 }

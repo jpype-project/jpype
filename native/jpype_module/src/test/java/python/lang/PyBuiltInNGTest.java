@@ -3,6 +3,9 @@ package python.lang;
 
 import static org.testng.Assert.*;
 import org.testng.annotations.Test;
+import python.exceptions.PyAttributeError;
+import python.exceptions.PySyntaxError;
+import python.exceptions.PyTypeError;
 import java.util.Arrays;
 import java.util.List;
 
@@ -64,7 +67,7 @@ public class PyBuiltInNGTest extends PyTestHarness
     assertFalse(context.hasattr(obj, "flag"));
   }
 
-  @Test(expectedExceptions = RuntimeException.class)
+  @Test(expectedExceptions = PyAttributeError.class)
   public void testDelattrMissingThrows()
   {
     context.exec(
@@ -147,7 +150,7 @@ public class PyBuiltInNGTest extends PyTestHarness
     assertEquals(((PyInt) result).toNumber().longValue(), 2L);
   }
 
-  @Test(expectedExceptions = RuntimeException.class)
+  @Test(expectedExceptions = PySyntaxError.class)
   public void testEvalInvalidExpressionThrows()
   {
     context.eval("1 + ", context.dict(), context.dict());
@@ -265,12 +268,10 @@ public class PyBuiltInNGTest extends PyTestHarness
     PyObject fallback = context.str("fallback");
     PyObject result = context.getattrDefault(obj, "missing", fallback);
 
-    System.out.println(result.equals(fallback));
-    System.out.println(fallback.equals(result));
     assertEquals(result, fallback);
   }
 
-  @Test(expectedExceptions = RuntimeException.class)
+  @Test(expectedExceptions = PyAttributeError.class)
   public void testGetattrMissingThrows()
   {
     PyObject obj = (PyObject) context.eval("object()");
@@ -324,7 +325,7 @@ public class PyBuiltInNGTest extends PyTestHarness
     assertTrue(context.isinstance(value, type));
   }
 
-  @Test(expectedExceptions = RuntimeException.class)
+  @Test(expectedExceptions = PyTypeError.class)
   public void testIterOnNonIterableThrows()
   {
     context.iter(context.$int(5));

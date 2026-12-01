@@ -77,13 +77,21 @@ public class InterpreterStdioNGTest extends PyTestHarness
   {
     MainInterpreter interpreter = MainInterpreter.getInstance();
     ByteArrayOutputStream captured = new ByteArrayOutputStream();
-    interpreter.setOutput(captured);
-    interpreter.resetOutput();
-    // After reset, sys.stdout must be back to the real __stdout__ object -
-    // no more writes should land in our captured buffer.
-    context.exec("print('after reset', end='')");
-    context.exec("import sys; sys.stdout.flush()");
-    assertEquals(captured.toByteArray().length, 0);
+    try
+    {
+      interpreter.setOutput(captured);
+      interpreter.resetOutput();
+      // After reset, sys.stdout must be back to the real __stdout__ object -
+      // no more writes should land in our captured buffer.
+      context.exec("print('after reset', end='')");
+      context.exec("import sys; sys.stdout.flush()");
+      assertEquals(captured.toByteArray().length, 0);
+    } finally
+    {
+      // Restore even if the reset under test failed, so later tests are
+      // not left writing into this buffer. Resetting twice is harmless.
+      interpreter.resetOutput();
+    }
   }
 
   @Test

@@ -33,6 +33,7 @@ import static org.testng.Assert.assertEquals;
 import static org.testng.Assert.assertFalse;
 import static org.testng.Assert.assertNotSame;
 import static org.testng.Assert.assertSame;
+import static org.testng.Assert.assertTrue;
 
 /**
  * Exercises {@link SubInterpreterBuilder}: the {@code Option} EnumSet
@@ -47,6 +48,37 @@ public class SubInterpreterBuilderNGTest extends PyTestHarness
 {
 
   private static final String UNSUPPORTED_MESSAGE = "Subinterpreters not supported";
+
+  // CPython runtime feature-flag bits (Py_RTFLAGS_* in pycore_interp.h)
+  // as reported by _testinternalcapi.get_interp_settings().
+  private static final long RTFLAG_USE_MAIN_OBMALLOC = 1L << 5;
+  private static final long RTFLAG_MULTI_INTERP_EXTENSIONS = 1L << 8;
+  private static final long RTFLAG_THREADS = 1L << 10;
+
+  /**
+   * Reads back the configuration the running interpreter was actually
+   * created with. CPython only exposes this through its private test module,
+   * so skip when that module is unavailable (some distributions strip it)
+   * or its result shape differs from the one this test understands.
+   */
+  private static long[] interpSettings(Script script)
+  {
+    try
+    {
+      script.exec("import _testinternalcapi as _tic\n"
+              + "_settings = _tic.get_interp_settings()\n"
+              + "_flags = int(_settings['feature_flags'])\n"
+              + "_own_gil = 1 if _settings['own_gil'] else 0\n");
+    } catch (RuntimeException ex)
+    {
+      throw new SkipException("_testinternalcapi.get_interp_settings() not available", ex);
+    }
+    return new long[]
+    {
+      Long.parseLong(script.eval("_flags").toString()),
+      Long.parseLong(script.eval("_own_gil").toString())
+    };
+  }
 
   private SubInterpreter startOrSkip(SubInterpreterBuilder builder)
   {
@@ -71,6 +103,12 @@ public class SubInterpreterBuilderNGTest extends PyTestHarness
     {
       Script script = new Script(sub);
       assertEquals(script.eval("1 + 1").toString(), "2");
+      long[] settings = interpSettings(script);
+      assertEquals(settings[1], 0L, "elevated() must share the main GIL");
+      assertTrue((settings[0] & RTFLAG_USE_MAIN_OBMALLOC) != 0,
+              "elevated() must use the main obmalloc arena");
+      assertEquals(settings[0] & RTFLAG_MULTI_INTERP_EXTENSIONS, 0L,
+              "elevated() must not check multi-interpreter extensions");
     } finally
     {
       sub.close();
@@ -90,6 +128,14 @@ public class SubInterpreterBuilderNGTest extends PyTestHarness
     {
       Script script = new Script(sub);
       assertEquals(script.eval("1 + 1").toString(), "2");
+      long[] settings = interpSettings(script);
+      assertEquals(settings[1], 1L, "default builder must give the subinterpreter its own GIL");
+      assertEquals(settings[0] & RTFLAG_USE_MAIN_OBMALLOC, 0L,
+              "default builder must give the subinterpreter its own obmalloc arena");
+      assertTrue((settings[0] & RTFLAG_MULTI_INTERP_EXTENSIONS) != 0,
+              "default builder must check multi-interpreter extensions");
+      assertTrue((settings[0] & RTFLAG_THREADS) != 0,
+              "default builder must allow threads");
     } finally
     {
       sub.close();
@@ -107,7 +153,18 @@ public class SubInterpreterBuilderNGTest extends PyTestHarness
     try
     {
       Script script = new Script(sub);
+      // Import in a fresh namespace so this exercises _jpype's module init
+      // under check_multi_interp_extensions, and that the module object
+      // belongs to this subinterpreter.
+      script.exec("import _jpype as _jp_mod");
+      assertEquals(script.eval("_jp_mod.__name__").toString(), "_jpype");
       assertEquals(script.eval("1 + 1").toString(), "2");
+      long[] settings = interpSettings(script);
+      assertEquals(settings[1], 1L, "ownGil() must give the subinterpreter its own GIL");
+      assertEquals(settings[0] & RTFLAG_USE_MAIN_OBMALLOC, 0L,
+              "ownGil() must give the subinterpreter its own obmalloc arena");
+      assertTrue((settings[0] & RTFLAG_MULTI_INTERP_EXTENSIONS) != 0,
+              "ownGil() must check multi-interpreter extensions");
     } finally
     {
       sub.close();
