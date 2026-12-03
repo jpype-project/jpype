@@ -224,6 +224,9 @@ class CustomizerTestCase(common.JPypeTestCase):
         # Every type reachable through __subclasses__() is a real Java
         # class, so class_ works on each one (#1637).
         jpype.JClass("java.lang.Thread")
+        # An anonymous Java subclass gets a shared "$Anonymous" type that
+        # stands in for its parent class.
+        jpype.JClass("jpype.types.VirtualTest").getCharAnonExtends()
         todo, found = [jpype.JClass("java.lang.Object")], set()
         while todo:
             for sub in todo.pop().__subclasses__():
@@ -233,8 +236,14 @@ class CustomizerTestCase(common.JPypeTestCase):
         names = [cls.__name__ for cls in found]
         self.assertIn("java.lang.Number", names)
         self.assertEqual(len(names), len(set(names)))
+        anonymous = [cls for cls in found if cls.__name__.endswith("$Anonymous")]
+        self.assertIn("jpype.types.VirtualTest.ClassCharSupplier$Anonymous",
+                      [cls.__name__ for cls in anonymous])
         for cls in found:
-            self.assertIs(jpype.JClass(cls.class_), cls)
+            if cls in anonymous:
+                self.assertEqual(cls.__bases__, (jpype.JClass(cls.class_),))
+            else:
+                self.assertIs(jpype.JClass(cls.class_), cls)
         # The hidden types JPype builds instances with are left out above,
         # but class_ still names the class they stand in for.
 
