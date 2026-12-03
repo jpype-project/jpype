@@ -770,6 +770,7 @@ class Cursor(object):
         self._jcx = connection._jcx
         self._resultSet = None
         self._statement = None
+        self._mayHaveMarkers = False
         self._rowcount = -1
         self._arraysize = 1
         self._description = None
@@ -804,11 +805,14 @@ class Cursor(object):
 
         param_tuple = tuple(params)
 
-        # Skip inspecting parameter metadata entirely for parameterless
-        # statements.  Some strict JDBC drivers raise when
-        # getParameterMetaData() is called on a statement with no
-        # parameter markers.
+        # A parameterless statement is only checked for qmark style markers,
+        # when its text contains "?", so other statements skip the metadata lookup,
+        # which costs a round trip on some drivers and raises on some strict
+        # drivers.  Some drivers execute a statement whose markers were
+        # never set, so the check cannot wait for a failure (#1646).
         if not param_tuple:
+            if self._mayHaveMarkers:
+                self._checkNoMarkers()
             return
 
         meta = self._statement.getParameterMetaData()
@@ -838,6 +842,21 @@ class Cursor(object):
         # Cache
         if hasattr(cx._setters, "_cachable"):
             self._parameterTypes = types
+
+    def _checkNoMarkers(self):
+        """ Raise ProgrammingError if the statement has parameter markers. """
+        # Checked once per prepared statement, such as for each set of an
+        # executemany.
+        self._mayHaveMarkers = False
+        try:
+            count = self._statement.getParameterMetaData().getParameterCount()
+        except _jpype._JException:
+            # A strict driver raises here for a statement with no markers,
+            # and an old one may not implement the lookup at all.
+            return
+        if count:
+            raise ProgrammingError(
+                "incorrect number of parameters (%d!=0)" % count)
 
     def _onResultSet(self, rs):
         meta = rs.getMetaData()
@@ -1164,6 +1183,7 @@ class Cursor(object):
             raise _UnsupportedTypeError(str(ex))
         except _SQLException as ex:
             raise ProgrammingError(ex.message()) from ex
+        self._mayHaveMarkers = "?" in operation
         self._executeone(parameters)
         return self
 
@@ -1221,6 +1241,7 @@ class Cursor(object):
         except _SQLException as ex:
             raise ProgrammingError(
                 "Failed to prepare '%s'" % operation) from ex
+        self._mayHaveMarkers = "?" in operation
         if self._connection._batch:
             return self._executeBatch(seq_of_parameters)
         else:  # pragma: no cover

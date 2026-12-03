@@ -1,0 +1,7 @@
+Fixed ``Cursor.execute()`` and ``executemany()`` in ``jpype.dbapi2`` with no
+parameters, on a statement that has parameter markers, raising the driver's
+exception, or with some drivers (such as current SQLite and Derby in a batch)
+running the statement with the markers unset.  They now raise
+``ProgrammingError``.  The driver's parameter metadata is only consulted when
+the statement text contains ``?`` (the ``qmark`` parameter style), so other
+statements without parameters still skip it.
