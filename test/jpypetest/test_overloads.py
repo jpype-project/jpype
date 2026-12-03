@@ -730,7 +730,7 @@ class DispatchCacheContentsTestCase(common.JPypeTestCase):
             JClass("java.lang.String").valueOf(dead)
 
         class Bad(float):
-            @property
+            @property  # type: ignore[misc]
             def __class__(self):
                 raise RuntimeError("no class")
         self.assertEqual(JClass("java.lang.Math").abs(Bad(-1.5)), 1.5)
