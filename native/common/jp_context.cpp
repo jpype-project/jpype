@@ -470,6 +470,9 @@ void JPContext::initializeResources(JNIEnv* env, bool interrupt)
 	m_Array = JPClassRef(frame, frame.FindClass("java/lang/reflect/Array"));
 	m_Array_NewInstanceID = frame.GetStaticMethodID(m_Array.get(), "newInstance",
 			"(Ljava/lang/Class;[I)Ljava/lang/Object;");
+	m_System = JPClassRef(frame, frame.FindClass("java/lang/System"));
+	m_System_ArrayCopyID = frame.GetStaticMethodID(m_System.get(), "arraycopy",
+			"(Ljava/lang/Object;ILjava/lang/Object;II)V");
 
 	// See JPMethod::invoke's isInterface()/IsInstanceOf(...,
 	// m_ReflectProxyClass) check for why this is needed.

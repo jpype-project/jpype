@@ -1,0 +1,7 @@
+Fixed a slice of a Java array passing the whole array when given to a Java
+method, constructor or field.  ``Arrays.toString(ja[1:3])`` printed every
+element, and ``ja[1:3].clone()`` copied the wrong elements.  A slice is
+still a view in Python; Java now receives a copy of
+the slice, as ``JObject(ja[1:3])`` already did, so changes Java makes to
+the copy, such as ``Arrays.sort(ja[1:3])``, do not reach the original
+array.

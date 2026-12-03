@@ -1751,7 +1751,11 @@ Java arrays provide several Python methods:
   Arrays can be accessed using slices, like Python lists. The slice operator is
   ``[start:stop:step]``. Note that array slices are views of the original array,
   so any alteration to the slice will affect the original array. Use the `clone`
-  method to create a copy of the slice if needed.
+  method to create a copy of the slice if needed. Java has no array views, so a
+  slice passed to Java is copied: Java sees only the slice's elements, and
+  changes Java makes to them do not reach the original array. Java methods
+  called on a slice itself, such as ``hashCode`` or ``getClass``, act on the
+  whole array.
 
 - **Set Item**:
   Array items can be set using the Python ``[]=`` operator.
