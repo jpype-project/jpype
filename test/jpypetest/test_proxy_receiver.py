@@ -258,3 +258,71 @@ class ProxyCallsTestCase(common.JPypeTestCase):
                 error = ValueError if method in ("callObject", "callArray") else NPE
                 with self.assertRaises(error):
                     getattr(self.RC, method)(None, *args)
+
+
+class JavaProxyTestCase(common.JPypeTestCase):
+    """Calls on a proxy created by java.lang.reflect.Proxy reach the proxy
+    method with the same signature, which picks the Method its handler
+    receives."""
+
+    def setUp(self):
+        common.JPypeTestCase.setUp(self)
+        self.JP = JClass("jpype.proxy.JavaProxies")
+        self.Wide = JClass("jpype.proxy.JavaProxies$Wide")
+        self.Narrow = JClass("jpype.proxy.JavaProxies$Narrow")
+        self.Derived = JClass("jpype.proxy.JavaProxies$Derived")
+
+    def call(self, f):
+        self.JP.take()
+        self.assertEqual(f(), "value")
+        return self.JP.take()
+
+    def testCovariantReturn(self):
+        # Both interfaces declare get(); the proxy method returning String
+        # is the most specific, whichever interface comes first.
+        for order in ((self.Wide, self.Narrow), (self.Narrow, self.Wide)):
+            p = self.JP.create(*order)
+            with self.subTest(order=[i.__name__ for i in order]):
+                self.assertEqual(self.call(lambda: p.get()), "Narrow.get/String")
+                self.assertEqual(self.call(lambda: type(p).get(p)), "Narrow.get/String")
+                self.assertEqual(self.call(lambda: self.Narrow.get(p)), "Narrow.get/String")
+                self.assertEqual(self.call(lambda: self.Wide.get(p)), "Wide.get/Object")
+
+    def testRedeclaredReturn(self):
+        p = self.JP.create(self.Derived)
+        self.assertEqual(self.call(lambda: p.get()), "Derived.get/String")
+        self.assertEqual(self.call(lambda: type(p).get(p)), "Derived.get/String")
+
+    def testNonPublicInterface(self):
+        p = self.JP.hidden()
+        self.JP.take()
+        self.assertEqual(p.hidden(1), 2)
+        self.assertEqual(self.JP.take(), "Hidden.hidden/int")
+
+    def testProxyTarget(self):
+        # Each method of a proxy class is called through the method it
+        # implements, never the proxy class's own (Android's CheckJNI
+        # rejects those).
+        TypeManager = JClass("org.jpype.manager.TypeManager")
+        target = TypeManager.class_.getDeclaredMethod(
+            "proxyTarget", JClass("java.lang.Class"), JClass("java.lang.reflect.Method"))
+        target.setAccessible(True)
+        cls = self.JP.create(self.Wide, self.Narrow).getClass()
+        expected = {
+            ("get", "java.lang.Object"): self.Wide,
+            ("get", "java.lang.String"): self.Narrow,
+            ("equals", "boolean"): JClass("java.lang.Object"),
+            ("hashCode", "int"): JClass("java.lang.Object"),
+            ("toString", "java.lang.String"): JClass("java.lang.Object"),
+        }
+        found = set()
+        for method in cls.getMethods():
+            key = (str(method.getName()), str(method.getReturnType().getName()))
+            if key not in expected:
+                continue
+            found.add(key)
+            with self.subTest(method=key):
+                result = target.invoke(None, cls, method)
+                self.assertEqual(result.getDeclaringClass(), expected[key].class_)
+                self.assertEqual(result.getReturnType(), method.getReturnType())
+        self.assertEqual(found, set(expected))

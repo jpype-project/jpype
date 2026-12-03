@@ -701,30 +701,38 @@ public class TypeManager
 
   /**
    * Find the method a proxy class method implements: java.lang.Object's for
-   * equals, hashCode and toString (as Proxy does), otherwise the first
-   * interface that declares it.
+   * equals, hashCode and toString (as Proxy does), otherwise an interface
+   * method with the same name, parameters and return type.
+   *
+   * A proxy class declares one method for each distinct return type when its
+   * interfaces declare a method with different (covariant) return types. The
+   * return type selects which of them a call reaches, and that method chooses
+   * the Method its InvocationHandler receives.
    */
   static Method proxyTarget(Class<?> cls, Method method)
   {
     Method target = findPublicMethod(Object.class, method);
+    if (target != null)
+      return target;
     for (Class<?> intf : cls.getInterfaces())
     {
+      target = findPublicMethod(intf, method);
       if (target != null)
         return target;
-      target = findPublicMethod(intf, method);
     }
-    return target != null ? target : method;
+    return method;
   }
 
   private static Method findPublicMethod(Class<?> cls, Method method)
   {
-    try
+    for (Method m : cls.getMethods())
     {
-      return cls.getMethod(method.getName(), method.getParameterTypes());
-    } catch (NoSuchMethodException ex)
-    {
-      return null;
+      if (m.getName().equals(method.getName())
+              && m.getReturnType() == method.getReturnType()
+              && Arrays.equals(m.getParameterTypes(), method.getParameterTypes()))
+        return m;
     }
+    return null;
   }
 
   private long createMethodDispatch(
