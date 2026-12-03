@@ -517,7 +517,11 @@ PyObject *PyJPModule_getClass(PyObject* module, PyObject *obj)
 		}
 	} else
 	{
-		// From an existing java.lang.Class object
+		// From an existing java.lang.Class object.  A hidden concrete
+		// companion has no Java slot; use the class it stands in for.
+		PyTypeObject *abstractType = PyType_Check(obj) ? PyJPClass_getAbstract((PyTypeObject*) obj) : nullptr;
+		if (abstractType != nullptr)
+			obj = (PyObject*) abstractType;
 		JPClass *valueCls = PyJPValue_getJPClass(obj);
 		if (valueCls == nullptr || valueCls != context->_java_lang_Class)
 		{
