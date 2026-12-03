@@ -204,3 +204,80 @@ class ConversionTestCase(common.JPypeTestCase):
             warnings.filterwarnings("ignore", category=DeprecationWarning)
             String.copyValueOf(b"abc")
         self.assertEqual([w.category for w in caught], [jpype.JPypeDeprecationWarning])
+
+
+class BufferElementTestCase(common.JPypeTestCase):
+    """ A buffer whose items are stored like the Java element type picks that
+    primitive array over the others (#1645). """
+
+    def setUp(self):
+        common.JPypeTestCase.setUp(self)
+        self.take = JClass("jpype.array.BufferOverloads").take
+
+    def testBytesLike(self):
+        import array
+        for value in (memoryview(b"AB"), memoryview(bytearray(b"AB")),
+                      bytearray(b"AB"), array.array("b", b"AB"),
+                      array.array("B", b"AB")):
+            self.assertEqual(self.take(value), "byte[65, 66]", value)
+            self.assertEqual(str(JString(value)), "AB", value)
+
+    def testArrayModule(self):
+        import array
+        self.assertEqual(self.take(array.array("h", [1, -2])), "short[1, -2]")
+        self.assertEqual(self.take(array.array("H", [1, 65535])), "char[1, 65535]")
+        self.assertEqual(self.take(array.array("i", [1, -2])), "int[1, -2]")
+        self.assertEqual(self.take(array.array("q", [1, -2])), "long[1, -2]")
+        self.assertEqual(self.take(array.array("f", [1.5])), "float[1.5]")
+        self.assertEqual(self.take(array.array("d", [1.5])), "double[1.5]")
+
+    def testBytearraySubclass(self):
+        # A subclass can change its items, so the overload chosen for one
+        # call is not reused for the next.
+        class Items(bytearray):
+            def __getitem__(self, index):
+                return 1.5 if bytearray.__getitem__(self, index) == 0 else 7
+        pair = JClass("jpype.array.BufferOverloads").pair
+        self.assertEqual(pair(Items(b"\x00")), "double")
+        with self.assertRaisesRegex(TypeError, "Ambiguous"):
+            pair(Items(b"\x01"))
+        self.assertEqual(self.take(Items(b"AB")), "byte[65, 66]")
+
+    @common.requireNumpy
+    def testNumpy(self):
+        import numpy as np
+        cases = [
+            (np.bool_, [True, False], "boolean[true, false]"),
+            (np.int8, [1, -2], "byte[1, -2]"),
+            (np.uint8, [1, 255], "byte[1, -1]"),
+            (np.uint16, [1, 65535], "char[1, 65535]"),
+            (np.int16, [1, -2], "short[1, -2]"),
+            (np.int32, [1, -2], "int[1, -2]"),
+            (np.int64, [1, -2], "long[1, -2]"),
+            (np.float32, [1.5], "float[1.5]"),
+            (np.float64, [1.5], "double[1.5]"),
+            (">i2", [1, -2], "short[1, -2]"),
+            ("<i4", [1, -2], "int[1, -2]"),
+            (">f8", [1.5], "double[1.5]"),
+        ]
+        # Alternating element types through the same method also checks
+        # that the choice is not reused from an earlier call.
+        for _ in range(2):
+            for dtype, values, expected in cases:
+                self.assertEqual(self.take(np.array(values, dtype=dtype)), expected, dtype)
+        self.assertEqual(str(JString(np.array([65, 66], dtype=np.uint8))), "AB")
+        self.assertEqual(str(JString(np.array([65, 66], dtype=np.int8))), "AB")
+
+    @common.requireNumpy
+    def testNoExactElement(self):
+        import numpy as np
+        # Java has no unsigned 32 or 64 bit type, so these stay ambiguous.
+        for dtype in (np.uint32, np.uint64):
+            with self.assertRaisesRegex(TypeError, "Ambiguous"):
+                self.take(np.array([1, 2], dtype=dtype))
+        # A two dimensional buffer is not a buffer of bytes.
+        byte = JArray(JByte)
+        self.assertNotEqual(byte._canConvertToJava(np.zeros((2, 2), dtype=np.uint8)), "derived")
+        self.assertEqual(byte._canConvertToJava(np.zeros(2, dtype=np.uint8)), "derived")
+        self.assertEqual(byte._canConvertToJava(np.zeros(0, dtype=np.uint8)), "derived")
+        self.assertEqual(JArray(JChar)._canConvertToJava(np.zeros(2, dtype=np.uint8)), "implicit")
