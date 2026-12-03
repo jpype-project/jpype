@@ -74,6 +74,22 @@ public class JavaProxies
     return create(Hidden.class);
   }
 
+  /** What a Java call through Narrow passes to the handler. */
+  public static String viaNarrow(Object proxy)
+  {
+    log.setLength(0);
+    ((Narrow) proxy).get();
+    return take();
+  }
+
+  /** What a Java call through Wide passes to the handler. */
+  public static String viaWide(Object proxy)
+  {
+    log.setLength(0);
+    ((Wide) proxy).get();
+    return take();
+  }
+
   public static String take()
   {
     String out = log.toString();

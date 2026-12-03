@@ -25,6 +25,7 @@ import java.lang.reflect.Member;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.lang.reflect.Proxy;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.nio.Buffer;
 import java.util.HashMap;
@@ -936,10 +937,16 @@ public class TypeManager
    */
   public static LinkedList<Method> filterOverridden(Class<?> cls, Method[] methods)
   {
+    HashMap<String, List<Method>> byName = new HashMap<>();
+    for (Method m : cls.getMethods())
+    {
+      byName.computeIfAbsent(m.getName(), k -> new ArrayList<>()).add(m);
+    }
     LinkedList<Method> out = new LinkedList<>();
     for (Method method : methods)
     {
-      if (!Modifier.isPublic(method.getModifiers()) || isOverridden(cls, method))
+      if (!Modifier.isPublic(method.getModifiers())
+              || isOverridden(cls, method, byName.get(method.getName())))
         continue;
       out.add(method);
     }
@@ -957,13 +964,44 @@ public class TypeManager
    */
   public static boolean isOverridden(Class<?> cls, Method method)
   {
+    return isOverridden(cls, method, Arrays.asList(cls.getMethods()));
+  }
+
+  static boolean isOverridden(Class<?> cls, Method method, List<Method> sameName)
+  {
     try
     {
-      return !method.equals(cls.getMethod(method.getName(), method.getParameterTypes()));
+      Method chosen = cls.getMethod(method.getName(), method.getParameterTypes());
+      return !method.equals(narrowestReturn(chosen, sameName));
     } catch (NoSuchMethodException | SecurityException ex)
     {
       return false;
     }
+  }
+
+  /**
+   * A class can declare several public methods with the same name and
+   * parameters but different return types, such as a proxy whose interfaces
+   * declare a method with covariant return types, or a covariant override
+   * and its bridge. Of these, choose the one with the most specific return
+   * type, as Java does. HotSpot's Class.getMethod makes this choice, but not
+   * every JVM's does (Android's runtime can return another). Methods
+   * declared by other classes are left to Class.getMethod.
+   */
+  static Method narrowestReturn(Method chosen, List<Method> candidates)
+  {
+    if (candidates == null)
+      return chosen;
+    for (Method m : candidates)
+    {
+      if (m.getDeclaringClass() == chosen.getDeclaringClass()
+              && m.getName().equals(chosen.getName())
+              && m.getReturnType() != chosen.getReturnType()
+              && chosen.getReturnType().isAssignableFrom(m.getReturnType())
+              && Arrays.equals(m.getParameterTypes(), chosen.getParameterTypes()))
+        chosen = m;
+    }
+    return chosen;
   }
 
   /**

@@ -278,15 +278,43 @@ class JavaProxyTestCase(common.JPypeTestCase):
         return self.JP.take()
 
     def testCovariantReturn(self):
-        # Both interfaces declare get(); the proxy method returning String
-        # is the most specific, whichever interface comes first.
+        # Both interfaces declare get().  The handler receives the same
+        # Method as for the matching call from Java: the String one for a
+        # call resolving to the most specific return type.  (Which Method
+        # the proxy passes for each is up to the JVM.)
         for order in ((self.Wide, self.Narrow), (self.Narrow, self.Wide)):
             p = self.JP.create(*order)
+            narrow, wide = str(self.JP.viaNarrow(p)), str(self.JP.viaWide(p))
             with self.subTest(order=[i.__name__ for i in order]):
-                self.assertEqual(self.call(lambda: p.get()), "Narrow.get/String")
-                self.assertEqual(self.call(lambda: type(p).get(p)), "Narrow.get/String")
-                self.assertEqual(self.call(lambda: self.Narrow.get(p)), "Narrow.get/String")
-                self.assertEqual(self.call(lambda: self.Wide.get(p)), "Wide.get/Object")
+                self.assertEqual(self.call(lambda: p.get()), narrow)
+                self.assertEqual(self.call(lambda: type(p).get(p)), narrow)
+                self.assertEqual(self.call(lambda: self.Narrow.get(p)), narrow)
+                self.assertEqual(self.call(lambda: self.Wide.get(p)), wide)
+
+    def testNarrowestReturnChosen(self):
+        # Of methods differing only in return type, the one with the most
+        # specific return type is kept, whatever Class.getMethod returns
+        # (on Android it can return the other).
+        TM = JClass("org.jpype.manager.TypeManager")
+        narrowest = TM.class_.getDeclaredMethod(
+            "narrowestReturn", JClass("java.lang.reflect.Method"), JClass("java.util.List"))
+        narrowest.setAccessible(True)
+        methods = [m for m in self.JP.create(self.Wide, self.Narrow).getClass().getMethods()
+                   if m.getName() == "get"]
+        self.assertEqual(len(methods), 2)
+        Arrays = JClass("java.util.Arrays")
+        for chosen in methods:
+            for order in (methods, methods[::-1]):
+                result = narrowest.invoke(None, chosen, Arrays.asList(*order))
+                self.assertEqual(str(result.getReturnType().getName()), "java.lang.String")
+
+        # Only methods of the same name declared by the same class compete:
+        # a narrower method inherited from elsewhere, or with another name,
+        # does not replace the one Class.getMethod chose.
+        wide = [m for m in methods if str(m.getReturnType().getName()) == "java.lang.Object"][0]
+        others = Arrays.asList(self.Narrow.class_.getMethod("get"),
+                               wide.getDeclaringClass().getMethod("toString"))
+        self.assertEqual(narrowest.invoke(None, wide, others), wide)
 
     def testRedeclaredReturn(self):
         p = self.JP.create(self.Derived)
