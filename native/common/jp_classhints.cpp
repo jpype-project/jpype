@@ -520,16 +520,6 @@ public:
 			return match.type = JPMatch::_implicit;
 		}
 
-		// Check for bytearray - derived match for byte[] (issue #598)
-		// bytearray is semantically a mutable byte array, so it should
-		// match byte[] better than char[] (which gets _implicit)
-		// Use _derived instead of _exact to avoid caching issues
-		if (PyByteArray_Check(match.object))
-		{
-			match.conversion = this;
-			return match.type = JPMatch::_derived;
-		}
-
 		return match.type = JPMatch::_none;
 		JP_TRACE_OUT;
 	}
@@ -540,7 +530,6 @@ public:
 		if (acls->getComponentType() != JPContext_global->_byte)
 			return;
 		PyList_Append(info.implicit, (PyObject*) & PyBytes_Type);
-		PyList_Append(info.implicit, (PyObject*) & PyByteArray_Type);
 	}
 
 	jvalue convert(JPMatch &match) override
@@ -549,18 +538,7 @@ public:
 		jvalue res;
 		Py_ssize_t size = 0;
 		char *buffer = nullptr;
-
-		// Handle both bytes and bytearray
-		// matches() already verified it's one of these
-		if (PyBytes_Check(match.object))
-		{
-			PyBytes_AsStringAndSize(match.object, &buffer, &size); // internal reference
-		}
-		else // PyByteArray_Check
-		{
-			size = PyByteArray_GET_SIZE(match.object);
-			buffer = PyByteArray_AS_STRING(match.object); // internal reference
-		}
+		PyBytes_AsStringAndSize(match.object, &buffer, &size); // internal reference
 
 		jbyteArray byteArray = frame.NewByteArray((jsize) size);
 		frame.SetByteArrayRegion(byteArray, 0, (jsize) size, (jbyte*) buffer);
@@ -571,6 +549,42 @@ public:
 
 class JPConversionBuffer : public JPConversion
 {
+	// True when a buffer item is stored the way Java stores an element of
+	// componentType, in one dimension: the same kind and size, signed except for one-byte
+	// items (bytes are unsigned in Python) and char (unsigned in Java).
+	static bool isExactElement(JPClass *componentType, const Py_buffer &view)
+	{
+		if (view.ndim != 1)
+			return false;
+		const char *format = view.format;
+		if (format == nullptr)
+			format = "B";
+		if (*format == '@' || *format == '=' || *format == '<' || *format == '>' || *format == '!')
+			format++;
+		if (format[0] == 0 || format[1] != 0)
+			return false;
+		char code = format[0];
+		Py_ssize_t size = view.itemsize;
+		JPContext *context = JPContext_global;
+		if (componentType == context->_boolean)
+			return code == '?' && size == 1;
+		if (componentType == context->_byte)
+			return (code == 'b' || code == 'B') && size == 1;
+		if (componentType == context->_char)
+			return code == 'H' && size == 2;
+		if (componentType == context->_short)
+			return code == 'h' && size == 2;
+		if (componentType == context->_int)
+			return (code == 'i' || code == 'l') && size == 4;
+		if (componentType == context->_long)
+			return (code == 'l' || code == 'q') && size == 8;
+		if (componentType == context->_float)
+			return code == 'f' && size == 4;
+		if (componentType == context->_double)
+			return code == 'd' && size == 8;
+		return false;
+	}
+
 public:
 
 	JPMatch::Type matches(JPClass *cls, JPMatch &match) override
@@ -581,15 +595,11 @@ public:
 		if ( !componentType->isPrimitive())
 			return match.type = JPMatch::_none;
 
-		// Issue #598: bytearray should match byte[] not char[]
-		// byteArrayConversion handles this more specifically
-		if (PyByteArray_Check(match.object) &&
-		    (componentType == JPContext_global->_char || componentType == JPContext_global->_byte))
-			return match.type = JPMatch::_none;
-
-		// A sequence is matched by its first element.  Anything else,
-		// such as a numpy scalar, has no length and never matches.
-		if (PySequence_Check(match.object))
+		// A sequence is matched by its element format and first element.
+		// Anything else, such as a numpy scalar, has no length and never
+		// matches.  A bytearray always has format "B", so its match depends
+		// only on its type.  A subclass can change how its items are read.
+		if (PySequence_Check(match.object) && !PyByteArray_CheckExact(match.object))
 			match.contentDependent = true;
 
 		// If is isn't a buffer we can skip
@@ -608,6 +618,15 @@ public:
 			PyErr_Clear();
 			return match.type = JPMatch::_none;
 		}
+		match.closure = cls;
+		match.conversion = bufferConversion;
+
+		// Elements stored exactly as the Java component type rank above
+		// other primitive arrays, so a numpy uint8 array or a memoryview
+		// of bytes picks byte[] over char[] or short[].
+		if (isExactElement(componentType, buffer.getView()))
+			return match.type = JPMatch::_derived;
+
 		match.type = JPMatch::_implicit;
 		if (length > 0)
 		{
@@ -617,8 +636,6 @@ public:
 			if (imatch.type < match.type)
 				match.type = imatch.type;
 		}
-		match.closure = cls;
-		match.conversion = bufferConversion;
 		return match.type;
 		JP_TRACE_OUT;
 	}
@@ -636,6 +653,15 @@ public:
 		auto *acls = (JPArrayClass *) match.closure;
 		auto length = (jsize) PySequence_Length(match.object);
 		JPClass *ccls = acls->getComponentType();
+		if (ccls == JPContext_global->_byte && PyByteArray_CheckExact(match.object))
+		{
+			// The bytes are copied as they are, in one call.
+			jbyteArray byteArray = frame.NewByteArray(length);
+			frame.SetByteArrayRegion(byteArray, 0, length,
+					(jbyte*) PyByteArray_AS_STRING(match.object));
+			res.l = frame.keep(byteArray);
+			return res;
+		}
 		jarray array = ccls->newArrayOf(frame, (jsize) length);
 		ccls->setArrayRange(frame, array, 0, length, 1, match.object);
 		res.l = frame.keep(array);

@@ -580,26 +580,29 @@ class DispatchCacheContentsTestCase(common.JPypeTestCase):
         self.Contents = JClass('jpype.overloads.DispatchCache$Contents')
 
     def kinds(self):
+        # A buffer of signed 64 bit items is stored like long[], so it picks
+        # h(long[]); a list or tuple of ints is ambiguous.
         import array
-        yield "list", [1.5], [1, 2]
-        yield "tuple", (1.5,), (1, 2)
-        yield "array", array.array('d', [1.5]), array.array('q', [1, 2])
-        yield "memoryview", memoryview(array.array('d', [1.5])), memoryview(array.array('q', [1, 2]))
+        yield "list", [1.5], [1, 2], None
+        yield "tuple", (1.5,), (1, 2), None
+        yield "array", array.array('d', [1.5]), array.array('q', [1, 2]), "h(long[])"
+        yield "memoryview", memoryview(array.array('d', [1.5])), memoryview(array.array('q', [1, 2])), "h(long[])"
         try:
             import numpy as np
         except ImportError:
             return
-        yield "ndarray", np.array([1.5]), np.array([1, 2], dtype=np.int64)
+        yield "ndarray", np.array([1.5]), np.array([1, 2], dtype=np.int64), "h(long[])"
 
     def testContentsDecide(self):
-        for name, floats, ints in self.kinds():
+        for name, floats, ints, expected in self.kinds():
             with self.subTest(kind=name):
-                with self.assertRaisesRegex(TypeError, "Ambiguous"):
-                    self.Contents.h(ints)
-                self.assertEqual(self.Contents.h(floats), "h(double[])")
-                with self.assertRaisesRegex(TypeError, "Ambiguous"):
-                    self.Contents.h(ints)
-                self.assertEqual(self.Contents.h(floats), "h(double[])")
+                for _ in range(2):
+                    if expected is None:
+                        with self.assertRaisesRegex(TypeError, "Ambiguous"):
+                            self.Contents.h(ints)
+                    else:
+                        self.assertEqual(self.Contents.h(ints), expected)
+                    self.assertEqual(self.Contents.h(floats), "h(double[])")
 
     def checkHistory(self, method, ambiguous, other):
         # A call that is ambiguous on its own stays ambiguous after a call
