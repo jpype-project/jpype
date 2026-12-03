@@ -220,26 +220,55 @@ class CustomizerTestCase(common.JPypeTestCase):
         # retroactive registration.
         self.assertEqual(str(IRetroSub.removeA_), "jpype.override.Overrides.IRetroSub.remove")
 
+    @staticmethod
+    def _splitSubclasses(found):
+        # Classes defined in Python with a Java base ("class Sub(Number,
+        # internal=True)", as other tests do) have no Java class of their
+        # own, as in 1.7.1.  Everything else in the walk is a Java class.
+        java, python = [], []
+        for cls in found:
+            try:
+                cls.class_
+                java.append(cls)
+            except AttributeError:
+                python.append(cls)
+        return java, python
+
+    def assertNoCompanion(self, python):
+        # The hidden companions were named after their only base and
+        # defined in jpype's own modules; a class defined in Python code
+        # has its own name and the module it was written in.
+        for cls in python:
+            self.assertNotEqual([base.__name__ for base in cls.__bases__],
+                                [cls.__name__], cls)
+            self.assertNotIn(cls.__module__.split(".")[0], ("jpype", "_jpype"), cls)
+
     def testSubclassesHaveJavaSlot(self):
-        # Every type reachable through __subclasses__() is a real Java
+        # Every Java type reachable through __subclasses__() is a real Java
         # class, so class_ works on each one (#1637).
         jpype.JClass("java.lang.Thread")
         # An anonymous Java subclass gets a shared "$Anonymous" type that
         # stands in for its parent class.
         jpype.JClass("jpype.types.VirtualTest").getCharAnonExtends()
+
+        class PythonDefined(jpype.JClass("java.lang.Number"), internal=True):
+            pass
         todo, found = [jpype.JClass("java.lang.Object")], set()
         while todo:
             for sub in todo.pop().__subclasses__():
                 if sub not in found:
                     found.add(sub)
                     todo.append(sub)
-        names = [cls.__name__ for cls in found]
+        java, python = self._splitSubclasses(found)
+        self.assertIn(PythonDefined, python)
+        self.assertNoCompanion(python)
+        names = [cls.__name__ for cls in java]
         self.assertIn("java.lang.Number", names)
         self.assertEqual(len(names), len(set(names)))
-        anonymous = [cls for cls in found if cls.__name__.endswith("$Anonymous")]
+        anonymous = [cls for cls in java if cls.__name__.endswith("$Anonymous")]
         self.assertIn("jpype.types.VirtualTest.ClassCharSupplier$Anonymous",
                       [cls.__name__ for cls in anonymous])
-        for cls in found:
+        for cls in java:
             if cls in anonymous:
                 self.assertEqual(cls.__bases__, (jpype.JClass(cls.class_),))
             else:
@@ -329,21 +358,28 @@ class CustomizerTestCase(common.JPypeTestCase):
         self.assertEqual(cls.__dict__["_issue1637"], 1637)
         self.assertNotIn("_issue1637", comp.__dict__)
 
-    def testRetroactiveClassInitReadsClass(self):
+    def testRetroactiveClassInitSeesNoCompanion(self):
         # A __jclass_init__ registered after the JVM started is applied to
-        # the existing subclasses, and each of them has a Java class (#1637).
+        # the existing subclasses, and none of them is a hidden companion
+        # (#1637).
         jpype.JClass("java.lang.Integer")
+
+        class PythonDefined(jpype.JClass("java.lang.Number"), internal=True):
+            pass
         seen = []
 
         @jpype.JImplementationFor("java.lang.Number")
         class _Probe:
             def __jclass_init__(self):
-                seen.append((self, self.class_))
+                seen.append(self)
 
-        self.assertIn(jpype.JClass("java.lang.Number"), [cls for cls, _ in seen])
-        self.assertIn(jpype.JClass("java.lang.Integer"), [cls for cls, _ in seen])
-        for cls, jc in seen:
-            self.assertIs(jpype.JClass(jc), cls)
+        self.assertIn(jpype.JClass("java.lang.Number"), seen)
+        self.assertIn(jpype.JClass("java.lang.Integer"), seen)
+        java, python = self._splitSubclasses(seen)
+        self.assertIn(PythonDefined, python)
+        self.assertNoCompanion(python)
+        for cls in java:
+            self.assertIs(jpype.JClass(cls.class_), cls)
 
 
 @subrun.TestCase(individual=True)
