@@ -699,6 +699,34 @@ public class TypeManager
     }
   }
 
+  /**
+   * Find the method a proxy class method implements: java.lang.Object's for
+   * equals, hashCode and toString (as Proxy does), otherwise the first
+   * interface that declares it.
+   */
+  static Method proxyTarget(Class<?> cls, Method method)
+  {
+    Method target = findPublicMethod(Object.class, method);
+    for (Class<?> intf : cls.getInterfaces())
+    {
+      if (target != null)
+        return target;
+      target = findPublicMethod(intf, method);
+    }
+    return target != null ? target : method;
+  }
+
+  private static Method findPublicMethod(Class<?> cls, Method method)
+  {
+    try
+    {
+      return cls.getMethod(method.getName(), method.getParameterTypes());
+    } catch (NoSuchMethodException ex)
+    {
+      return null;
+    }
+  }
+
   private long createMethodDispatch(
           ClassDescriptor desc,
           String key,
@@ -786,13 +814,22 @@ public class TypeManager
         modifiers |= ModifierCode.BEAN_MUTATOR.value;
       if (isBeanAccessor(method))
         modifiers |= ModifierCode.BEAN_ACCESSOR.value;
-      if (isCallerSensitive(method))
+      // A method generated on a proxy class is called through the id of
+      // the method it implements; ART rejects JNI calls through the ids of
+      // proxy methods.
+      Method target = method;
+      if (Proxy.isProxyClass(desc.cls))
+      {
+        target = proxyTarget(desc.cls, method);
+        modifiers |= ModifierCode.PROXY.value;
+      }
+      if (isCallerSensitive(target))
         modifiers |= ModifierCode.CALLER_SENSITIVE.value;
 
       ov.ptr = typeFactory.defineMethod(context,
               desc.classPtr,
               method.toString(),
-              method,
+              target,
               precedencePtrs,
               modifiers);
       overloadPtrs[--n] = ov.ptr;
