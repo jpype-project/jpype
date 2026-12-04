@@ -109,54 +109,50 @@ exceptions:
 .. autoclass:: jpype.dbapi2.ProgrammingError
 .. autoclass:: jpype.dbapi2.NotSupportedError
 
-Python exceptions are more fine grain than JDBC exceptions.  Wherever possible
-we have redirected the Java exception to the nearest Python exception.  However,
-there are cases in which the Java exception may appear.  Those exceptions
-inherit from :py:class:`jpype.dbapi2.Error`.  This is the exception inheritance layout::
+Every ``java.sql.SQLException`` raised by the driver is raised as one of
+these DB-API exceptions, so code written against PEP 249 does not need to
+know about Java.  The Java exception is kept: it is the ``__cause__`` of the
+DB-API exception and its ``java_exception`` attribute, and its SQLState and
+vendor error code are the ``sqlstate`` and ``errorcode`` attributes (all
+three are None on errors that did not come from the driver).
 
-    Exception
-    |__Warning
-    |__Error
-       |__InterfaceError
-       |__java.sql.SQLError
-       |  |__java.sql.BatchUpdateException
-       |  |__java.sql.RowSetWarning
-       |  |__java.sql.SerialException
-       |  |__java.sql.SQLClientInfoException
-       |  |__java.sql.SQLNonTransientException
-       |  |__java.sql.SQLRecoverableException
-       |  |__java.sql.SQLTransientException
-       |  |__java.sql.SQLWarning
-       |  |__java.sql.SyncFactoryException
-       |  |__java.sql.SyncProviderException
-       |
-       |__DatabaseError
-          |__DataError
-          |__OperationalError
-          |__IntegrityError
-          |__InternalError
-          |__ProgrammingError
-          |__NotSupportedError
+The exception is chosen from the first of these that matches, looking at
+the exception, then at the exceptions chained with ``getNextException()``
+(where a batch update reports the statement that failed) and ``getCause()``:
 
-In addition, the JDBC 4 subclasses of ``java.sql.SQLException`` are also the
-matching DB-API exceptions, so an exception raised by the driver can be
-caught either way:
+- The JDBC 4 subclass the driver raised: ``SQLIntegrityConstraintViolationException``
+  is ``IntegrityError``; ``SQLDataException`` is ``DataError``;
+  ``SQLFeatureNotSupportedException`` is ``NotSupportedError``;
+  ``SQLSyntaxErrorException`` is ``ProgrammingError``; and
+  ``SQLInvalidAuthorizationSpecException``,
+  ``SQLNonTransientConnectionException``,
+  ``SQLTransientConnectionException``, ``SQLTimeoutException``,
+  ``SQLTransactionRollbackException`` and ``SQLRecoverableException`` are
+  ``OperationalError``.
 
-- ``java.sql.SQLIntegrityConstraintViolationException`` is an
-  :py:class:`~jpype.dbapi2.IntegrityError`,
-- ``java.sql.SQLDataException`` is a :py:class:`~jpype.dbapi2.DataError`,
-- ``java.sql.SQLFeatureNotSupportedException`` is a
-  :py:class:`~jpype.dbapi2.NotSupportedError`,
-- ``java.sql.SQLNonTransientConnectionException``,
-  ``java.sql.SQLTransientConnectionException`` and
-  ``java.sql.SQLTimeoutException`` are an
-  :py:class:`~jpype.dbapi2.OperationalError`.
+- The SQLState class (its first two characters): ``08`` (connection),
+  ``26``, ``27``, ``28``, ``34``, ``40`` (transaction rollback), ``53``,
+  ``54``, ``55``, ``57``, ``58`` and ``HV`` are ``OperationalError``; ``0A`` is ``NotSupportedError``; ``20``, ``21``,
+  ``3D``, ``3F``, ``42`` (syntax error or access rule violation) and ``44``
+  are ``ProgrammingError``; ``22`` is ``DataError``; ``23`` is
+  ``IntegrityError``; ``24``, ``25``, ``2B``, ``2D``, ``2F``, ``38``,
+  ``39``, ``3B``, ``F0``, ``P0`` and ``XX`` are ``InternalError``.  Of the
+  ODBC states some drivers use, ``HYC00`` is ``NotSupportedError`` and
+  ``HYT00``/``HYT01`` are ``OperationalError``.
 
-Portable code should catch the DB-API exceptions.  A future JPype release
-may raise them for driver errors that are not one of these Java classes as
-well (for example a plain ``SQLException`` whose SQLState marks an integrity
-violation); code that catches ``java.sql.SQLException`` would not see those.
+Anything else is a :py:class:`~jpype.dbapi2.DatabaseError`, except where a
+method documents a different exception: an error preparing a statement is a
+``ProgrammingError``, a failed ``commit()`` or ``rollback()`` an
+``OperationalError``, an unsupported ``isolation_level`` a
+``NotSupportedError``, and a getter or setter that cannot read or set a
+value an ``InterfaceError``.
 
+``java.sql.SQLException`` still has :py:class:`~jpype.dbapi2.Error` as a
+base, and the JDBC 4 subclasses above their DB-API exception, which matters
+only for exceptions from Java objects used directly, such as
+``Connection.connection``.  Up to JPype 1.8 the driver's exception was raised
+as is; ``except java.sql.SQLException`` around ``dbapi2`` calls no longer
+catches anything.
 
 
 Type Access
@@ -337,11 +333,9 @@ example, the default configuration maps ``BLOB`` to the same getter as
 ``getBlob()``, calling ``cur.fetchone(types=[BLOB])`` instead returns the
 column as a Java ``Blob`` object.
 
-Up to JPype 1.8, the ``types`` given to a ``.fetch*()`` call are also used
-by later fetches from the same result set that do not pass ``types``; such a
-fetch issues a :py:class:`FutureWarning`.  From JPype 1.9, ``types`` applies
-to the call it is given to only, so pass it to each ``.fetch*()`` call that
-needs it.
+The ``types`` given to a ``.fetch*()`` call apply to that call only, so
+pass them to each ``.fetch*()`` call that needs them.  (Up to JPype 1.8
+they were also used by later fetches from the same result set.)
 
 ======== ======================== =================== ============== ================= ===============
 Group    JDBC Type                Default Getter      Default Setter PyTypes           Special Getter

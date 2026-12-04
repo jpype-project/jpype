@@ -1,4 +1,5 @@
 # This file is Public Domain and may be used without restrictions.
+import jpype
 import jpype.dbapi2 as dbapi2
 import common
 import time
@@ -192,6 +193,213 @@ class CursorCallprocTestCase(common.JPypeTestCase):
         stmt.getParameterMetaData.return_value.getParameterMode.return_value = 1
         cur.callproc("myproc", (1,))
         stmt.getParameterMetaData.assert_called_once()
+
+
+class SQLErrorMappingTestCase(common.JPypeTestCase):
+    """ java.sql.SQLException is raised as the matching DB-API exception (#1519). """
+
+    def setUp(self):
+        common.JPypeTestCase.setUp(self)
+        self.sql = jpype.JPackage("java").sql
+
+    def assertMaps(self, ex, cls):
+        err = dbapi2._dbapiError(ex)
+        self.assertIs(type(err), cls)
+        self.assertNotIsInstance(err, dbapi2._SQLException)
+        self.assertIs(err.java_exception, ex)
+        return err
+
+    def test_sqlstate(self):
+        for state, cls in [
+                ("23505", dbapi2.IntegrityError),
+                ("22012", dbapi2.DataError),
+                ("0A000", dbapi2.NotSupportedError),
+                ("08006", dbapi2.OperationalError),
+                ("40001", dbapi2.OperationalError),
+                ("42P01", dbapi2.ProgrammingError),
+                ("42000", dbapi2.ProgrammingError),
+                ("25P02", dbapi2.InternalError),
+                ("XX000", dbapi2.InternalError),
+                ("HYC00", dbapi2.NotSupportedError),
+                ("HYT00", dbapi2.OperationalError),
+                ("hyc00", dbapi2.NotSupportedError)]:
+            with self.subTest(state=state):
+                err = self.assertMaps(self.sql.SQLException("m", state, 7), cls)
+                self.assertEqual(err.sqlstate, state)
+                self.assertEqual(err.errorcode, 7)
+                self.assertEqual(str(err), "m")
+
+    def test_unrecognizedIsDatabaseError(self):
+        for state in ("HY000", "S1000", "99999", None):
+            with self.subTest(state=state):
+                err = self.assertMaps(self.sql.SQLException("m", state, 0),
+                                      dbapi2.DatabaseError)
+                self.assertEqual(err.sqlstate, state)
+
+    def test_javaClassBeforeSQLState(self):
+        self.assertMaps(self.sql.SQLSyntaxErrorException("m", "23505"),
+                        dbapi2.ProgrammingError)
+        self.assertMaps(self.sql.SQLTransactionRollbackException("m"),
+                        dbapi2.OperationalError)
+        self.assertMaps(self.sql.SQLIntegrityConstraintViolationException("m"),
+                        dbapi2.IntegrityError)
+
+    def test_batchNextException(self):
+        # A batch update reports the failing statement in the next exception
+        bue = self.sql.BatchUpdateException("batch failed", None, 0,
+                                            jpype.JArray(jpype.JInt)(0))
+        bue.setNextException(self.sql.SQLException("duplicate", "23505", 3))
+        err = self.assertMaps(bue, dbapi2.IntegrityError)
+        self.assertEqual(err.sqlstate, "23505")
+        self.assertEqual(err.errorcode, 3)
+        self.assertEqual(str(err), "batch failed")
+
+    def test_cause(self):
+        outer = self.sql.SQLException("outer", self.sql.SQLTimeoutException("t"))
+        self.assertMaps(outer, dbapi2.OperationalError)
+
+    def test_noMessage(self):
+        err = self.assertMaps(self.sql.SQLException(), dbapi2.DatabaseError)
+        self.assertEqual(str(err), "java.sql.SQLException")
+
+
+class SQLErrorEntryPointTestCase(common.JPypeTestCase):
+    """ Every public entry point raises DB-API exceptions only (#1519). """
+
+    def setUp(self):
+        common.JPypeTestCase.setUp(self)
+        self.SQLException = jpype.JClass("java.sql.SQLException")
+
+    def fail08(self):
+        return self.SQLException("connection lost", "08006")
+
+    def connection(self):
+        cx = object.__new__(dbapi2.Connection)
+        cx._closed = False
+        cx._jcx = mock.MagicMock()
+        cx._jcx.isClosed.return_value = False
+        cx._jcx.getAutoCommit.return_value = False
+        cx._converters = {}
+        cx._adapters = {}
+        cx._getters = dbapi2.GETTERS_BY_TYPE
+        cx._setters = dbapi2.SETTERS_BY_TYPE
+        return cx
+
+    def cursor(self):
+        cu = dbapi2.Cursor(self.connection())
+        cu._statement = mock.MagicMock()
+        cu._resultSet = mock.MagicMock()
+        return cu
+
+    def assertOperational(self, func):
+        with self.assertRaises(dbapi2.OperationalError) as ctx:
+            func()
+        self.assertNotIsInstance(ctx.exception, dbapi2._SQLException)
+        self.assertIsInstance(ctx.exception.__cause__, dbapi2._SQLException)
+
+    def test_connection(self):
+        cx = self.connection()
+        cx._jcx.isClosed.side_effect = self.fail08()
+        for name, func in [
+                ("close", cx.close),
+                ("commit", cx.commit),
+                ("rollback", cx.rollback),
+                ("cursor", cx.cursor),
+                ("autocommit", lambda: cx.autocommit),
+                ("isolation_level", lambda: cx.isolation_level),
+                ("typeinfo", lambda: cx.typeinfo),
+                ("__exit__", lambda: cx.__exit__(None, None, None))]:
+            with self.subTest(name=name):
+                cx._closed = False
+                self.assertOperational(func)
+
+    def test_connectionSetters(self):
+        cx = self.connection()
+        cx._jcx.setAutoCommit.side_effect = self.fail08()
+        self.assertOperational(lambda: setattr(cx, "autocommit", True))
+        cx._jcx.setTransactionIsolation.side_effect = self.fail08()
+        self.assertOperational(lambda: setattr(cx, "isolation_level", 8))
+
+    def test_isolationLevelInvalidValue(self):
+        # Documented as NotSupportedError, even when the driver calls the
+        # level an invalid value
+        cx = self.connection()
+        cx._jcx.setTransactionIsolation.side_effect = self.SQLException("bad", "22023")
+        with self.assertRaises(dbapi2.NotSupportedError):
+            cx.isolation_level = 8
+
+    def test_commitClassified(self):
+        # A deferred constraint fails on commit
+        cx = self.connection()
+        cx._jcx.commit.side_effect = self.SQLException("deferred", "23503")
+        with self.assertRaises(dbapi2.IntegrityError):
+            cx.commit()
+
+    def test_cursorResultSet(self):
+        for name in ("fetchone", "fetchmany", "fetchall", "__iter__"):
+            with self.subTest(name=name):
+                cu = self.cursor()
+                cu._resultSet.next.side_effect = self.fail08()
+                if name == "__iter__":
+                    self.assertOperational(lambda: list(cu))
+                else:
+                    self.assertOperational(getattr(cu, name))
+
+    def test_cursorStatement(self):
+        cu = self.cursor()
+        cu._statement.getMoreResults.side_effect = self.fail08()
+        self.assertOperational(cu.nextset)
+        cu._statement.getGeneratedKeys.side_effect = self.fail08()
+        self.assertOperational(lambda: cu.lastrowid)
+        cu._statement.getParameterMetaData.side_effect = self.fail08()
+        self.assertOperational(lambda: cu.parameters)
+        cu._resultSet.getMetaData.side_effect = self.fail08()
+        self.assertOperational(lambda: cu.description)
+
+    def test_cursorPrepare(self):
+        # A connection failure while preparing is not a ProgrammingError
+        for name, call in [("execute", lambda cu: cu.execute("select 1")),
+                           ("executemany", lambda cu: cu.executemany("select 1", [])),
+                           ("callproc", lambda cu: cu.callproc("p"))]:
+            with self.subTest(name=name):
+                cu = self.cursor()
+                cu._jcx.prepareStatement.side_effect = self.fail08()
+                cu._jcx.prepareCall.side_effect = self.fail08()
+                self.assertOperational(lambda: call(cu))
+
+    def test_cursorPrepareUnrecognized(self):
+        cu = self.cursor()
+        cu._jcx.prepareStatement.side_effect = self.SQLException("bad sql")
+        with self.assertRaises(dbapi2.ProgrammingError):
+            cu.execute("bad sql")
+
+    def test_emptyBatchNotExecuted(self):
+        # Some drivers reject an empty batch, so it is not sent
+        cu = self.cursor()
+        cu._connection._batch = True
+        cu.executemany("insert into t values (?)", [])
+        cu._statement.executeBatch.assert_not_called()
+        self.assertEqual(cu.rowcount, 0)
+
+    def test_batchFailureClassified(self):
+        cu = self.cursor()
+        cu._connection._batch = True
+        cu._jcx.prepareStatement.return_value.executeBatch.side_effect = self.fail08()
+        cu._jcx.prepareStatement.return_value.getParameterMetaData.return_value.getParameterCount.return_value = 1
+        with self.assertRaises(dbapi2.OperationalError):
+            cu.executemany("insert into t values (?)", [(1,)])
+
+    def test_getterCallbacks(self):
+        meta = mock.MagicMock()
+        meta.getColumnType.side_effect = self.fail08()
+        meta.getColumnTypeName.side_effect = self.fail08()
+        self.assertOperational(lambda: dbapi2.GETTERS_BY_TYPE(None, meta, 0))
+        self.assertOperational(lambda: dbapi2.GETTERS_BY_NAME(None, meta, 0))
+
+    def test_cursorClose(self):
+        cu = self.cursor()
+        cu._jcx.isClosed.side_effect = self.fail08()
+        self.assertOperational(cu.close)
 
 
 class SQLModuleTestCase(common.JPypeTestCase):

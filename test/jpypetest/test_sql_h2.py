@@ -703,39 +703,67 @@ class CursorTestCase(common.JPypeTestCase):
                 self.assertEqual(cu.fetchone(), booze)
 
     def test_javaErrorsAreDbapiErrors(self):
-        # A driver's JDBC 4 exception is both the Java class and the
-        # matching DB-API exception.
+        # A driver error is raised as the DB-API exception, and the Java
+        # exception is kept as its cause (#1519).
         with dbapi2.connect(db_name) as cx, cx.cursor() as cu:
             cu.execute("create table uniq (id int primary key)")
             cu.execute("insert into uniq values (1)")
             with self.assertRaises(dbapi2.IntegrityError) as ctx:
                 cu.execute("insert into uniq values (1)")
-            self.assertIsInstance(ctx.exception, java.sql.SQLException)
-            self.assertIsInstance(ctx.exception, dbapi2.DatabaseError)
-            with self.assertRaises(java.sql.SQLIntegrityConstraintViolationException):
-                cu.execute("insert into uniq values (1)")
-            with self.assertRaises(dbapi2.DataError) as ctx:
+            err = ctx.exception
+            self.assertNotIsInstance(err, java.sql.SQLException)
+            self.assertIsInstance(err.__cause__,
+                                  java.sql.SQLIntegrityConstraintViolationException)
+            self.assertIs(err.java_exception, err.__cause__)
+            self.assertEqual(err.sqlstate, "23505")
+            self.assertEqual(err.errorcode, err.__cause__.getErrorCode())
+            with self.assertRaises(dbapi2.IntegrityError):
+                cu.executemany("insert into uniq values (?)", [(2,), (1,)])
+            with self.assertRaises(dbapi2.DataError):
                 cu.execute("insert into uniq values (?)", ("abc",))
-            self.assertIsInstance(ctx.exception, java.sql.SQLDataException)
+            with self.assertRaises(dbapi2.ProgrammingError):
+                cu.execute("select * from no_such_table")
+            with self.assertRaises(dbapi2.ProgrammingError):
+                cu.execute("selec 1")
 
-    def test_stickyFetchTypesWarn(self):
+    def test_getterErrorKeepsJavaException(self):
+        # A getter's error inside fetch*() keeps its class and Java details
+        with dbapi2.connect(db_name) as cx, cx.cursor() as cu:
+            cu.execute("create table ge (v varchar(10))")
+            cu.execute("insert into ge values ('abc')")
+            cu.execute("select v from ge")
+            with self.assertRaises(dbapi2.DataError) as ctx:
+                cu.fetchone(types=[dbapi2.INTEGER])
+            err = ctx.exception
+            self.assertIn("Unable to get 'INTEGER'", str(err))
+            self.assertIsInstance(err.__cause__, java.sql.SQLException)
+            self.assertEqual(err.sqlstate, str(err.__cause__.getSQLState()))
+
+    def test_setterCalledDirectly(self):
+        # JDBCType.set is public (cx.setters); a driver error from it is a
+        # DB-API exception too
+        with dbapi2.connect(db_name) as cx:
+            ps = cx.connection.prepareStatement("select ?")
+            try:
+                with self.assertRaises(dbapi2.Error) as ctx:
+                    dbapi2.INTEGER.set(ps, 5, 1)
+                self.assertNotIsInstance(ctx.exception, java.sql.SQLException)
+                self.assertIsInstance(ctx.exception.__cause__, java.sql.SQLException)
+            finally:
+                ps.close()
+
+    def test_fetchTypesAreNotSticky(self):
+        # types= given to a fetch apply to that call only (#1519)
         with dbapi2.connect(db_name) as cx, cx.cursor() as cu:
             cu.execute("create table ty (id int)")
             cu.executemany("insert into ty values (?)", [(i,) for i in range(5)])
             cu.execute("select id from ty")
             self.assertEqual(cu.fetchone(types=[dbapi2.STRING]), ["0"])
-            # Still sticky in this release, but announced
-            with self.assertWarns(FutureWarning):
-                self.assertEqual(cu.fetchone(), ["1"])
-            # Passing types= every time does not warn
             with warnings.catch_warnings():
                 warnings.simplefilter("error")
+                self.assertEqual(cu.fetchone(), [1])
                 self.assertEqual(cu.fetchmany(1, types=[dbapi2.STRING]), [["2"]])
-                self.assertEqual(cu.fetchall(types=[dbapi2.STRING]), [["3"], ["4"]])
-                # A new result set starts without types
-                cu.execute("select id from ty")
-                self.assertEqual(cu.fetchone(), [0])
-                self.assertEqual(cu.fetchall(), [[1], [2], [3], [4]])
+                self.assertEqual(cu.fetchall(), [[3], [4]])
 
     def test_nextsetFresh(self):
         with dbapi2.connect(db_name) as cx, cx.cursor() as cu:
