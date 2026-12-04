@@ -218,6 +218,8 @@ private:
 
 public:
 	JPClassRef m_ContextClass;
+	JPClassRef m_System;
+	jmethodID m_System_ArrayCopyID{};
 	JPClassRef m_RuntimeException;
 	// java.lang.reflect.Proxy - NOT org.jpype.proxy.JPypeProxy (that one's
 	// the unrelated, pre-existing m_ProxyClass below, JPype's own
