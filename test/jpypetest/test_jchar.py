@@ -513,14 +513,19 @@ class JCharTestCase_2(common.JPypeTestCase):
 
     def testBytesToCharArrayParameterAreUTF8(self):
         # bytes passed where Java expects a char[] are decoded as UTF-8.
+        # The conversion is deprecated, so each call warns.
         String = JClass("java.lang.String")
-        self.assertEqual(str(String.copyValueOf(b'abc')), 'abc')
-        self.assertEqual(str(String.copyValueOf(b'\xc3\xa9')), '\xe9')
-        self.assertEqual(str(String.copyValueOf('\U0001F600'.encode())),
-                         '\U0001F600')
+        with self.assertWarns(jpype.JPypeDeprecationWarning):
+            self.assertEqual(str(String.copyValueOf(b'abc')), 'abc')
+        with self.assertWarns(jpype.JPypeDeprecationWarning):
+            self.assertEqual(str(String.copyValueOf(b'\xc3\xa9')), '\xe9')
+        with self.assertWarns(jpype.JPypeDeprecationWarning):
+            self.assertEqual(str(String.copyValueOf('\U0001F600'.encode())),
+                             '\U0001F600')
         # Invalid UTF-8 raises rather than being silently cut short.
-        with self.assertRaises(UnicodeDecodeError):
-            String.copyValueOf(b'a\xe9b')
+        with self.assertWarns(jpype.JPypeDeprecationWarning):
+            with self.assertRaises(UnicodeDecodeError):
+                String.copyValueOf(b'a\xe9b')
 
     def testCharBufferIsNotSignExtended(self):
         # A 'c' buffer item is a single byte, read as 0..255.
@@ -570,6 +575,7 @@ class JCharTestCase_2(common.JPypeTestCase):
         for bad in (bytearray(b'abc'), bytearray()):
             with self.assertRaises(TypeError):
                 JChar(bad)
+
     def testArithmeticWithNonCharJavaOperand(self):
         Integer = jpype.JClass("java.lang.Integer")
         # The other operand must not be read as a char just because it is a
