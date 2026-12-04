@@ -271,6 +271,38 @@ static PyMethodDef objectMethods[] = {
     {0}
 };
 
+// Python allows __class__ to be assigned between types with the same
+// layout, but a Java-backed object's type must match its Java object: an
+// int[] relabelled as long[] lets Java write past the end of the array.
+// This descriptor comes before object's in every Java type's MRO, so it
+// also covers object.__setattr__(obj, "__class__", ...).  Calling object's
+// own descriptor directly (object.__dict__["__class__"].__set__) still
+// bypasses it; closing that needs the Java class to be read from the Java
+// value rather than the Python type.
+static PyObject *PyJPObject_getClass(PyObject *self, void *closure)
+{
+	PyObject *type = (PyObject*) Py_TYPE(self);
+	Py_INCREF(type);
+	return type;
+}
+
+static int PyJPObject_setClass(PyObject *self, PyObject *value, void *closure)
+{
+	if (value == nullptr)
+	{
+		PyErr_SetString(PyExc_TypeError, "can't delete __class__ attribute");
+		return -1;
+	}
+	PyErr_Format(PyExc_TypeError, "__class__ of a Java object '%s' can't be changed",
+			Py_TYPE(self)->tp_name);
+	return -1;
+}
+
+static PyGetSetDef objectGetSets[] = {
+	{"__class__", (getter) PyJPObject_getClass, (setter) PyJPObject_setClass, nullptr},
+	{nullptr}
+};
+
 static PyType_Slot objectSlots[] = {
 	{Py_tp_finalize,    (void*) &PyJPValue_finalize},
 	{Py_tp_new,      (void*) &PyJPObject_new},
@@ -282,6 +314,7 @@ static PyType_Slot objectSlots[] = {
 	{Py_tp_richcompare, (void*) &PyJPObject_compare},
 	{Py_tp_hash,     (void*) &PyJPObject_hash},
 	{Py_tp_methods,  (void*) objectMethods},
+	{Py_tp_getset,   (void*) objectGetSets},
 	{0}
 };
 
