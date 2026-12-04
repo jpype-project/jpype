@@ -1753,9 +1753,18 @@ Java arrays provide several Python methods:
   so any alteration to the slice will affect the original array. Use the `clone`
   method to create a copy of the slice if needed. Java has no array views, so a
   slice passed to Java is copied: Java sees only the slice's elements, and
-  changes Java makes to them do not reach the original array. Java methods
-  called on a slice itself, such as ``hashCode`` or ``getClass``, act on the
-  whole array.
+  changes Java makes to them do not reach the original array. This is the same
+  as passing a Python list or any other converted value: nothing is written
+  back.  To use what Java writes, pass a copy and assign it back yourself:
+
+  .. code-block:: python
+
+      x = a[5:20].clone()
+      stream.read(x)
+      a[5:20] = x
+
+  Java methods called on a slice itself, such as ``hashCode`` or ``getClass``,
+  act on the whole array.
 
 - **Set Item**:
   Array items can be set using the Python ``[]=`` operator.
