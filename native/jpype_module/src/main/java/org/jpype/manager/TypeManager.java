@@ -889,16 +889,13 @@ public class TypeManager
       }
     } else
     {
-      // JDK prior versions prior to 9 do not annotate methods that
-      // require special handling, thus we will just blanket those
-      // classes known to have issues.
-      Class<?> cls = method.getDeclaringClass();
-      if (cls.equals(java.lang.Class.class)
-              || cls.equals(java.lang.ClassLoader.class)
-              || cls.equals(java.sql.DriverManager.class))
-      {
-        return true;
-      }
+      // Without the annotation (Android), a Java frame does not help: the
+      // caller seen through Method.invoke is a boot class.  Only
+      // Class.forName(String) needs the caller, and Reflector0 loads it
+      // with JPype's loader.  Everything else is called directly.
+      return method.getDeclaringClass() == Class.class
+              && method.getName().equals("forName")
+              && method.getParameterCount() == 1;
     }
     return false;
   }
