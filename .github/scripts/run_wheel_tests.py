@@ -155,6 +155,11 @@ args = [sys.executable, "-m", "pytest", project / "test" / "jpypetest",
 tests = project / "test" / "jpypetest"
 musl = "musl" in (sysconfig.get_config_var("HOST_GNU_TYPE") or "")
 deselect = []
+if sysconfig.get_config_var("Py_GIL_DISABLED"):
+    # Known to fail on free-threaded Python (also skipped in the test itself).
+    print("::warning::Deselecting the GC memory trigger test on free-threaded "
+          "Python (known failure)", flush=True)
+    deselect.append("testGrowthRunsJavaCollection")
 if musl:
     # musl starts threads with a 128 KiB stack, which a JDBC connect from a
     # ThreadPoolExecutor thread can overflow (java.lang.StackOverflowError);

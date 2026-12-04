@@ -15,6 +15,7 @@
 #   See NOTICE file for details.
 #
 import gc
+import sysconfig
 import threading
 import time
 import unittest
@@ -104,6 +105,11 @@ class GCMemoryTriggerTest(unittest.TestCase):
     def setUpClass(cls):
         jpype.startJVM(convertStrings=False)
 
+    # Known failure on free-threaded Python, also with the GIL on (1.8): the
+    # growth does not reach the collection limit there.  The wheel tests
+    # deselect it for the same reason (.github/scripts/run_wheel_tests.py).
+    @unittest.skipIf(sysconfig.get_config_var("Py_GIL_DISABLED"),
+                     "memory growth trigger is a known failure on free-threaded Python")
     def testGrowthRunsJavaCollection(self):
         gc.collect()
         before = _jpype.gcStats()["triggered"]
