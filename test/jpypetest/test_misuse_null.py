@@ -168,6 +168,39 @@ class MonitorTestCase(common.JPypeTestCase):
                 monitor.__init__(JClass("java.lang.Object")())
         self.assertFalse(JClass("java.lang.Thread").holdsLock(obj))
 
+    @common.unittest.skipUnless(
+        getattr(sys, "_is_gil_enabled", lambda: True)() is False,
+        "needs a free-threaded build with the GIL disabled")
+    def testConcurrentInitKeepsOne(self):
+        # Without the GIL two threads can both find the monitor uninitialized;
+        # only one may set it, and the other must not replace or leak it.
+        import threading
+        Object = JClass("java.lang.Object")
+        Thread = JClass("java.lang.Thread")
+        count = 4
+        for _ in range(500):
+            monitor = _jpype._JMonitor.__new__(_jpype._JMonitor)
+            objs = [Object() for _ in range(count)]
+            barrier = threading.Barrier(count)
+            won, refused = [], []
+
+            def init(obj):
+                barrier.wait()
+                try:
+                    monitor.__init__(obj)
+                    won.append(obj)
+                except RuntimeError:
+                    refused.append(obj)
+            threads = [threading.Thread(target=init, args=(obj,)) for obj in objs]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join()
+            self.assertEqual(len(won), 1)
+            self.assertEqual(len(refused), count - 1)
+            with monitor:
+                self.assertTrue(Thread.holdsLock(won[0]))
+
     def testFailedInitLeavesUninitialized(self):
         monitor = _jpype._JMonitor.__new__(_jpype._JMonitor)
         with self.assertRaises(TypeError):
