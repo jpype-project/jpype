@@ -5,6 +5,9 @@ pytest
 pytest-run-parallel @ git+https://github.com/seberg/pytest-run-parallel.git@f854f9e0d0ecb709cb09f287d95643f192e7f3aa ; python_version >= "3.10"
 pytest-xdist
 pytest-randomly
+# patch = subprocess (pyproject.toml) needs 7.10+, which needs Python 3.9+.
+# It measures the subrun.TestCase child processes.
+coverage>=7.10 ; python_version >= "3.9"
 pyinstaller
 jedi==0.18.0
 numpy

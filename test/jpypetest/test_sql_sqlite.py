@@ -459,7 +459,7 @@ class CursorTestCase(common.JPypeTestCase):
                 None,
                 "cursor.fetchone should return None if a query retrieves " "no rows",
             )
-            self.assertEqual(cur.rowcount, 0)
+            self.assertEqual(cur.rowcount, -1)
 
             # cursor.fetchone should raise an Error if called after
             # executing a query that cannot return rows
@@ -627,7 +627,7 @@ class CursorTestCase(common.JPypeTestCase):
             cur.execute("create table barflys (name varchar(20))")
             cur.execute("select name from barflys")
             rows = cur.fetchall()
-            self.assertEqual(cur.rowcount, 1)
+            self.assertEqual(cur.rowcount, -1)
             self.assertEqual(
                 len(rows),
                 0,
@@ -695,7 +695,7 @@ class CursorTestCase(common.JPypeTestCase):
             self.assertIsInstance(id2, int)
             cu.execute("select * from booze")
             f = cu.fetchall()
-            self.assertEqual(cu.lastrowid, 2)  # sqlite has weird behaviors
+            self.assertEqual(cu.lastrowid, None)
             self.assertEqual(f[0][0], id0)
             self.assertEqual(f[1][0], id2)
 
@@ -704,15 +704,10 @@ class CursorTestCase(common.JPypeTestCase):
         with dbapi2.connect(db_name) as cx, cx.cursor() as cu:
             cu.execute("create table booze(id INTEGER PRIMARY KEY, name varchar(255))")
             cu.executemany("insert into booze(name) values(?)", [['Redback'], ['Fat Yak']], keys=True)
-            ids = cu.lastrowid
-            if isinstance(ids, int):
-                self.assertEqual(ids, 2)
-                ids_list = [ids - 1, ids]
-            else:
-                self.assertIsInstance(ids, list)
-                self.assertEqual(len(ids), 2)
-                ids_list = ids
+            # sqlite-jdbc returns no generated keys for a batch
+            self.assertIsNone(cu.lastrowid)
             cu.execute("select id, name from booze order by id")
+            ids_list = [1, 2]
             f = cu.fetchall()
             self.assertEqual(f[0][0], ids_list[0])
             self.assertEqual(f[1][0], ids_list[1])

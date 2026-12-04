@@ -25,8 +25,6 @@ from jpype.types import *
 
 
 class JCharTestCase(common.JPypeTestCase):
-    def setUp(self):
-        common.JPypeTestCase.setUp(self)
 
     @common.threadUnsafe
     def testShutdownHook(self):

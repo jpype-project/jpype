@@ -1,0 +1,8 @@
+The free-threaded CI legs now run the suite in one process with parallel
+threads (capped at the runner's CPU count, up to four), random order, and
+three repeated passes, and ``pytest-run-parallel`` is pinned to a commit
+so local and CI runs use the same plugin.  Because the plugin requires
+Python 3.10+, the 3.8/3.9 legs install it conditionally, run under xdist
+only, and treat the thread-safety markers as no-ops.  The wheel tests of
+the release jobs also check that a free-threaded wheel imports with the
+GIL off.
