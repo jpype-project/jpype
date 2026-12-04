@@ -110,11 +110,14 @@ exceptions:
 .. autoclass:: jpype.dbapi2.NotSupportedError
 
 Every ``java.sql.SQLException`` raised by the driver is raised as one of
-these DB-API exceptions, so code written against PEP 249 does not need to
-know about Java.  The Java exception is kept: it is the ``__cause__`` of the
-DB-API exception and its ``java_exception`` attribute, and its SQLState and
-vendor error code are the ``sqlstate`` and ``errorcode`` attributes (all
-three are None on errors that did not come from the driver).
+these DB-API exceptions.  The Java exception is kept: it is the
+``__cause__`` of the DB-API exception and its ``java_exception`` attribute.
+The message, ``sqlstate`` and ``errorcode`` attributes are those of the
+exception that decided the class (for a failed batch, usually the statement
+that failed rather than the ``BatchUpdateException``); all three attributes
+are None on errors that did not come from the driver.  Java exceptions that
+are not a ``SQLException``, such as a ``ClassNotFoundException`` for a missing
+``driver=`` class, are not translated.
 
 The exception is chosen from the first of these that matches, looking at
 the exception, then at the exceptions chained with ``getNextException()``
@@ -132,23 +135,26 @@ the exception, then at the exceptions chained with ``getNextException()``
 
 - The SQLState class (its first two characters): ``08`` (connection),
   ``26``, ``27``, ``28``, ``34``, ``40`` (transaction rollback), ``53``,
-  ``54``, ``55``, ``57``, ``58`` and ``HV`` are ``OperationalError``; ``0A`` is ``NotSupportedError``; ``20``, ``21``,
-  ``3D``, ``3F``, ``42`` (syntax error or access rule violation) and ``44``
-  are ``ProgrammingError``; ``22`` is ``DataError``; ``23`` is
+  ``54``, ``55``, ``57``, ``58`` and ``HV`` are ``OperationalError``; ``0A`` is ``NotSupportedError``; ``07`` (dynamic SQL
+  error), ``20``, ``21``, ``3D``, ``3F``, ``42`` (syntax error or access rule
+  violation) and ``44`` are ``ProgrammingError``; ``22`` is ``DataError``; ``23`` is
   ``IntegrityError``; ``24``, ``25``, ``2B``, ``2D``, ``2F``, ``38``,
   ``39``, ``3B``, ``F0``, ``P0`` and ``XX`` are ``InternalError``.  Of the
-  ODBC states some drivers use, ``HYC00`` is ``NotSupportedError`` and
-  ``HYT00``/``HYT01`` are ``OperationalError``.
+  ODBC states some drivers use, ``HYC00`` is ``NotSupportedError``,
+  ``HYT00``/``HYT01`` are ``OperationalError``, and the ODBC 2 states
+  ``S0001``, ``S0002``, ``S0011``, ``S0012``, ``S0021`` and ``S0022``
+  (an object that already exists or is not found) are ``ProgrammingError``.
 
 Anything else is a :py:class:`~jpype.dbapi2.DatabaseError`, except where a
 method documents a different exception: an error preparing a statement is a
 ``ProgrammingError``, a failed ``commit()`` or ``rollback()`` an
-``OperationalError``, an unsupported ``isolation_level`` a
-``NotSupportedError``, and a getter or setter that cannot read or set a
-value an ``InterfaceError``.
+``OperationalError``, and an unsupported ``isolation_level`` a
+``NotSupportedError``.  A driver that sets no SQLState and raises only the
+base ``SQLException`` (as sqlite-jdbc does for most errors) therefore gives
+``DatabaseError``; its vendor code is in ``errorcode``.
 
 ``java.sql.SQLException`` still has :py:class:`~jpype.dbapi2.Error` as a
-base, and the JDBC 4 subclasses above their DB-API exception, which matters
+base, and the JDBC 4 subclasses listed above their DB-API exception, which matters
 only for exceptions from Java objects used directly, such as
 ``Connection.connection``.  Up to JPype 1.8 the driver's exception was raised
 as is; ``except java.sql.SQLException`` around ``dbapi2`` calls no longer

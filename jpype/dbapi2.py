@@ -149,6 +149,7 @@ class _UnsupportedTypeError(InterfaceError, TypeError):
 # Based on the table psycopg2 uses, which follows the SQL standard classes.
 _SQLSTATE_CLASSES = {
     "08": OperationalError,   # connection exception
+    "07": ProgrammingError,   # dynamic SQL error (e.g. wrong number of parameters)
     "0A": NotSupportedError,  # feature not supported
     "20": ProgrammingError,   # case not found for case statement
     "21": ProgrammingError,   # cardinality violation
@@ -188,6 +189,13 @@ _SQLSTATE_CODES = {
     "HYC00": NotSupportedError,  # optional feature not implemented
     "HYT00": OperationalError,   # timeout expired
     "HYT01": OperationalError,   # connection timeout expired
+    # ODBC 2 states some older drivers still use
+    "S0001": ProgrammingError,   # table already exists
+    "S0002": ProgrammingError,   # table not found
+    "S0011": ProgrammingError,   # index already exists
+    "S0012": ProgrammingError,   # index not found
+    "S0021": ProgrammingError,   # column already exists
+    "S0022": ProgrammingError,   # column not found
 }
 
 # JDBC 4 subclasses of SQLException and their DB-API exception.  The class a
@@ -249,18 +257,17 @@ def _dbapiError(ex, cls=None, message=None, default=DatabaseError):
     found, source = _classify(ex)
     if cls is None:
         cls = found or default
+    # Report the exception that decided the class (for a batch, the failing
+    # statement rather than the batch); java_exception keeps the whole chain.
+    if not isinstance(source, _SQLException):
+        source = ex
     if message is None:
-        message = ex.getMessage()
-        message = str(message) if message is not None else str(ex.getClass().getName())
+        message = source.getMessage()
+        message = str(message) if message is not None else str(source.getClass().getName())
     err = cls(message)
-    state = source.getSQLState() if isinstance(source, _SQLException) else None
-    if state is None:
-        state = ex.getSQLState()
+    state = source.getSQLState()
     err.sqlstate = str(state) if state is not None else None
-    if isinstance(source, _SQLException):
-        err.errorcode = int(source.getErrorCode())
-    else:
-        err.errorcode = int(ex.getErrorCode())
+    err.errorcode = int(source.getErrorCode())
     err.java_exception = ex
     return err
 
@@ -296,8 +303,12 @@ def _translated(func):
     """ (internal) Decorate a public function so it raises DB-API exceptions only. """
     @functools.wraps(func)
     def wrapper(*args, **kwargs):
-        with _SQLErrors():
+        try:
             return func(*args, **kwargs)
+        except Exception as ex:
+            if _SQLException is not None and isinstance(ex, _SQLException):
+                raise _dbapiError(ex) from ex
+            raise
     return wrapper
 
 
@@ -353,8 +364,7 @@ class JDBCType(JDBCTypeProtocol):
             return self._rsget(rs, column)
         except _SQLException as ex:
             raise _dbapiError(ex, message="Unable to get '%s' using '%s'" %
-                              (self._name, self._getter),
-                              default=InterfaceError) from ex
+                              (self._name, self._getter)) from ex
 
     def set(self, ps, column, value):
         """ A method used to set a parameter to a query.
@@ -374,7 +384,7 @@ class JDBCType(JDBCTypeProtocol):
             # Otherwise, try to set with the generic method
             return ps.setObject(column, value)
         except _SQLException as ex:
-            raise _dbapiError(ex, default=InterfaceError) from ex
+            raise _dbapiError(ex) from ex
         except TypeError as ex:
             raise InterfaceError("Unable to convert '%s' into '%s'" % (
                 type(value).__name__, self._name)) from ex
@@ -406,8 +416,7 @@ class _JDBCTypePrimitive(JDBCType):
             return rc
         except _SQLException as ex:
             raise _dbapiError(ex, message="Unable to get '%s' using '%s'" %
-                              (self._name, self._getter),
-                              default=InterfaceError) from ex
+                              (self._name, self._getter)) from ex
 
 
 # From https://www.cis.upenn.edu/~bcpierce/courses/629/jdkdocs/guide/jdbc/getstart/mapping.doc.html
@@ -532,7 +541,6 @@ _default_adapters : typing.Dict[typing.Any, typing.Any] = {}
 
 
 # Setters take (connection, meta, col, type) -> JDBCTYPE
-@_translated
 def SETTERS_BY_META(cx, meta, col, ptype):
     """ Option for setters to use the metadata of the parameters.
 
@@ -547,7 +555,6 @@ def SETTERS_BY_META(cx, meta, col, ptype):
 SETTERS_BY_META._cachable = True  # type: ignore[attr-defined]
 
 
-@_translated
 def SETTERS_BY_TYPE(cx, meta, col, ptype):
     """ Option for setters to use the type of the object passed.
 
@@ -570,7 +577,6 @@ def SETTERS_BY_TYPE(cx, meta, col, ptype):
 
 
 # Getters take (connection, meta, col) -> JDBCTYPE
-@_translated
 def GETTERS_BY_TYPE(cx, meta, idx):
     """ Option for getters to determine column type by the JDBC type.
 
@@ -587,7 +593,6 @@ def GETTERS_BY_TYPE(cx, meta, idx):
     return _default_map[tp]
 
 
-@_translated
 def GETTERS_BY_NAME(cx, meta, idx):
     """ Option for getters to determine column type by the column name.
 
@@ -696,9 +701,9 @@ class Connection(object):
             # Some driver do not support this feature.
             # https://github.com/jpype-project/jpype/issues/1003
             self._jcx.setAutoCommit(False)
-        except Exception as ex:
-            if ex.getClass().getSimpleName() != 'SQLFeatureNotSupportedException':
-                raise ex
+        except _SQLException as ex:
+            if not isinstance(ex, _jpype.JClass("java.sql.SQLFeatureNotSupportedException")):
+                raise
 
         # Handle defaults
         if adapters is _default:
@@ -1782,16 +1787,9 @@ def _populateTypes():
 
 
 _jcustomizer.getClassHints("java.sql.SQLException").registerClassBase(Error)
-# The JDBC 4 subclasses of SQLException are also the matching DB-API
-# exceptions, so a driver's exception is caught both as the Java class and
-# as e.g. IntegrityError.
-for _jname, _base in (
-        ("java.sql.SQLIntegrityConstraintViolationException", IntegrityError),
-        ("java.sql.SQLDataException", DataError),
-        ("java.sql.SQLFeatureNotSupportedException", NotSupportedError),
-        ("java.sql.SQLNonTransientConnectionException", OperationalError),
-        ("java.sql.SQLTransientConnectionException", OperationalError),
-        ("java.sql.SQLTimeoutException", OperationalError)):
+# The JDBC 4 subclasses of SQLException also have their DB-API exception as a
+# base, for exceptions from Java objects used directly (Connection.connection).
+for _jname, _base in _JAVA_ERRORS:
     _jcustomizer.getClassHints(_jname).registerClassBase(_base)
 del _jname, _base
 _jinit.registerJVMInitializer(_populateTypes)

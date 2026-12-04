@@ -218,6 +218,8 @@ class SQLErrorMappingTestCase(common.JPypeTestCase):
                 ("40001", dbapi2.OperationalError),
                 ("42P01", dbapi2.ProgrammingError),
                 ("42000", dbapi2.ProgrammingError),
+                ("07001", dbapi2.ProgrammingError),
+                ("S0002", dbapi2.ProgrammingError),
                 ("25P02", dbapi2.InternalError),
                 ("XX000", dbapi2.InternalError),
                 ("HYC00", dbapi2.NotSupportedError),
@@ -250,13 +252,20 @@ class SQLErrorMappingTestCase(common.JPypeTestCase):
                                             jpype.JArray(jpype.JInt)(0))
         bue.setNextException(self.sql.SQLException("duplicate", "23505", 3))
         err = self.assertMaps(bue, dbapi2.IntegrityError)
+        # The details are those of the statement that failed
         self.assertEqual(err.sqlstate, "23505")
         self.assertEqual(err.errorcode, 3)
-        self.assertEqual(str(err), "batch failed")
+        self.assertEqual(str(err), "duplicate")
 
     def test_cause(self):
         outer = self.sql.SQLException("outer", self.sql.SQLTimeoutException("t"))
         self.assertMaps(outer, dbapi2.OperationalError)
+
+    def test_javaClassBases(self):
+        # Each Java class in the table also has its DB-API exception as a base
+        for name, cls in dbapi2._JAVA_ERRORS:
+            with self.subTest(name=name):
+                self.assertTrue(issubclass(jpype.JClass(name), cls))
 
     def test_noMessage(self):
         err = self.assertMaps(self.sql.SQLException(), dbapi2.DatabaseError)
@@ -298,20 +307,22 @@ class SQLErrorEntryPointTestCase(common.JPypeTestCase):
         self.assertIsInstance(ctx.exception.__cause__, dbapi2._SQLException)
 
     def test_connection(self):
-        cx = self.connection()
-        cx._jcx.isClosed.side_effect = self.fail08()
-        for name, func in [
-                ("close", cx.close),
-                ("commit", cx.commit),
-                ("rollback", cx.rollback),
-                ("cursor", cx.cursor),
-                ("autocommit", lambda: cx.autocommit),
-                ("isolation_level", lambda: cx.isolation_level),
-                ("typeinfo", lambda: cx.typeinfo),
-                ("__exit__", lambda: cx.__exit__(None, None, None))]:
+        # Each method fails at its own JDBC call
+        for name, jname, func in [
+                ("close", "close", lambda cx: cx.close()),
+                ("commit", "commit", lambda cx: cx.commit()),
+                ("rollback", "rollback", lambda cx: cx.rollback()),
+                ("autocommit", "getAutoCommit", lambda cx: cx.autocommit),
+                ("isolation_level", "getTransactionIsolation",
+                 lambda cx: cx.isolation_level),
+                ("typeinfo", "getMetaData", lambda cx: cx.typeinfo),
+                ("__exit__", "close", lambda cx: cx.__exit__(None, None, None)),
+                ("cursor", "isClosed", lambda cx: cx.cursor())]:
             with self.subTest(name=name):
-                cx._closed = False
-                self.assertOperational(func)
+                cx = self.connection()
+                getattr(cx._jcx, jname).side_effect = self.fail08()
+                self.assertOperational(lambda: func(cx))
+                getattr(cx._jcx, jname).assert_called()
 
     def test_connectionSetters(self):
         cx = self.connection()
@@ -388,13 +399,6 @@ class SQLErrorEntryPointTestCase(common.JPypeTestCase):
         cu._jcx.prepareStatement.return_value.getParameterMetaData.return_value.getParameterCount.return_value = 1
         with self.assertRaises(dbapi2.OperationalError):
             cu.executemany("insert into t values (?)", [(1,)])
-
-    def test_getterCallbacks(self):
-        meta = mock.MagicMock()
-        meta.getColumnType.side_effect = self.fail08()
-        meta.getColumnTypeName.side_effect = self.fail08()
-        self.assertOperational(lambda: dbapi2.GETTERS_BY_TYPE(None, meta, 0))
-        self.assertOperational(lambda: dbapi2.GETTERS_BY_NAME(None, meta, 0))
 
     def test_cursorClose(self):
         cu = self.cursor()
