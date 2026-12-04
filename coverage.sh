@@ -18,3 +18,6 @@ java -jar lib/org.jacoco.cli-0.8.5-nodeps.jar report build/coverage/jacoco.exec 
 	--sourcefiles native/jpype_module/src/main/java
 mkdir build/coverage/cpp
 gcovr -r . --html-details -o build/coverage/cpp/jpype.html --exclude-unreachable-branches --exclude-throw-branches
+
+# Java unit tests (no Python needed); report in native/jpype_module/target/site/jacoco
+mvn -B -f native/jpype_module/pom.xml test

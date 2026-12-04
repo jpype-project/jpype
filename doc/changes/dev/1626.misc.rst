@@ -1,0 +1,1 @@
+The Java support classes now have a TestNG unit test suite in ``native/jpype_module``, run with ``mvn test``.  The coverage job runs it and uploads its JaCoCo report next to the one from the pytest run, so Java code that the Python tests seldom reach (package scanning, the class loader, the HTML parser and writer, the javadoc pipeline) is measured too.
