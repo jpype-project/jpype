@@ -733,7 +733,9 @@ class ProxyTestCase(common.JPypeTestCase):
 
     def testDeadWeakrefProxyIsNotAProxy(self):
         # isinstance() on a dead weakref.proxy raises, which must not be
-        # read as "is a proxy" (#1657).
+        # read as "is a proxy" (#1657).  Runnable is used because no test
+        # registers a conversion to it whose isinstance() check could raise
+        # first.
         import gc
         import weakref
 
@@ -743,18 +745,22 @@ class ProxyTestCase(common.JPypeTestCase):
         dead = weakref.proxy(t)
         del t
         gc.collect()
-        with self.assertRaises(TypeError):
-            JClass("java.lang.Thread")(dead)
+        try:
+            with self.assertRaises(TypeError):
+                JObject(dead, JClass("java.lang.Runnable"))
+        finally:
+            # Other tests call isinstance() on everything in
+            # gc.get_objects(), which raises for a dead proxy.
+            del dead
 
     def testClassClaimingProxyIsNotAProxy(self):
         # An object whose __class__ claims to be a proxy is not one (#1657).
         class Liar:
-            @property
+            @property  # type: ignore[misc]
             def __class__(self):
                 return _jpype._JProxy
         with self.assertRaises(TypeError):
             JClass("java.lang.Thread")(Liar())
-
 
     def testConversionReturningFakeProxy(self):
         # A conversion that returns an object claiming to be a proxy must
@@ -763,7 +769,7 @@ class ProxyTestCase(common.JPypeTestCase):
             pass
 
         class Liar:
-            @property
+            @property  # type: ignore[misc]
             def __class__(self):
                 return _jpype._JProxy
 
