@@ -1,0 +1,5 @@
+Fixed a ``--enable-native-access`` option passed to ``startJVM()`` being
+dropped on JDK 17 to 20, where the JVM accepts it.  JPype still adds the
+option itself only on JDK 21 and later.  On an older JDK, or one whose version
+cannot be read from the ``release`` file at the root of the installation, a
+caller's option is still dropped, since the JVM might refuse to start with it.

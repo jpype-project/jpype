@@ -330,3 +330,17 @@ class StartJVMCase(unittest.TestCase):
         if jpype.getJVMVersion()[0] >= 21:
             module = jpype.JClass("org.jpype.JPypeContext").class_.getModule()
             self.assertTrue(module.isNativeAccessEnabled())
+        # JDK 17 accepts the option too, so it is passed on there (#1647);
+        # before 17 it is dropped, as the JVM would refuse to start.
+        mx = jpype.JClass("java.lang.management.ManagementFactory").getRuntimeMXBean()
+        passed = [str(a) for a in mx.getInputArguments()
+                  if str(a).startswith("--enable-native-access")]
+        # The version is read from the installation's release file, so
+        # without one the option is dropped before JDK 21.
+        root = os.path.dirname(os.path.dirname(os.path.dirname(self.jvmpath)))
+        known = os.path.exists(os.path.join(root, "release"))
+        version = jpype.getJVMVersion()[0]
+        if version >= 21 or (version >= 17 and known):
+            self.assertEqual(passed, ["--enable-native-access=ALL-UNNAMED"])
+        else:
+            self.assertEqual(passed, [])

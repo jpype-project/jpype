@@ -21,6 +21,8 @@
 #include "jp_proxy.h"
 #include "jp_platform.h"
 #include "jp_gc.h"
+#include <cstdlib>
+#include <fstream>
 
 #ifdef WIN32
 #include <Windows.h>
@@ -175,6 +177,38 @@ void JPContext::loadEntryPoints(const string& path)
 namespace
 {
 
+// The feature version from the "release" file at the root of the Java
+// installation holding vmPath, such as 17 for JAVA_VERSION="17.0.2", or 0
+// if unknown.  From JDK 9 the JVM library is two levels below the root
+// (lib/server, or bin\server on Windows); only that folder is read, so a
+// release file belonging to some outer folder is never used.  JNI has no
+// version constant between 10 and 19, so this is how a JDK 17 to 20 is told
+// apart from an older one before the JVM starts.
+int javaFeatureVersion(const string& vmPath)
+{
+	string dir = vmPath;
+	for (int level = 0; level < 3; ++level)
+	{
+		size_t sep = dir.find_last_of("/\\");
+		if (sep == string::npos)
+			return 0;
+		dir.resize(sep);
+	}
+	std::ifstream release(dir + "/release");
+	string line;
+	while (std::getline(release, line))
+	{
+		if (line.rfind("JAVA_VERSION=", 0) != 0)
+			continue;
+		size_t start = line.find_first_of("0123456789");
+		if (start == string::npos)
+			return 0;
+		// Java 8 and older are numbered 1.x, and are too old here anyway.
+		return atoi(line.c_str() + start);
+	}
+	return 0;
+}
+
 // Probe whether the JVM shared library supports JNI_VERSION_21 (JDK 21+).
 // JNI_GetDefaultJavaVMInitArgs fills in the highest JNI version the JVM
 // supports when asked for a version it doesn't recognize, so requesting
@@ -208,11 +242,12 @@ void JPContext::startJVM(const string& vmPath, const StringVector& args,
 	// System.load) from a jar on the classpath (an unnamed module) prints a
 	// "restricted method" warning unless native access is explicitly
 	// enabled, see https://inside.java/2024/12/09/quality-heads-up/ (#1310).
-	// Default that on for JDK 21+ (where the flag is recognized) unless the
-	// caller already specified their own --enable-native-access option, and
-	// drop any user-specified one on older JDKs so it doesn't turn into a
-	// hard failure there.
+	// Default that on for JDK 21+ unless the caller already specified their
+	// own --enable-native-access option.  The option exists since JDK 17,
+	// so a user-specified one is passed on from there, and dropped only on
+	// an older or unknown JDK so it doesn't turn into a hard failure.
 	bool jdk21 = isJDK21OrLater(GetDefaultJavaVMInitArgs_Method);
+	bool nativeAccessKnown = jdk21 || javaFeatureVersion(vmPath) >= 17;
 	bool hasNativeAccessOption = false;
 	StringVector finalArgs;
 	finalArgs.reserve(args.size() + 1);
@@ -220,9 +255,9 @@ void JPContext::startJVM(const string& vmPath, const StringVector& args,
 	{
 		if (opt.rfind("--enable-native-access", 0) == 0)
 		{
-			if (!jdk21)
+			if (!nativeAccessKnown)
 			{
-				JP_TRACE("Dropping --enable-native-access, JDK < 21", opt);
+				JP_TRACE("Dropping --enable-native-access, JDK < 17", opt);
 				continue;
 			}
 			hasNativeAccessOption = true;
