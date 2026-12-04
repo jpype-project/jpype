@@ -236,6 +236,29 @@ class FieldsTestCase(common.JPypeTestCase):
         finally:
             self.cls._underscore_static_field = old
 
+    def testUnderscoreInstanceFieldOnClass(self):
+        with self.assertRaisesRegex(AttributeError, "not static"):
+            self.cls._underscore_int_field = 1
+        self.assertIsInstance(self.cls.__dict__["_underscore_int_field"],
+                              _jpype._JField)
+
+    def testUnderscoreMetaclassAttribute(self):
+        # A Java field named like a JPype class attribute (_hints) must not
+        # stop the class from loading.
+        cls = JClass("jpype.common.HintsField")
+        self.assertIsNotNone(cls._hints)
+        self.assertEqual(cls.getValue(), "java")
+
+    def testHotpatchDelete(self):
+        field = getattr(self.cls, ".static_int_field")
+        try:
+            delattr(self.cls, ".static_int_field")
+            self.assertNotIn("static_int_field", self.cls.__dict__)
+        finally:
+            setattr(self.cls, ".static_int_field", field)
+        self.cls.static_int_field = 6
+        self.assertEqual(self.cls.getStaticInt(), 6)
+
     def testUnderscoreFieldDelete(self):
         with self.assertRaisesRegex(AttributeError, "can't be deleted"):
             del self.cls._underscore_static_field
@@ -248,6 +271,7 @@ class FieldsTestCase(common.JPypeTestCase):
         self.assertEqual(self.cls._underscore_final_field, 7)
 
     def testUnderscoreInstanceField(self):
+        # Instances already set the Java field; classes now match them.
         self.obj._underscore_int_field = 11
         self.assertEqual(self.obj.getUnderscoreInt(), 11)
 
@@ -272,8 +296,15 @@ class FieldsTestCase(common.JPypeTestCase):
         self.assertIsInstance(field, _jpype._JField)
         method = getattr(self.cls, ".getStaticObject")
         self.assertIsInstance(method, _jpype._JMethod)
-        # Inherited names are found too.
-        self.assertIs(getattr(self.cls, ".hashCode"), getattr(self.cls, ".hashCode"))
+        # Names stored on a base class are found too.
+        Object = JClass("java.lang.Object")
+        probe = object()
+        try:
+            setattr(Object, "._hotpatch_probe", probe)
+            self.assertNotIn("_hotpatch_probe", self.cls.__dict__)
+            self.assertIs(getattr(self.cls, "._hotpatch_probe"), probe)
+        finally:
+            delattr(Object, "._hotpatch_probe")
 
     def testHotpatchAlias(self):
         old = self.cls.static_long_field
