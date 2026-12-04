@@ -421,6 +421,32 @@ void JPInternalError::toJava()
 	JP_TRACE_OUT; // GCOVR_EXCL_LINE
 }
 
+#ifdef JP_INSTRUMENTATION
+// Lets a test fail the step for one named frame: _jpype.fault("tb_create:" + name).
+static bool tb_create_fault(const char* funcname)
+{
+	uint32_t u = 0;
+	for (const char* q = "tb_create:"; *q; ++q)
+		u = u * 0x1a481023 + *q;
+	for (const char* q = funcname; *q; ++q)
+		u = u * 0x1a481023 + *q;
+	return PyJPModuleFault_check(u) != 0;
+}
+#endif
+
+/**
+ * Add one frame to a traceback chain.
+ *
+ * Callers build the chain one stack frame at a time, innermost (where the
+ * exception was raised) first, so last_traceback is the frame inside this one
+ * and becomes its tb_next.
+ *
+ * Takes the caller's reference to last_traceback and returns a reference to
+ * the new head of the chain.  If a step fails this frame is left out and the
+ * chain built so far, or nullptr if there is none yet, is returned, so the
+ * rest of the trace is kept.  This runs
+ * while an exception is being converted, so it must not throw.
+ */
 PyObject *tb_create(
 		PyObject *last_traceback,
 		PyObject *dict,
@@ -428,58 +454,43 @@ PyObject *tb_create(
 		const char* funcname,
 		int linenum)
 {
+	JPPyObject last = JPPyObject::accept(last_traceback);
+
 	// Create a code for this frame. (ref count is 1)
 	JPPyObject code = JPPyObject::accept((PyObject*)PyCode_NewEmpty(filename, funcname, linenum));
-
-	// If we don't get the code object there is no point
+#ifdef JP_INSTRUMENTATION
+	if (tb_create_fault(funcname))
+		code = JPPyObject();
+#endif
 	if (code.get() == nullptr)
-		return nullptr;
+		return last.keepNull();
 
 	// Create a frame for the traceback.
 	PyThreadState *state = PyThreadState_GET();
 	PyFrameObject *pframe = PyFrame_New(state, (PyCodeObject*) code.get(), dict, NULL);
 	JPPyObject frame = JPPyObject::accept((PyObject*)pframe);
-
-	// If we don't get the frame object there is no point
 	if (frame.get() == nullptr)
-		return nullptr;
+		return last.keepNull();
 
 	// Create a traceback
 #if PY_MINOR_VERSION<11
-	JPPyObject lasti = JPPyObject::claim(PyLong_FromLong(pframe->f_lasti));
+	JPPyObject lasti = JPPyObject::accept(PyLong_FromLong(pframe->f_lasti));
 #else
-	JPPyObject lasti = JPPyObject::claim(PyLong_FromLong(PyFrame_GetLasti(pframe)));
+	JPPyObject lasti = JPPyObject::accept(PyLong_FromLong(PyFrame_GetLasti(pframe)));
 #endif
-	JPPyObject linenuma = JPPyObject::claim(PyLong_FromLong(linenum));
-	// Callers build these one stack frame at a time, innermost (where the
-	// exception was raised) first, threading each new, more-outer frame's
-	// tb_next to the previously created, more-inner one - last_traceback
-	// here is that previous frame. Chaining through it is what makes the
-	// full call chain walkable via tb_next; passing Py_None instead (as
-	// this used to do, silently dropping the last_traceback parameter
-	// entirely) collapsed every multi-frame Java stack trace down to just
-	// its single outermost frame. That went unnoticed because on desktop
-	// it happened to coincide with what a couple of tests checked, but
-	// Android's real call chain has extra, legitimate frames beneath the
-	// harness code (the JNI/bootstrap frames Python's own execution
-	// thread runs under there), and collapsing down to just the
-	// outermost of those broke visibly (see test_exc.py's testCause).
-	PyObject *tb_next = last_traceback != nullptr ? last_traceback : Py_None;
-	JPPyObject tuple = JPPyTuple_Pack(tb_next, frame.get(), lasti.get(), linenuma.get());
+	JPPyObject linenuma = JPPyObject::accept(PyLong_FromLong(linenum));
+	if (lasti.get() == nullptr || linenuma.get() == nullptr)
+		return last.keepNull();
+	PyObject *tb_next = last.get() != nullptr ? last.get() : Py_None;
+	JPPyObject tuple = JPPyObject::accept(PyTuple_Pack(4, tb_next, frame.get(), lasti.get(), linenuma.get()));
+	if (tuple.get() == nullptr)
+		return last.keepNull();
 	JPPyObject traceback = JPPyObject::accept(PyObject_Call((PyObject*) &PyTraceBack_Type, tuple.get(), NULL));
-
-	// We could fail in process
 	if (traceback.get() == nullptr)
-	{
-		return nullptr;
-	}
+		return last.keepNull();
 
-	// The new traceback object holds its own reference to last_traceback
-	// (PyTraceBack_Type's constructor increfs each tuple element it
-	// keeps), so our own reference to it is redundant now that we're
-	// handing off the newly created, outer traceback in its place.
-	Py_XDECREF(last_traceback);
-
+	// The new traceback holds its own reference to last, so ours is
+	// released when last goes out of scope.
 	return traceback.keep();
 }
 
