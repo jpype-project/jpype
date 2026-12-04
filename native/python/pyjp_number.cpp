@@ -125,20 +125,44 @@ static bool isNull(PyObject *self)
 // PyLong's own digits, boxing via a real JNI call only when this instance's
 // class is a boxed wrapper. The null-boxed singleton is special-cased first
 // so it costs a pointer compare, not a JNI round trip.
+// Put a value in the jvalue member its primitive type reads.  Setting only
+// .j would leave the narrower members holding the high bytes on a
+// big-endian machine.
+static jvalue packLong(char typeCode, jlong value)
+{
+	jvalue out{};
+	switch (typeCode)
+	{
+		case 'Z': out.z = value != 0; break;
+		case 'B': out.b = (jbyte) value; break;
+		case 'S': out.s = (jshort) value; break;
+		case 'I': out.i = (jint) value; break;
+		default: out.j = value; break;
+	}
+	return out;
+}
+
 static jvalue longJValue(JPJavaFrame& frame, PyObject* self)
 {
 	JPClass *cls = PyJPValue_getJPClass(self);
-	jvalue prim{};
-	prim.j = (jlong) PyLong_AsLongLong(self);
-	if (cls == nullptr || cls->isPrimitive())
+	jlong value = (jlong) PyLong_AsLongLong(self);
+	if (cls == nullptr)
+	{
+		jvalue prim{};
+		prim.j = value;
 		return prim;
+	}
+	if (cls->isPrimitive())
+		return packLong(static_cast<JPPrimitiveType*>(cls)->getTypeCode(), value);
 	if (self == PyJPClass_GetNullBoxed(Py_TYPE(self)))
 	{
 		jvalue null_{};
 		return null_;
 	}
+	auto *boxed = dynamic_cast<JPBoxedType*>(cls);
+	jvalue prim = packLong(boxed->getPrimitive()->getTypeCode(), value);
 	jvalue out{};
-	out.l = (dynamic_cast<JPBoxedType*>(cls))->box(frame, prim);
+	out.l = boxed->box(frame, prim);
 	return out;
 }
 
