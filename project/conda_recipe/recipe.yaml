@@ -16,10 +16,12 @@ source:
 build:
   number: 0
   script:
-    content: ${{ PYTHON }} -m pip install . -vv
-    env:
-      # make builds the C++ sources one at a time; ninja builds them in parallel
-      CMAKE_GENERATOR: Ninja
+    # make builds the C++ sources one at a time; ninja builds them in parallel.
+    # Not on Windows: there the compiler activation sets CMAKE_GENERATOR to
+    # Visual Studio together with CMAKE_GENERATOR_PLATFORM, which Ninja rejects.
+    - if: unix
+      then: export CMAKE_GENERATOR=Ninja
+    - ${{ PYTHON }} -m pip install . -vv
 
 requirements:
   build:
