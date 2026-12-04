@@ -4,3 +4,10 @@ ID eagerly, and JNI initializes the declaring class when it does; they are
 now resolved on first use.  Without a ``loader`` the name was also always
 looked up with initialization on; ``initialize=False`` is now honored
 there too. #1529
+
+This also applies to a wrapper made from a ``Class`` object that is not yet
+initialized, such as ``JClass(loader.loadClass(name))``: the class is now
+initialized when one of its members is first used, as in Java, not when the
+wrapper is made.  Code that relied on wrapping to run a static initializer,
+for example to register a JDBC driver, should use
+``JClass(name, loader=loader)``, which initializes it.
