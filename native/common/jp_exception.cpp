@@ -456,21 +456,36 @@ PyObject *tb_create(
 {
 	JPPyObject last = JPPyObject::accept(last_traceback);
 
+	// A failed step leaves a Python error set.  It must be cleared before
+	// the next frame is built, or that frame's PyObject_Call fails too and
+	// every frame after it is lost.  Only clear what this call raised.
+	bool pending = PyErr_Occurred() != nullptr;
+	auto skip = [&]() -> PyObject*
+	{
+		if (!pending)
+			PyErr_Clear();
+		return last.keepNull();
+	};
+
 	// Create a code for this frame. (ref count is 1)
 	JPPyObject code = JPPyObject::accept((PyObject*)PyCode_NewEmpty(filename, funcname, linenum));
 #ifdef JP_INSTRUMENTATION
 	if (tb_create_fault(funcname))
+	{
+		// Fail the way a real step does: no result and an error set.
 		code = JPPyObject();
+		PyErr_NoMemory();
+	}
 #endif
 	if (code.get() == nullptr)
-		return last.keepNull();
+		return skip();
 
 	// Create a frame for the traceback.
 	PyThreadState *state = PyThreadState_GET();
 	PyFrameObject *pframe = PyFrame_New(state, (PyCodeObject*) code.get(), dict, NULL);
 	JPPyObject frame = JPPyObject::accept((PyObject*)pframe);
 	if (frame.get() == nullptr)
-		return last.keepNull();
+		return skip();
 
 	// Create a traceback
 #if PY_MINOR_VERSION<11
@@ -480,14 +495,14 @@ PyObject *tb_create(
 #endif
 	JPPyObject linenuma = JPPyObject::accept(PyLong_FromLong(linenum));
 	if (lasti.get() == nullptr || linenuma.get() == nullptr)
-		return last.keepNull();
+		return skip();
 	PyObject *tb_next = last.get() != nullptr ? last.get() : Py_None;
 	JPPyObject tuple = JPPyObject::accept(PyTuple_Pack(4, tb_next, frame.get(), lasti.get(), linenuma.get()));
 	if (tuple.get() == nullptr)
-		return last.keepNull();
+		return skip();
 	JPPyObject traceback = JPPyObject::accept(PyObject_Call((PyObject*) &PyTraceBack_Type, tuple.get(), NULL));
 	if (traceback.get() == nullptr)
-		return last.keepNull();
+		return skip();
 
 	// The new traceback holds its own reference to last, so ours is
 	// released when last goes out of scope.
