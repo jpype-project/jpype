@@ -849,7 +849,11 @@ class Cursor(object):
         # executemany.
         self._mayHaveMarkers = False
         try:
-            count = self._statement.getParameterMetaData().getParameterCount()
+            meta = self._statement.getParameterMetaData()
+            # Some drivers return null rather than raising.
+            if meta is None:
+                return
+            count = meta.getParameterCount()
         except _jpype._JException:
             # A strict driver raises here for a statement with no markers,
             # and an old one may not implement the lookup at all.
