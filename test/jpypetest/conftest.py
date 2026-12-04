@@ -35,6 +35,24 @@ def pytest_addoption(parser):
                      default=False, help="Skip subrun tests")
 
 
+def pytest_configure(config):
+    if not config.getoption("--jacoco"):
+        return
+    import os
+    from pathlib import Path
+    # Every JVM, this process's and those that tests start in a subprocess
+    # (signals, shutdown, startup options), loads the agent through the
+    # environment.  It is set before any test runs, so the subprocesses are
+    # covered whatever order the tests run in.
+    root = Path(__file__).parent.resolve()
+    jar = (root / "../../lib/org.jacoco.agent-0.8.5-runtime.jar").resolve()
+    assert jar.exists()
+    destfile = Path("build/coverage/jacoco.exec").absolute()
+    agent = f"-javaagent:{jar}=destfile={destfile},includes=org.jpype.*"
+    os.environ["JAVA_TOOL_OPTIONS"] = (
+        os.environ.get("JAVA_TOOL_OPTIONS", "") + " " + agent).strip()
+
+
 def pytest_collection_modifyitems(config, items):
     if config.getoption("--fast"):
         common.fast = True
@@ -48,7 +66,6 @@ def jvm_session(request):
     import _jpype
     from pathlib import Path
     import logging
-    import os
     import warnings
     #import faulthandler
 
@@ -86,14 +103,7 @@ def jvm_session(request):
     if convertStrings:
         warnings.warn("using deprecated convertStrings")
     if jacoco:
-        lib_dir = (root / '../../lib')
-        assert lib_dir.exists()
-        jar = (lib_dir / "org.jacoco.agent-0.8.5-runtime.jar").absolute()
-        assert jar.exists()
-        destfile = Path("build/coverage/jacoco.exec").absolute()
-        jacoco_agent = (f"-javaagent:{jar}=destfile={destfile},"
-                        "append=true,includes=org.jpype.*")
-        args.append(jacoco_agent)
+        # The agent itself comes from JAVA_TOOL_OPTIONS (pytest_configure).
         warnings.warn("using JaCoCo")
 
     jpype.addClassPath(root / "../../lib/*")  # jars downloaded by ivy to root lib directory.
@@ -106,10 +116,5 @@ def jvm_session(request):
     if jacoco:
         # JaCoCo writes its data from a shutdown hook that races JPype's own
         # shutdown, so write it again once JPype's shutdown has finished.
-        jpype.JClass("org.jpype.JPypeContext").getInstance()._addPost(
-            jpype.JClass("jpype.coverage.JacocoDump")())
-        # Tests that start their own JVM in a subprocess (signals, shutdown,
-        # startup options) inherit the agent through the environment.  It is
-        # set only now so this JVM does not load the agent twice.
-        os.environ["JAVA_TOOL_OPTIONS"] = (
-            os.environ.get("JAVA_TOOL_OPTIONS", "") + f" {jacoco_agent}").strip()
+        jpype.JClass("jpype.common.OnShutdown").addCoverageHook(
+            jpype.JClass("org.jpype.JPypeContext").getInstance())
