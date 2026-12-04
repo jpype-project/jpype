@@ -337,6 +337,77 @@ class JMethodTestCase(common.JPypeTestCase):
         self.assertFalse(js.substring._matches(1, 2, 3))
 
 
+class KeywordArgumentTestCase(common.JPypeTestCase):
+    # Java has no keyword arguments; they used to be dropped silently.
+
+    def testMethod(self):
+        s = JString("hello")
+        with self.assertRaisesRegex(TypeError, "keyword"):
+            s.substring(1, bogus=2)
+        with self.assertRaisesRegex(TypeError, "keyword"):
+            s.length(x=1)
+        self.assertEqual(s.substring(1), "ello")
+
+    def testStaticMethod(self):
+        Integer = JClass("java.lang.Integer")
+        with self.assertRaisesRegex(TypeError, "keyword"):
+            Integer.parseInt("12", radix=8)
+        with self.assertRaisesRegex(TypeError, "keyword"):
+            Integer.parseInt(s="12")
+        self.assertEqual(Integer.parseInt("12"), 12)
+
+    def testEmptyKeywords(self):
+        self.assertEqual(JString("hello").substring(1, **{}), "ello")
+        self.assertEqual(JClass("java.lang.StringBuilder")("ab", **{}).length(), 2)
+
+    def testConstructor(self):
+        StringBuilder = JClass("java.lang.StringBuilder")
+        with self.assertRaisesRegex(TypeError, "keyword"):
+            StringBuilder("abc", capacity=10)
+        with self.assertRaisesRegex(TypeError, "keyword"):
+            JClass("java.lang.Object")(x=1)
+        self.assertEqual(str(StringBuilder("abc")), "abc")
+
+    def testCustomizerInit(self):
+        # A customizer can add an __init__ that takes keyword arguments,
+        # which object.__new__ allows too.
+        @jpype.JImplementationFor("jpype.common.KeywordInit")
+        class _KeywordInit:
+            def __init__(self, value, scale=1):
+                self.value = value * scale
+
+        KeywordInit = JClass("jpype.common.KeywordInit")
+        self.assertEqual(KeywordInit(3, scale=2).value, 6)
+        self.assertEqual(KeywordInit(3).value, 3)
+
+    def testUnboundMethod(self):
+        String = JClass("java.lang.String")
+        with self.assertRaisesRegex(TypeError, r"java\.lang\.String\.substring\(\) takes no keyword"):
+            String.substring(JString("hello"), 1, bogus=2)
+
+    def testStringFactory(self):
+        with self.assertRaisesRegex(TypeError, "keyword"):
+            JString("hello", bogus=1)
+
+    def testArray(self):
+        with self.assertRaisesRegex(TypeError, "keyword"):
+            JArray(JInt)([1, 2], bogus=1)
+        with self.assertRaisesRegex(TypeError, "keyword"):
+            JArray(JInt, 2)(3, bogus=1)
+
+    def testPrimitives(self):
+        Integer = JClass("java.lang.Integer")
+        for factory, value in ((JInt, 1), (JShort, 1), (JDouble, 1.0),
+                               (Integer, 1), (JClass("java.lang.Double"), 1.0),
+                               (JBoolean, True), (JClass("java.lang.Boolean"), True),
+                               (JChar, "a"), (JClass("java.lang.Character"), "a")):
+            with self.assertRaises(TypeError, msg=factory):
+                factory(value, bogus=1)
+        # int() and float() keywords still apply to the Python conversion.
+        self.assertEqual(JInt("12", base=8), 10)
+        self.assertEqual(Integer("12", base=8), 10)
+
+
 class JMethodCodeTestCase(common.JPypeTestCase):
 
     def testCodeAtRecursionLimit(self):
