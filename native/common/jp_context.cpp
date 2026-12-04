@@ -21,6 +21,8 @@
 #include "jp_proxy.h"
 #include "jp_platform.h"
 #include "jp_gc.h"
+#include <atomic>
+#include <thread>
 
 #ifdef WIN32
 #include <Windows.h>
@@ -509,6 +511,7 @@ void JPContext::initializeResources(JNIEnv* env, bool interrupt)
 void JPContext::onShutdown()
 {
 	m_Running = false;
+	m_GC->shutdown();
 }
 
 void JPContext::shutdownJVM(bool destroyJVM, bool freeJVM)
@@ -849,25 +852,75 @@ extern "C" JNIEXPORT void JNICALL Java_org_jpype_JPypeContext_onShutdown
  *
  */
 
-static int interruptState = 0;
+static std::atomic<int> interruptState{0};
+// Nonzero while interruptPy() is between recording the signal and setting
+// interruptState.  With the GIL nobody can observe that window, because
+// interruptPy() holds the GIL across it.  On a free-threaded build the main
+// thread keeps running, so hasInterrupt() waits for the window to close.
+static std::atomic<int> interruptBusy{0};
 extern "C" JNIEXPORT void JNICALL Java_org_jpype_JPypeSignal_interruptPy
-(JNIEnv *env, jclass cls, jint signal)
+(JNIEnv *env, jclass cls, jint signal, jobject mainThread)
 {
-	interruptState = 1;
+	// This runs on the JVM's signal handler thread, which Python has never
+	// seen.  PyErr_SetInterruptEx() compares the handler registered for the
+	// signal with SIG_DFL and SIG_IGN, and that needs an attached thread state.
+	// Without one the process crashes in PyObject_RichCompareBool() whenever
+	// Python's handler is still the default (always true for SIGTERM in a
+	// script).
+	JPPyCallAcquire callback;
+	// After the thread state is acquired: with the GIL, a main thread that
+	// waited in hasInterrupt() while holding the GIL would deadlock with us.
+	interruptBusy.fetch_add(1);
 #if PY_MINOR_VERSION<10
 	PyErr_SetInterrupt();
 #else
 	PyErr_SetInterruptEx((int) signal);
 #endif
+	// Wake the main thread while still holding the GIL.  The main thread can
+	// only look at the signal that was just recorded, or make its next Java
+	// call, after it has the GIL back, and by then its Java interrupt flag is
+	// set.  Without a GIL, interruptBusy gives the same guarantee: the main
+	// thread may handle the signal right away, but its next Java call waits
+	// in hasInterrupt() until the flag and interruptState are set.
+	// Waking it before recording the signal lets it convert the
+	// InterruptedException before the signal is pending, and waking it after
+	// releasing the GIL lets a main thread that already handled the signal
+	// make a Java call that the late interrupt then hits.
+	if (mainThread != nullptr)
+	{
+		jmethodID interrupt = env->GetMethodID(env->GetObjectClass(mainThread), "interrupt", "()V");
+		if (interrupt != nullptr)
+			env->CallVoidMethod(mainThread, interrupt);
+		if (env->ExceptionCheck())
+			env->ExceptionClear();
+	}
+	// Last: interruptState tells the main thread's next Java call (see
+	// PyJPMethod_call) to clear the Java interrupt flag, so it must not be set
+	// before the flag it is meant to clear.  Set earlier, the next Java call of
+	// a running main thread consumes it, finds nothing to clear, and the
+	// interrupt that arrives afterwards stays on the main thread.
+	interruptState.store(1);
+	interruptBusy.fetch_sub(1);
 }
 
 extern "C" JNIEXPORT void JNICALL Java_org_jpype_JPypeSignal_acknowledgePy
 (JNIEnv *env, jclass cls)
 {
-	interruptState = 0;
+	interruptState.store(0);
 }
 
 int hasInterrupt()
 {
-	return interruptState != 0;
+#ifdef Py_GIL_DISABLED
+	// interruptPy() is done in a few instructions and one JNI call, so yield
+	// instead of locking.  Detached while waiting, so a stop-the-world request
+	// is not held up.
+	while (interruptBusy.load() != 0)
+	{
+		Py_BEGIN_ALLOW_THREADS
+		std::this_thread::yield();
+		Py_END_ALLOW_THREADS
+	}
+#endif
+	return interruptState.load() != 0;
 }

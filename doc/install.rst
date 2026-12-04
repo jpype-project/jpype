@@ -26,7 +26,7 @@ Source Install
 Installing from source requires:
 
 Python
-  JPype works CPython 3.5 or later. Both the runtime and the development
+  JPype works with CPython 3.8 or later. Both the runtime and the development
   package are required.
 
 Java
@@ -145,23 +145,50 @@ Use:
 
     sudo apt-get install g++ python3-dev
 
+Alpine Linux and other musl based distributions
+:::::::::::::::::::::::::::::::::::::::::::::::
+
+JPype does not publish binary wheels for musl based distributions such as
+Alpine, so pip builds JPype from the source distribution.  Install a C++
+compiler, the Python headers and a JDK first.  The source distribution
+includes the prebuilt JAR, so Ant is not required. ::
+
+    apk add build-base python3-dev openjdk17-jdk
+    pip install JPype1
+
+The JDK is needed at runtime anyway, since JPype starts the JVM from it.
+
+On musl the JVM's own libraries cannot find ``libjvm.so`` unless its
+directory is on the library search path, and ``startJVM()`` fails with
+``Error loading shared library libjvm.so: No such file or directory
+(needed by .../lib/libjava.so)``.  Set ``LD_LIBRARY_PATH`` before starting
+Python::
+
+    export JAVA_HOME=/usr/lib/jvm/default-jvm
+    export LD_LIBRARY_PATH=$JAVA_HOME/lib/server
+
+``LD_LIBRARY_PATH`` must be set in the environment that starts Python;
+setting ``os.environ`` from within Python is too late.  It must name the
+same JDK that JPype starts: if you pass ``jvmpath`` to ``startJVM()`` or
+use several JDKs, point it at that JDK's ``lib/server`` directory.
+
 Windows
 :::::::
 
 CPython modules must be built with the same C++ compiler used to build Python.
-The tools listed below work for Python 3.5 to 3.8.  Check with `Python dev guide
+The tools listed below work for Python 3.8 and later.  Check with `Python dev guide
 <https://devguide.python.org/setup/>`_ for the latest instructions.
 
-1. Install your desired version of Python (3.5 or higher), e.g., `Miniconda
+1. Install your desired version of Python (3.8 or higher), e.g., `Miniconda
    <https://docs.conda.io/en/latest/miniconda.html#windows-installers>`_ is a good choice for users not yet
    familiar with the language
-2. For Python 3 series, Install either 2017 or 2019 Visual Studio.
-   `Microsoft Visual Studio 2019 Community Edition
-   <https://visualstudio.microsoft.com/downloads/>`_ is known to work.
+2. Install Visual Studio 2017 or later.  `Microsoft Visual Studio Community
+   Edition <https://visualstudio.microsoft.com/downloads/>`_ is known to work;
+   the JPype CI builds with Visual Studio 2022.
 
 From the Python developer page: 
 
-   When installing Visual Studio 2019, select the Python development workload and
+   When installing Visual Studio, select the Python development workload and
    the optional Python native development tools component to obtain all of the
    necessary build tools. If you do not already have git installed, you can find
    git for Windows on the Individual components tab of the installer.
@@ -237,3 +264,10 @@ Known Bugs/Limitations
    restart it.  Nor can you start more than one copy of the JVM.
 -  Mixing 64 bit Python with 32 bit Java and vice versa crashes on import 
    of the jpype module.
+-  Free-threaded Python (3.14t, 3.15t) is supported from JPype 1.9 on.
+   JPype 1.8 turns the GIL back on when it is imported on a free-threaded
+   Python (Python prints a ``RuntimeWarning`` saying so) and then works as
+   on a regular Python; do not override this with ``PYTHON_GIL=0`` or
+   ``-X gil=0``.  JPype 1.5.1 to 1.7.1 wrongly declared that they are safe
+   without the GIL; with these versions, start Python with ``PYTHON_GIL=1``
+   (or ``python -X gil=1``), or upgrade.
