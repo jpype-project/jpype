@@ -265,18 +265,22 @@ static void PyJPArray_releaseBuffer(PyJPArray *self, Py_buffer *view)
 {
 	JP_PY_TRY("PyJPArrayPrimitive_releaseBuffer");
 	JPContext* context = JPContext_global;
+	// A view that failed while being created is released with no view.
+	if (self->m_View == nullptr)
+		return;
+	bool last;
 	if (context->isRunning())
 	{
 		JPJavaFrame frame = JPJavaFrame::outer();
-		if (self->m_View == nullptr || !self->m_View->unreference())
-			return;
+		last = self->m_View->unreference();
 	} else
 	{
 		// The JVM is gone so nothing can be released to it, but the shared
 		// view still belongs to every export that has not been released yet.
-		if (self->m_View == nullptr || !self->m_View->unreference(false))
-			return;
+		last = self->m_View->unreference(false);
 	}
+	if (!last)
+		return;
 	delete self->m_View;
 	self->m_View = nullptr;
 	// bf_releasebuffer returns void, so an error here cannot be reported.
