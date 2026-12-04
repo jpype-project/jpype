@@ -115,9 +115,12 @@ these DB-API exceptions.  The Java exception is kept: it is the
 The message, ``sqlstate`` and ``errorcode`` attributes are those of the
 exception that decided the class (for a failed batch, usually the statement
 that failed rather than the ``BatchUpdateException``); all three attributes
-are None on errors that did not come from the driver.  Java exceptions that
-are not a ``SQLException``, such as a ``ClassNotFoundException`` for a missing
-``driver=`` class, are not translated.
+are None on errors that did not come from the driver.  Other Java
+exceptions from the driver are translated too: a ``ClassNotFoundException``
+for a missing ``driver=`` class is an ``InterfaceError``, and anything else
+is classified by the exceptions it wraps, or is a ``DatabaseError``.  A
+``java.lang.Error`` such as ``OutOfMemoryError`` is not a database error and
+is raised as is.
 
 The exception is chosen from the first of these that matches, looking at
 the exception, then at the exceptions chained with ``getNextException()``

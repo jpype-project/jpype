@@ -54,6 +54,9 @@ class JDBCTypeProtocol(typing.Protocol):
     def set(self, ps, column, value):...
 
 _SQLException = None
+# java.lang.Exception and ClassNotFoundException, set when the JVM starts
+_JavaException = None
+_ClassNotFoundException = None
 # not currently used, kept paired with _SQLException above
 # codeql[py/unused-global-variable]
 _SQLTimeoutException = None
@@ -249,14 +252,17 @@ def _classify(ex):
 
 
 def _dbapiError(ex, cls=None, message=None, default=DatabaseError):
-    """ (internal) Create the DB-API exception to raise for a java.sql.SQLException.
+    """ (internal) Create the DB-API exception to raise for a Java exception.
 
     The class is ``cls`` if given, otherwise the one found by ``_classify``,
+    otherwise ``InterfaceError`` for a driver class that cannot be loaded,
     otherwise ``default``.  Raise the result ``from ex``.
     """
     found, source = _classify(ex)
     if cls is None:
-        cls = found or default
+        cls = found
+    if cls is None:
+        cls = InterfaceError if isinstance(ex, _ClassNotFoundException) else default
     # Report the exception that decided the class (for a batch, the failing
     # statement rather than the batch); java_exception keeps the whole chain.
     if not isinstance(source, _SQLException):
@@ -265,18 +271,21 @@ def _dbapiError(ex, cls=None, message=None, default=DatabaseError):
         message = source.getMessage()
         message = str(message) if message is not None else str(source.getClass().getName())
     err = cls(message)
-    state = source.getSQLState()
-    err.sqlstate = str(state) if state is not None else None
-    err.errorcode = int(source.getErrorCode())
+    if isinstance(source, _SQLException):
+        state = source.getSQLState()
+        err.sqlstate = str(state) if state is not None else None
+        err.errorcode = int(source.getErrorCode())
     err.java_exception = ex
     return err
 
 
 class _SQLErrors(object):
-    """ (internal) Raise a java.sql.SQLException leaving the block as a DB-API exception.
+    """ (internal) Raise a Java exception leaving the block as a DB-API exception.
 
     Every public entry point that calls JDBC goes through this, so the module
-    only raises the PEP 249 exceptions.  ``default`` is used when the
+    only raises the PEP 249 exceptions.  Subclasses of java.lang.Exception are
+    translated; a java.lang.Error (such as OutOfMemoryError) is not, as it is
+    not a database error.  ``default`` is used when the
     exception is not recognized, and ``remap`` replaces a class found for it
     where the call documents a different one.
     """
@@ -290,7 +299,7 @@ class _SQLErrors(object):
         return self
 
     def __exit__(self, exc_type, exc, tb):
-        if exc is not None and _SQLException is not None and isinstance(exc, _SQLException):
+        if exc is not None and _JavaException is not None and isinstance(exc, _JavaException):
             cls = None
             if self._remap:
                 found, _ = _classify(exc)
@@ -306,7 +315,7 @@ def _translated(func):
         try:
             return func(*args, **kwargs)
         except Exception as ex:
-            if _SQLException is not None and isinstance(ex, _SQLException):
+            if _JavaException is not None and isinstance(ex, _JavaException):
                 raise _dbapiError(ex) from ex
             raise
     return wrapper
@@ -362,7 +371,7 @@ class JDBCType(JDBCTypeProtocol):
             if st:
                 return self._csget(rs, column)
             return self._rsget(rs, column)
-        except _SQLException as ex:
+        except _JavaException as ex:
             raise _dbapiError(ex, message="Unable to get '%s' using '%s'" %
                               (self._name, self._getter)) from ex
 
@@ -383,7 +392,7 @@ class JDBCType(JDBCTypeProtocol):
                 return self._psset(ps, column, value)
             # Otherwise, try to set with the generic method
             return ps.setObject(column, value)
-        except _SQLException as ex:
+        except _JavaException as ex:
             raise _dbapiError(ex) from ex
         except TypeError as ex:
             raise InterfaceError("Unable to convert '%s' into '%s'" % (
@@ -414,7 +423,7 @@ class _JDBCTypePrimitive(JDBCType):
             if rc == 0 and rs.wasNull():
                 return None
             return rc
-        except _SQLException as ex:
+        except _JavaException as ex:
             raise _dbapiError(ex, message="Unable to get '%s' using '%s'" %
                               (self._name, self._getter)) from ex
 
@@ -1702,8 +1711,10 @@ def Binary(data):
 
 
 def _populateTypes():
-    global _SQLException, _SQLTimeoutException
+    global _SQLException, _SQLTimeoutException, _JavaException, _ClassNotFoundException
     _SQLException = _jpype.JClass("java.sql.SQLException")
+    _JavaException = _jpype.JClass("java.lang.Exception")
+    _ClassNotFoundException = _jpype.JClass("java.lang.ClassNotFoundException")
     _javaErrors[:] = [(_jpype.JClass(name), cls) for name, cls in _JAVA_ERRORS]
     # codeql[py/unused-global-variable]
     _SQLTimeoutException = _jpype.JClass("java.sql.SQLTimeoutException")

@@ -267,6 +267,28 @@ class SQLErrorMappingTestCase(common.JPypeTestCase):
             with self.subTest(name=name):
                 self.assertTrue(issubclass(jpype.JClass(name), cls))
 
+    def test_otherJavaException(self):
+        # A driver's RuntimeException is a DatabaseError, with no SQLState
+        lang = jpype.JPackage("java").lang
+        err = dbapi2._dbapiError(lang.RuntimeException("driver bug"))
+        self.assertIs(type(err), dbapi2.DatabaseError)
+        self.assertEqual(str(err), "driver bug")
+        self.assertIsNone(err.sqlstate)
+        self.assertIsNone(err.errorcode)
+
+    def test_wrappedSQLException(self):
+        # ... unless it wraps a SQLException that classifies
+        lang = jpype.JPackage("java").lang
+        wrapped = lang.RuntimeException("wrapper", self.sql.SQLException("dup", "23505", 1))
+        err = self.assertMaps(wrapped, dbapi2.IntegrityError)
+        self.assertEqual(err.sqlstate, "23505")
+        self.assertEqual(str(err), "dup")
+
+    def test_classNotFound(self):
+        lang = jpype.JPackage("java").lang
+        self.assertMaps(lang.ClassNotFoundException("no.such.Driver"),
+                        dbapi2.InterfaceError)
+
     def test_noMessage(self):
         err = self.assertMaps(self.sql.SQLException(), dbapi2.DatabaseError)
         self.assertEqual(str(err), "java.sql.SQLException")
@@ -399,6 +421,30 @@ class SQLErrorEntryPointTestCase(common.JPypeTestCase):
         cu._jcx.prepareStatement.return_value.getParameterMetaData.return_value.getParameterCount.return_value = 1
         with self.assertRaises(dbapi2.OperationalError):
             cu.executemany("insert into t values (?)", [(1,)])
+
+    def test_driverRuntimeException(self):
+        cu = self.cursor()
+        cu._resultSet.next.side_effect = jpype.JClass("java.lang.RuntimeException")("bug")
+        with self.assertRaises(dbapi2.DatabaseError) as ctx:
+            cu.fetchone()
+        self.assertNotIsInstance(ctx.exception, jpype.JException)
+        self.assertIsInstance(ctx.exception.java_exception,
+                              jpype.JClass("java.lang.RuntimeException"))
+
+    def test_javaErrorNotTranslated(self):
+        # java.lang.Error means the JVM is in trouble; it is not a database error
+        AssertionError_ = jpype.JClass("java.lang.AssertionError")
+        cu = self.cursor()
+        cu._resultSet.next.side_effect = AssertionError_("jvm")
+        with self.assertRaises(AssertionError_) as ctx:
+            cu.fetchone()
+        self.assertNotIsInstance(ctx.exception, dbapi2.Error)
+
+    def test_connectMissingDriver(self):
+        with self.assertRaises(dbapi2.InterfaceError) as ctx:
+            dbapi2.connect("jdbc:none:x", driver="no.such.Driver")
+        self.assertIsInstance(ctx.exception.__cause__,
+                              jpype.JClass("java.lang.ClassNotFoundException"))
 
     def test_cursorClose(self):
         cu = self.cursor()
