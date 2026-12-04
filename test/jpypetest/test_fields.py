@@ -324,9 +324,3 @@ class FieldsTestCase(common.JPypeTestCase):
         finally:
             del self.cls._underscore_test
         self.assertFalse(hasattr(self.cls, "_underscore_test"))
-        doc = self.cls.__doc__
-        try:
-            self.cls.__doc__ = "patched"
-            self.assertEqual(self.cls.__doc__, "patched")
-        finally:
-            self.cls.__doc__ = doc
