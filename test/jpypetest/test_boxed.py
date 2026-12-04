@@ -18,6 +18,7 @@
 import sys
 import jpype
 import common
+import operator
 from jpype.types import *
 from jpype import java
 
@@ -598,3 +599,135 @@ class BoxedIdentityTestCase(common.JPypeTestCase):
         self.assertEqual(result.size(), 1)
         s = self.identitySet(java.lang.Boolean.TRUE)
         self.assertTrue(s.containsAll(result))
+
+
+class NullBoxedTestCase(common.JPypeTestCase):
+    # A null boxed number acts as None wherever it can.  It used to act as
+    # 0 in arithmetic and indexing, while int() already raised.
+
+    def nulls(self):
+        return [JObject(None, cls) for cls in (
+            JClass("java.lang.Integer"), JClass("java.lang.Long"),
+            JClass("java.lang.Short"), JClass("java.lang.Byte"),
+            JClass("java.lang.Double"), JClass("java.lang.Float"),
+            JClass("java.lang.Boolean"))]
+
+    def testBinary(self):
+        ops = [operator.add, operator.sub, operator.mul, operator.truediv,
+               operator.floordiv, operator.mod, divmod, pow]
+        for n in self.nulls():
+            for op in ops:
+                for a, b in ((n, 1), (1, n), (n, 1.5), (n, n), (n, JInt(2)),
+                             (JDouble(2), n)):
+                    with self.assertRaisesRegex(TypeError, "unsupported operand", msg=(n, op)):
+                        op(a, b)
+
+    def testInPlace(self):
+        n = JObject(None, JClass("java.lang.Integer"))
+        x = n
+        with self.assertRaises(TypeError):
+            x += 1
+
+    def testBitwise(self):
+        for cls in ("java.lang.Integer", "java.lang.Long", "java.lang.Boolean"):
+            n = JObject(None, JClass(cls))
+            for op in (operator.and_, operator.or_, operator.xor,
+                       operator.lshift, operator.rshift):
+                with self.assertRaises(TypeError, msg=(cls, op)):
+                    op(n, 1)
+                with self.assertRaises(TypeError, msg=(cls, op)):
+                    op(1, n)
+            with self.assertRaises(TypeError):
+                ~n
+
+    def testUnary(self):
+        for n in self.nulls():
+            for op in (operator.neg, operator.pos, abs):
+                with self.assertRaisesRegex(TypeError, "bad operand", msg=(n, op)):
+                    op(n)
+
+    def testIndex(self):
+        # CPython reads an int subclass directly for indexing and int
+        # methods (so [10, 20][null] is still 10); only the slot is ours.
+        n = JObject(None, JClass("java.lang.Integer"))
+        with self.assertRaisesRegex(TypeError, "cannot be interpreted as an integer"):
+            n.__index__()
+
+    def testStillNoneLike(self):
+        for n in self.nulls():
+            self.assertFalse(n)
+            self.assertEqual(n, None)
+            self.assertEqual(hash(n), hash(None))
+
+    def testValuesUnchanged(self):
+        Integer = JClass("java.lang.Integer")
+        Double = JClass("java.lang.Double")
+        self.assertEqual(Integer(5) + 1, 6)
+        self.assertEqual(1 - Integer(5), -4)
+        self.assertEqual(JInt(5) * JInt(3), 15)
+        self.assertEqual(Double(1.5) * 2, 3.0)
+        self.assertEqual(-Integer(5), -5)
+        self.assertEqual(~JInt(0), -1)
+        self.assertEqual(Integer(6) & 3, 2)
+        self.assertEqual(pow(JInt(2), 10), 1024)
+        self.assertEqual(pow(JInt(2), 10, 1000), 24)
+        self.assertEqual([10, 20][Integer(1)], 20)
+        self.assertEqual(divmod(Double(7.0), 2), (3.0, 1.0))
+        self.assertEqual(JClass("java.lang.Boolean")(True) + 1, 2)
+
+    def testForeignOperands(self):
+        # These types accept an int subclass, so they used to read the null
+        # as 0 (null + Decimal(1) gave Decimal(1), [1] * null gave []).
+        import decimal
+        import fractions
+        for n in self.nulls():
+            for other in (decimal.Decimal(1), fractions.Fraction(1), 1j,
+                          [1], (1,), "a", b"a"):
+                with self.assertRaises(TypeError, msg=(n, other)):
+                    n * other
+            # On the left, Decimal, Fraction, complex and bool run their own
+            # method first, which reads an int subclass as a number, so only
+            # sequences are ours there.
+            for other in ([1], (1,), "a", b"a"):
+                with self.assertRaises(TypeError, msg=(n, other)):
+                    other * n
+
+    def testPowModulo(self):
+        n = JObject(None, JClass("java.lang.Integer"))
+        with self.assertRaisesRegex(TypeError, "pow"):
+            pow(JInt(2), 2, n)
+        with self.assertRaisesRegex(TypeError, "pow"):
+            pow(n, 2, 5)
+
+    def testRounding(self):
+        import math
+        for n in self.nulls():
+            for op in (round, math.floor, math.ceil, math.trunc):
+                with self.assertRaises(TypeError, msg=(n, op)):
+                    op(n)
+        Double = JClass("java.lang.Double")
+        self.assertEqual(round(Double(2.567), 2), 2.57)
+        self.assertEqual(round(JDouble(2.5)), 2)
+        self.assertEqual(math.floor(JDouble(-1.5)), -2)
+        self.assertEqual(math.ceil(Double(1.2)), 2)
+        self.assertEqual(math.trunc(JFloat(-1.5)), -1)
+        self.assertEqual(round(JInt(1234), -2), 1200)
+        self.assertEqual(math.floor(JClass("java.lang.Integer")(7)), 7)
+
+    def testZeroIsNotNull(self):
+        # A primitive 0.0 has the same bits as a null reference.
+        self.assertEqual(JDouble(0) + 1, 1.0)
+        self.assertEqual(JFloat(0) * 2, 0.0)
+        self.assertEqual(-JDouble(0), 0.0)
+        self.assertEqual(JClass("java.lang.Double")(0.0) + 1, 1.0)
+        self.assertEqual(JInt(0) + 1, 1)
+        self.assertEqual(JClass("java.lang.Integer")(0) + 1, 1)
+
+    def testHashError(self):
+        # A Java hashCode() that throws used to be reported as a
+        # SystemError (hash returned 0 with an exception set).
+        bad = JClass("jpype.common.BadHash")()
+        with self.assertRaises(JClass("java.lang.IllegalStateException")):
+            hash(bad)
+        with self.assertRaises(JClass("java.lang.IllegalStateException")):
+            {bad: 1}
