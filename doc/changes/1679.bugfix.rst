@@ -1,4 +1,2 @@
-A null boxed number (``JObject(None, java.lang.Integer)``) now raises
-``TypeError`` in arithmetic, bitwise operations, ``round()`` and ``math.floor()``,
-as ``None`` would, instead of acting as 0.  A Java ``hashCode()`` that throws now
-raises its exception instead of a ``SystemError``.
+A Java ``hashCode()`` that throws now raises its exception instead of a
+``SystemError`` when the object is hashed, for example as a ``dict`` key.

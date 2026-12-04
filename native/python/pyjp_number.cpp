@@ -196,112 +196,6 @@ static PyObject *PyJPNumber_new(PyTypeObject *type, PyObject *args, PyObject *kw
 	JP_PY_CATCH(nullptr);
 }
 
-// A null boxed number (JObject(None, JInt)) acts as None wherever it can.
-// Without these slots it would use int's or float's, which read the null
-// placeholder as 0: null + 1 gave 1 and [10, 20][null] gave 10.  This test
-// runs on every operation, so it avoids a Java frame: a primitive returns
-// at once and a boxed value is a pointer compare or a slot read.
-static PyObject *PyJPNullLong_add(PyObject *a, PyObject *b);
-static PyObject *PyJPNullFloat_add(PyObject *a, PyObject *b);
-
-static bool isNullNumber(PyObject *obj)
-{
-	// The Java number types are exactly those using these slots; comparing
-	// the slot is much cheaper than walking a Java class's long MRO.
-	PyTypeObject *type = Py_TYPE(obj);
-	PyNumberMethods *nb = type->tp_as_number;
-	if (nb == nullptr)
-		return false;
-	// Int and boolean families: a null is the class's null singleton, and
-	// primitive classes have none, so this is two pointer compares.
-	if (nb->nb_add == PyJPNullLong_add)
-		return obj == PyJPClass_GetNullBoxed(type);
-	if (nb->nb_add != PyJPNullFloat_add)
-		return false;
-	// Float family: JDouble and JFloat are never null; any other class is
-	// boxed and its value slot holds the jobject.
-	JPContext *context = JPContext_global;
-	if (context == nullptr || !context->isRunning()
-			|| type == context->_double->getHost() || type == context->_float->getHost())
-		return false;
-	Py_ssize_t offset = PyJPClass_getOffset(type);
-	return offset != 0 && ((jvalue*) (((char*) obj) + offset))->l == nullptr;
-}
-
-// As with None, a binary operation with a null operand is unsupported.
-// Returning NotImplemented isn't enough: int's, float's, str's, list's or
-// Decimal's own slots would then accept the null (it is an int or float
-// subclass) and read it as 0.
-static PyObject *nullOperand(PyObject *a, PyObject *b, const char *op)
-{
-	PyErr_Format(PyExc_TypeError, "unsupported operand type(s) for %s: '%s' and '%s'",
-			op, Py_TYPE(a)->tp_name, Py_TYPE(b)->tp_name);
-	return nullptr;
-}
-
-#define PYJP_NULL_BINARY(NAME, BASE, SLOT, OP) \
-static PyObject *NAME(PyObject *a, PyObject *b) \
-{ \
-	if (isNullNumber(a) || isNullNumber(b)) \
-		return nullOperand(a, b, OP); \
-	return BASE.tp_as_number->SLOT(a, b); \
-}
-
-#define PYJP_NULL_UNARY(NAME, BASE, SLOT, OP) \
-static PyObject *NAME(PyObject *a) \
-{ \
-	if (isNullNumber(a)) \
-	{ \
-		PyErr_Format(PyExc_TypeError, "bad operand type for unary " OP ": '%s'", Py_TYPE(a)->tp_name); \
-		return nullptr; \
-	} \
-	return BASE.tp_as_number->SLOT(a); \
-}
-
-#define PYJP_NULL_NUMBER_SLOTS(PREFIX, BASE) \
-PYJP_NULL_BINARY(PREFIX##_add, BASE, nb_add, "+") \
-PYJP_NULL_BINARY(PREFIX##_subtract, BASE, nb_subtract, "-") \
-PYJP_NULL_BINARY(PREFIX##_multiply, BASE, nb_multiply, "*") \
-PYJP_NULL_BINARY(PREFIX##_remainder, BASE, nb_remainder, "%") \
-PYJP_NULL_BINARY(PREFIX##_divmod, BASE, nb_divmod, "divmod()") \
-PYJP_NULL_BINARY(PREFIX##_floor_divide, BASE, nb_floor_divide, "//") \
-PYJP_NULL_BINARY(PREFIX##_true_divide, BASE, nb_true_divide, "/") \
-PYJP_NULL_UNARY(PREFIX##_negative, BASE, nb_negative, "-") \
-PYJP_NULL_UNARY(PREFIX##_positive, BASE, nb_positive, "+") \
-PYJP_NULL_UNARY(PREFIX##_absolute, BASE, nb_absolute, "abs()") \
-static PyObject *PREFIX##_power(PyObject *a, PyObject *b, PyObject *c) \
-{ \
-	if (c != Py_None && (isNullNumber(a) || isNullNumber(b) || isNullNumber(c))) \
-	{ \
-		PyErr_Format(PyExc_TypeError, "unsupported operand type(s) for pow(): '%s', '%s', '%s'", \
-				Py_TYPE(a)->tp_name, Py_TYPE(b)->tp_name, Py_TYPE(c)->tp_name); \
-		return nullptr; \
-	} \
-	if (isNullNumber(a) || isNullNumber(b)) \
-		return nullOperand(a, b, "** or pow()"); \
-	return BASE.tp_as_number->nb_power(a, b, c); \
-}
-
-PYJP_NULL_NUMBER_SLOTS(PyJPNullLong, PyLong_Type)
-PYJP_NULL_NUMBER_SLOTS(PyJPNullFloat, PyFloat_Type)
-PYJP_NULL_BINARY(PyJPNullLong_lshift, PyLong_Type, nb_lshift, "<<")
-PYJP_NULL_BINARY(PyJPNullLong_rshift, PyLong_Type, nb_rshift, ">>")
-PYJP_NULL_BINARY(PyJPNullLong_and, PyLong_Type, nb_and, "&")
-PYJP_NULL_BINARY(PyJPNullLong_xor, PyLong_Type, nb_xor, "^")
-PYJP_NULL_BINARY(PyJPNullLong_or, PyLong_Type, nb_or, "|")
-PYJP_NULL_UNARY(PyJPNullLong_invert, PyLong_Type, nb_invert, "~")
-
-static PyObject *PyJPNullLong_index(PyObject *a)
-{
-	if (isNullNumber(a))
-	{
-		PyErr_Format(PyExc_TypeError, "'%s' object cannot be interpreted as an integer",
-				Py_TYPE(a)->tp_name);
-		return nullptr;
-	}
-	return PyLong_Type.tp_as_number->nb_index(a);
-}
-
 static PyObject *PyJPNumberLong_int(PyObject *self)
 {
 	JP_PY_TRY("PyJPNumberLong_int");
@@ -509,56 +403,8 @@ static PyObject *PyJPNumber_initSubclass(PyObject *cls, PyObject* args, PyObject
         Py_RETURN_NONE;
 }
 
-// round(), math.floor(), math.ceil() and math.trunc() call these methods
-// rather than a slot, so a null needs them too.
-static PyObject *nullRound(PyObject *self, PyObject *args, const char *name)
-{
-	if (isNullNumber(self))
-	{
-		PyErr_Format(PyExc_TypeError, "type %s doesn't define %s method for null",
-				Py_TYPE(self)->tp_name, name);
-		return nullptr;
-	}
-	PyObject *base = PyFloat_Check(self) ? (PyObject*) &PyFloat_Type : (PyObject*) &PyLong_Type;
-	JPPyObject method = JPPyObject::call(PyObject_GetAttrString(base, name));
-	JPPyObject full = JPPyObject::call(PySequence_Concat(JPPyTuple_Pack(self).get(), args));
-	return PyObject_Call(method.get(), full.get(), nullptr);
-}
-
-static PyObject *PyJPNumber_round(PyObject *self, PyObject *args)
-{
-	JP_PY_TRY("PyJPNumber_round");
-	return nullRound(self, args, "__round__");
-	JP_PY_CATCH(nullptr);
-}
-
-static PyObject *PyJPNumber_floor(PyObject *self, PyObject *args)
-{
-	JP_PY_TRY("PyJPNumber_floor");
-	return nullRound(self, args, "__floor__");
-	JP_PY_CATCH(nullptr);
-}
-
-static PyObject *PyJPNumber_ceil(PyObject *self, PyObject *args)
-{
-	JP_PY_TRY("PyJPNumber_ceil");
-	return nullRound(self, args, "__ceil__");
-	JP_PY_CATCH(nullptr);
-}
-
-static PyObject *PyJPNumber_trunc(PyObject *self, PyObject *args)
-{
-	JP_PY_TRY("PyJPNumber_trunc");
-	return nullRound(self, args, "__trunc__");
-	JP_PY_CATCH(nullptr);
-}
-
 static PyMethodDef numberMethods[] = {
     {"__init_subclass__", (PyCFunction) PyJPNumber_initSubclass, METH_CLASS | METH_VARARGS | METH_KEYWORDS, ""},
-    {"__round__", (PyCFunction) PyJPNumber_round, METH_VARARGS, ""},
-    {"__floor__", (PyCFunction) PyJPNumber_floor, METH_VARARGS, ""},
-    {"__ceil__",  (PyCFunction) PyJPNumber_ceil, METH_VARARGS, ""},
-    {"__trunc__", (PyCFunction) PyJPNumber_trunc, METH_VARARGS, ""},
     {0}
 };
 
@@ -570,24 +416,6 @@ static PyType_Slot numberLongSlots[] = {
 	{Py_nb_int,      (void*) &PyJPNumberLong_int},
 	{Py_nb_float,    (void*) &PyJPNumberLong_float},
 	{Py_tp_str,      (void*) &PyJPNumberLong_str},
-	{Py_nb_add,      (void*) &PyJPNullLong_add},
-	{Py_nb_subtract, (void*) &PyJPNullLong_subtract},
-	{Py_nb_multiply, (void*) &PyJPNullLong_multiply},
-	{Py_nb_remainder, (void*) &PyJPNullLong_remainder},
-	{Py_nb_divmod,   (void*) &PyJPNullLong_divmod},
-	{Py_nb_power,    (void*) &PyJPNullLong_power},
-	{Py_nb_negative, (void*) &PyJPNullLong_negative},
-	{Py_nb_positive, (void*) &PyJPNullLong_positive},
-	{Py_nb_absolute, (void*) &PyJPNullLong_absolute},
-	{Py_nb_invert,   (void*) &PyJPNullLong_invert},
-	{Py_nb_lshift,   (void*) &PyJPNullLong_lshift},
-	{Py_nb_rshift,   (void*) &PyJPNullLong_rshift},
-	{Py_nb_and,      (void*) &PyJPNullLong_and},
-	{Py_nb_xor,      (void*) &PyJPNullLong_xor},
-	{Py_nb_or,       (void*) &PyJPNullLong_or},
-	{Py_nb_floor_divide, (void*) &PyJPNullLong_floor_divide},
-	{Py_nb_true_divide, (void*) &PyJPNullLong_true_divide},
-	{Py_nb_index,    (void*) &PyJPNullLong_index},
 	{Py_tp_repr,     (void*) &PyJPNumberLong_repr},
 	{Py_tp_hash,     (void*) &PyJPNumberLong_hash},
 	{Py_tp_richcompare, (void*) &PyJPNumberLong_compare},
@@ -609,17 +437,6 @@ static PyType_Slot numberFloatSlots[] = {
 	{Py_tp_getattro, (void*) &PyJPValue_getattro},
 	{Py_tp_setattro, (void*) &PyJPValue_setattro},
 	{Py_nb_int,      (void*) &PyJPNumberFloat_int},
-	{Py_nb_add,      (void*) &PyJPNullFloat_add},
-	{Py_nb_subtract, (void*) &PyJPNullFloat_subtract},
-	{Py_nb_multiply, (void*) &PyJPNullFloat_multiply},
-	{Py_nb_remainder, (void*) &PyJPNullFloat_remainder},
-	{Py_nb_divmod,   (void*) &PyJPNullFloat_divmod},
-	{Py_nb_power,    (void*) &PyJPNullFloat_power},
-	{Py_nb_negative, (void*) &PyJPNullFloat_negative},
-	{Py_nb_positive, (void*) &PyJPNullFloat_positive},
-	{Py_nb_absolute, (void*) &PyJPNullFloat_absolute},
-	{Py_nb_floor_divide, (void*) &PyJPNullFloat_floor_divide},
-	{Py_nb_true_divide, (void*) &PyJPNullFloat_true_divide},
 	{Py_nb_float,    (void*) &PyJPNumberFloat_float},
 	{Py_tp_str,      (void*) &PyJPNumberFloat_str},
 	{Py_tp_repr,     (void*) &PyJPNumberFloat_repr},
@@ -646,24 +463,6 @@ static PyType_Slot numberBooleanSlots[] = {
 	{Py_tp_repr,     (void*) PyJPBoolean_str},
 	{Py_nb_int,      (void*) PyJPNumberLong_int},
 	{Py_nb_float,    (void*) PyJPNumberLong_float},
-	{Py_nb_add,      (void*) &PyJPNullLong_add},
-	{Py_nb_subtract, (void*) &PyJPNullLong_subtract},
-	{Py_nb_multiply, (void*) &PyJPNullLong_multiply},
-	{Py_nb_remainder, (void*) &PyJPNullLong_remainder},
-	{Py_nb_divmod,   (void*) &PyJPNullLong_divmod},
-	{Py_nb_power,    (void*) &PyJPNullLong_power},
-	{Py_nb_negative, (void*) &PyJPNullLong_negative},
-	{Py_nb_positive, (void*) &PyJPNullLong_positive},
-	{Py_nb_absolute, (void*) &PyJPNullLong_absolute},
-	{Py_nb_invert,   (void*) &PyJPNullLong_invert},
-	{Py_nb_lshift,   (void*) &PyJPNullLong_lshift},
-	{Py_nb_rshift,   (void*) &PyJPNullLong_rshift},
-	{Py_nb_and,      (void*) &PyJPNullLong_and},
-	{Py_nb_xor,      (void*) &PyJPNullLong_xor},
-	{Py_nb_or,       (void*) &PyJPNullLong_or},
-	{Py_nb_floor_divide, (void*) &PyJPNullLong_floor_divide},
-	{Py_nb_true_divide, (void*) &PyJPNullLong_true_divide},
-	{Py_nb_index,    (void*) &PyJPNullLong_index},
 	{Py_tp_hash,     (void*) PyJPNumberLong_hash},
 	{Py_tp_richcompare, (void*) PyJPNumberLong_compare},
 	{Py_tp_methods,  (void*) numberMethods},
