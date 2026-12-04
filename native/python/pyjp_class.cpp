@@ -766,6 +766,25 @@ PyObject* PyJPClass_mro(PyTypeObject *self)
 	return obj;
 }
 
+// Whether the metaclass has a data descriptor of this name, which Python's
+// own setattr would use ahead of anything in the class.
+static bool PyJPClass_hasMetaDataDescriptor(PyTypeObject *meta, PyObject *name)
+{
+	PyObject *mro = meta->tp_mro;
+	if (mro == nullptr)
+		return false;
+	for (Py_ssize_t i = 0; i < PyTuple_Size(mro); ++i)
+	{
+		PyObject *dict = ((PyTypeObject*) PyTuple_GetItem(mro, i))->tp_dict;
+		if (dict == nullptr)
+			continue;
+		PyObject *attr = PyDict_GetItem(dict, name);
+		if (attr != nullptr)
+			return Py_TYPE(attr)->tp_descr_set != nullptr;
+	}
+	return false;
+}
+
 PyObject *PyJPClass_getattro(PyObject *obj, PyObject *name)
 {
 	JP_PY_TRY("PyJPClass_getattro");
@@ -813,15 +832,21 @@ int PyJPClass_setattro(PyObject *self, PyObject *attr_name, PyObject *v)
 		return -1;
 	}
 
-	// Private members are accessed directly
-	if (PyUnicode_GetLength(attr_name) && PyUnicode_ReadChar(attr_name, 0) == '_')
+	JPPyObject f = JPPyObject::accept(PyJP_GetAttrDescriptor((PyTypeObject*) self, attr_name));
+	if (f.isNull() && PyErr_Occurred())
+		return -1;
+
+	// Private members are accessed directly, unless the name is a Java
+	// field, as Java names may start with "_" too.  A data descriptor of the
+	// metaclass, such as _hints, still comes first, as it does in Python.
+	if (PyUnicode_GetLength(attr_name) && PyUnicode_ReadChar(attr_name, 0) == '_'
+			&& (f.isNull() || Py_TYPE(f.get()) != PyJPField_Type
+			|| PyJPClass_hasMetaDataDescriptor(Py_TYPE(self), attr_name)))
 		return PyType_Type.tp_setattro(self, attr_name, v);
 
-	JPPyObject f = JPPyObject::accept(PyJP_GetAttrDescriptor((PyTypeObject*) self, attr_name));
 	if (f.isNull())
 	{
-		const char *name_str = PyUnicode_AsUTF8(attr_name);
-		PyErr_Format(PyExc_AttributeError, "Field '%s' is not found", name_str);
+		PyErr_Format(PyExc_AttributeError, "Field '%U' is not found", attr_name);
 		return -1;
 	}
 
@@ -830,10 +855,9 @@ int PyJPClass_setattro(PyObject *self, PyObject *attr_name, PyObject *v)
 		return desc(f.get(), self, v);
 
 	// Not a descriptor
-	const char *name_str = PyUnicode_AsUTF8(attr_name);
 	PyErr_Format(PyExc_AttributeError,
-			"Static field '%s' is not settable on Java '%s' object",
-			name_str, ((PyTypeObject*) self)->tp_name);
+			"Static field '%U' is not settable on Java '%s' object",
+			attr_name, ((PyTypeObject*) self)->tp_name);
 	return -1;
 	JP_PY_CATCH(-1);
 }
@@ -910,6 +934,12 @@ static PyObject *PyJPClass_class(PyObject *self, PyObject *closure)
 static int PyJPClass_setClass(PyObject *self, PyObject *type, PyObject *closure)
 {
 	JP_PY_TRY("PyJPClass_setClass", self);
+	// A delete arrives here with no value.
+	if (type == nullptr)
+	{
+		PyErr_SetString(PyExc_AttributeError, "class_ can't be deleted");
+		return -1;
+	}
 	JPJavaFrame frame = JPJavaFrame::outer();
 	JPContext *context = frame.getContext();
 	JPClass* typeCls = PyJPValue_getJPClass(type);
