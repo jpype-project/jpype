@@ -1012,7 +1012,8 @@ static PyObject *PyJPModule_convertBuffer(JPPyBuffer& buffer, PyObject *dtype, P
 		for (int i = 0; i < view.ndim; ++i)
 		{
 			// A Java array length is an int; a larger dimension must not wrap.
-			if (view.shape[i] > std::numeric_limits<jint>::max())
+			// (max) is parenthesized because windows.h defines a max macro.
+			if (view.shape[i] > (std::numeric_limits<jint>::max)())
 			{
 				accessor.abort();
 				PyErr_SetString(PyExc_ValueError, "array size is too large for Java");
