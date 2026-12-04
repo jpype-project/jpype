@@ -849,6 +849,12 @@ PyObject* PyJPClass_subclasscheck(PyTypeObject *type, PyTypeObject *test)
 	// JVM is shutdown. It should not happen in normal operations.
 	if (!JPContext_global->isRunning())
 	{
+		// A Class instance is resolved through the JVM, which is gone.
+		if (!PyType_Check((PyObject*) test))
+		{
+			PyErr_SetString(PyExc_TypeError, "issubclass() arg 1 must be a class");
+			return nullptr;
+		}
 		if ((PyObject*) type == _JObject)
 			return PyBool_FromLong(PyJP_IsSubClassSingle(PyJPObject_Type, test));
 		return PyBool_FromLong(PyJP_IsSubClassSingle(type, test));

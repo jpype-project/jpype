@@ -109,3 +109,24 @@ class GcStatsNotRunningTestCase(common.JPypeTestCase):
         p = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertIn("JVMNotRunning", p.stdout)
+
+
+class SubclassCheckAfterShutdownTestCase(common.unittest.TestCase):
+
+    def testClassInstanceAfterShutdown(self):
+        # A Class instance is resolved through the JVM, so after shutdown it
+        # is not a class at all.
+        code = ("import jpype\n"
+                "from jpype.types import *\n"
+                "jpype.startJVM()\n"
+                "c = JClass('java.lang.String').class_\n"
+                "jpype.shutdownJVM()\n"
+                "try:\n"
+                "    issubclass(c, JString)\n"
+                "except TypeError as ex:\n"
+                "    print('TypeError', ex)\n"
+                "print(issubclass(JString, JObject))\n")
+        p = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn("TypeError issubclass() arg 1 must be a class", p.stdout)
+        self.assertIn("True", p.stdout)
