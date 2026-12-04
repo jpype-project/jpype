@@ -1,1 +1,8 @@
-A class attribute name with a leading ``.`` reaches the Python attribute directly, bypassing the Java descriptor: ``setattr(cls, ".name", value)`` hot-patches a static field or method on a Java class, and ``getattr(cls, ".name")`` reads what is stored under ``name`` in the class dictionary.
+A class attribute name with a leading ``.`` reaches what is stored under the
+name directly, bypassing the Java descriptor: ``getattr(cls, ".name")`` returns
+the stored field or method object (inherited ones too), and
+``setattr(cls, ".name", value)`` stores a value under ``name``, which can
+hot-patch or alias a static field or method on a Java class.  Assigning to a
+name that starts with ``_`` on a Java class now sets the Java field when the
+class has one of that name, where it used to replace the field with a Python
+attribute; other ``_`` names are still plain Python attributes.
