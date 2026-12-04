@@ -180,10 +180,12 @@ namespace
 // The feature version from the "release" file at the root of the Java
 // installation holding vmPath, such as 17 for JAVA_VERSION="17.0.2", or 0
 // if unknown.  From JDK 9 the JVM library is two levels below the root
-// (lib/server, or bin\server on Windows); only that folder is read, so a
-// release file belonging to some outer folder is never used.  JNI has no
-// version constant between 10 and 19, so this is how a JDK 17 to 20 is told
-// apart from an older one before the JVM starts.
+// (lib/server, or bin\server on Windows), or one level for the libjli the
+// macOS finder picks (Contents/Home/lib).  Only the folders up to the third
+// one above the library are read, so a release file belonging to some outer
+// folder is never used.  JNI has no version constant between 10 and 19, so
+// this is how a JDK 17 to 20 is told apart from an older one before the JVM
+// starts.
 int javaFeatureVersion(const string& vmPath)
 {
 	string dir = vmPath;
@@ -193,18 +195,21 @@ int javaFeatureVersion(const string& vmPath)
 		if (sep == string::npos)
 			return 0;
 		dir.resize(sep);
-	}
-	std::ifstream release(dir + "/release");
-	string line;
-	while (std::getline(release, line))
-	{
-		if (line.rfind("JAVA_VERSION=", 0) != 0)
+		std::ifstream release(dir + "/release");
+		if (!release)
 			continue;
-		size_t start = line.find_first_of("0123456789");
-		if (start == string::npos)
-			return 0;
-		// Java 8 and older are numbered 1.x, and are too old here anyway.
-		return atoi(line.c_str() + start);
+		string line;
+		while (std::getline(release, line))
+		{
+			if (line.rfind("JAVA_VERSION=", 0) != 0)
+				continue;
+			size_t start = line.find_first_of("0123456789");
+			if (start == string::npos)
+				return 0;
+			// Java 8 and older are numbered 1.x, and are too old here anyway.
+			return atoi(line.c_str() + start);
+		}
+		// A release file without a version is not a JDK's; keep looking.
 	}
 	return 0;
 }
@@ -225,6 +230,14 @@ bool isJDK21OrLater(jint(JNICALL *getDefaultArgs)(void*))
 }
 
 } // namespace
+
+#ifdef JP_INSTRUMENTATION
+// Lets the tests check the release file lookup against each JDK layout.
+int JPContext_javaFeatureVersion(const string& vmPath)
+{
+	return javaFeatureVersion(vmPath);
+}
+#endif
 
 void JPContext::startJVM(const string& vmPath, const StringVector& args,
 		bool ignoreUnrecognized, bool convertStrings, bool interrupt)
