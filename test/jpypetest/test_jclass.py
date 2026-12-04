@@ -364,6 +364,13 @@ class JClassGenericWrapperTestCase(common.JPypeTestCase):
                 with self.assertRaisesRegex(TypeError, "unsupported operand"):
                     "a" @ cls
 
+    def testValueBeforePackage(self):
+        # The package "@" slot had the same reversed-operand crash.
+        java = jpype.JPackage("java")
+        for value in (1, "a", []):
+            with self.assertRaisesRegex(TypeError, "unsupported operand"):
+                value @ java
+
     def testCastStillWorks(self):
         self.assertEqual(JClass("java.lang.Object") @ JString("a"), "a")
         self.assertIsInstance(jpype.JObject @ JString("a"), jpype.JObject)
