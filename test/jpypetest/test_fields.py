@@ -16,6 +16,7 @@
 #
 # *****************************************************************************
 import jpype
+import _jpype
 from jpype.types import *
 from jpype import JPackage, java
 import common
@@ -222,3 +223,172 @@ class FieldsTestCase(common.JPypeTestCase):
         self.assertEqual(self.cls.static_object_field, "Charlie")
         self.assertEqual(self.obj.getStaticObject(), "Charlie")
         self.assertEqual(self.cls.getStaticObject(), "Charlie")
+
+    def testDeleteStaticField(self):
+        # Deleting a Java field used to crash the process.
+        self.cls.static_int_field = 21
+        with self.assertRaisesRegex(AttributeError, "can't be deleted"):
+            del self.cls.static_int_field
+        self.assertEqual(self.cls.static_int_field, 21)
+        self.cls.static_object_field = "kept"
+        with self.assertRaisesRegex(AttributeError, "can't be deleted"):
+            delattr(self.cls, "static_object_field")
+        self.assertEqual(self.cls.static_object_field, "kept")
+
+    def testDeleteStaticFieldThroughInstance(self):
+        self.cls.static_int_field = 22
+        with self.assertRaisesRegex(AttributeError, "can't be deleted"):
+            del self.obj.static_int_field
+        self.assertEqual(self.cls.static_int_field, 22)
+
+    def testDeleteInstanceField(self):
+        self.obj.int_field = 23
+        with self.assertRaisesRegex(AttributeError, "can't be deleted"):
+            del self.obj.int_field
+        self.assertEqual(self.obj.int_field, 23)
+
+    def testDeleteFinalField(self):
+        with self.assertRaisesRegex(AttributeError, "can't be deleted"):
+            del self.cls.final_static_int_field
+        with self.assertRaisesRegex(AttributeError, "can't be deleted"):
+            del self.obj.final_int_field
+        self.assertEqual(self.cls.final_static_int_field, 12345)
+        self.assertEqual(self.obj.final_int_field, 67890)
+
+    def testDeleteThroughDescriptor(self):
+        field = type(self.obj).__dict__["int_field"]
+        with self.assertRaisesRegex(AttributeError, "can't be deleted"):
+            field.__delete__(self.obj)
+
+    def testDeleteInheritedField(self):
+        Integer = JClass("java.lang.Integer")
+        with self.assertRaisesRegex(AttributeError, "can't be deleted"):
+            del Integer.MAX_VALUE
+        self.assertEqual(Integer.MAX_VALUE, 2147483647)
+
+    def testDeleteClassAttribute(self):
+        # class_ is set up by JPype, and deleting it also crashed.
+        for cls in (self.cls, JClass("java.lang.Object"), JArray(JInt)):
+            name = cls.class_.getName()
+            with self.assertRaisesRegex(AttributeError, "can't be deleted"):
+                del cls.class_
+            self.assertEqual(cls.class_.getName(), name)
+
+    def testUnderscoreStaticField(self):
+        # A Java field whose name starts with "_" is still the Java field.
+        old = self.cls._underscore_static_field
+        try:
+            self.cls._underscore_static_field = 9
+            self.assertEqual(self.cls.getUnderscoreStatic(), 9)
+            self.assertEqual(self.cls._underscore_static_field, 9)
+            self.assertIsInstance(self.cls.__dict__["_underscore_static_field"],
+                                  _jpype._JField)
+        finally:
+            self.cls._underscore_static_field = old
+
+    def testUnderscoreInstanceFieldOnClass(self):
+        with self.assertRaisesRegex(AttributeError, "not static"):
+            self.cls._underscore_int_field = 1
+        self.assertIsInstance(self.cls.__dict__["_underscore_int_field"],
+                              _jpype._JField)
+
+    def testUnderscoreMetaclassAttribute(self):
+        # A Java field named like a JPype class attribute (_hints) must not
+        # stop the class from loading.
+        cls = JClass("jpype.common.HintsField")
+        self.assertIsNotNone(cls._hints)
+        self.assertEqual(cls.getValue(), "java")
+
+    def testUnderscoreFieldDelete(self):
+        with self.assertRaisesRegex(AttributeError, "can't be deleted"):
+            del self.cls._underscore_static_field
+        self.assertIsInstance(self.cls.__dict__["_underscore_static_field"],
+                              _jpype._JField)
+
+    def testUnderscoreFinalField(self):
+        with self.assertRaisesRegex(AttributeError, "final"):
+            self.cls._underscore_final_field = 1
+        self.assertEqual(self.cls._underscore_final_field, 7)
+
+    def testUnderscoreInstanceField(self):
+        # Instances already set the Java field; classes now match them.
+        self.obj._underscore_int_field = 11
+        self.assertEqual(self.obj.getUnderscoreInt(), 11)
+
+    def testUnderscorePythonAttribute(self):
+        # Other "_" names are ordinary Python attributes of the class.
+        try:
+            self.cls._underscore_test = 1
+            self.cls._underscore_test = 2
+            self.assertEqual(self.cls._underscore_test, 2)
+        finally:
+            del self.cls._underscore_test
+        self.assertFalse(hasattr(self.cls, "_underscore_test"))
+
+    def testHotpatchDelete(self):
+        field = getattr(self.cls, ".static_int_field")
+        try:
+            delattr(self.cls, ".static_int_field")
+            self.assertNotIn("static_int_field", self.cls.__dict__)
+        finally:
+            setattr(self.cls, ".static_int_field", field)
+        self.cls.static_int_field = 6
+        self.assertEqual(self.cls.getStaticInt(), 6)
+
+    def testHotpatchReadsStoredValue(self):
+        field = getattr(self.cls, ".static_int_field")
+        self.assertIsInstance(field, _jpype._JField)
+        method = getattr(self.cls, ".getStaticObject")
+        self.assertIsInstance(method, _jpype._JMethod)
+        # Names stored on a base class are found too.
+        Object = JClass("java.lang.Object")
+        probe = object()
+        try:
+            setattr(Object, "._hotpatch_probe", probe)
+            self.assertNotIn("_hotpatch_probe", self.cls.__dict__)
+            self.assertIs(getattr(self.cls, "._hotpatch_probe"), probe)
+        finally:
+            delattr(Object, "._hotpatch_probe")
+
+    def testHotpatchAlias(self):
+        old = self.cls.static_long_field
+        try:
+            setattr(self.cls, ".alias", getattr(self.cls, ".static_long_field"))
+            self.cls.alias = 17
+            self.assertEqual(self.cls.static_long_field, 17)
+            self.assertEqual(self.cls.alias, 17)
+        finally:
+            delattr(self.cls, ".alias")
+            self.cls.static_long_field = old
+        self.assertFalse(hasattr(self.cls, "alias"))
+
+    def testHotpatchReplacesField(self):
+        # A "." name stores the value itself, even over a Java field.
+        field = getattr(self.cls, ".static_int_field")
+        try:
+            setattr(self.cls, ".static_int_field", "patched")
+            self.assertEqual(self.cls.static_int_field, "patched")
+        finally:
+            setattr(self.cls, ".static_int_field", field)
+        self.cls.static_int_field = 4
+        self.assertEqual(self.cls.getStaticInt(), 4)
+
+    def testHotpatchReplacesMethod(self):
+        method = getattr(self.cls, ".getStaticObject")
+        try:
+            setattr(self.cls, ".getStaticObject", staticmethod(lambda: "python"))
+            self.assertEqual(self.cls.getStaticObject(), "python")
+        finally:
+            setattr(self.cls, ".getStaticObject", method)
+        self.cls.static_object_field = "java"
+        self.assertEqual(self.cls.getStaticObject(), "java")
+
+    def testHotpatchBadNames(self):
+        with self.assertRaises(AttributeError):
+            getattr(self.cls, ".")
+        with self.assertRaises(AttributeError):
+            setattr(self.cls, ".", 1)
+        with self.assertRaises(AttributeError):
+            getattr(self.cls, ".not_a_member")
+        with self.assertRaisesRegex(AttributeError, "not_a_member"):
+            delattr(self.cls, ".not_a_member")
