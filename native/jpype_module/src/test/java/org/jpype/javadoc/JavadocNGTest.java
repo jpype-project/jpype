@@ -39,7 +39,8 @@ import static org.testng.Assert.*;
  * Runs the JDK's own javadoc tool over the fixture classes in
  * org.jpype.javadoc.fixture and feeds the generated pages through the HTML
  * parser, extractor, transformer and renderer. The page layout is whatever
- * the running JDK produces, so each JDK in CI covers its own layout.
+ * the running JDK produces.  It passes with JDK 11, 17 and 21; CI runs it on
+ * JDK 11.
  */
 public class JavadocNGTest
 {
