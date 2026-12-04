@@ -107,6 +107,7 @@ TEST_MODULES = [
     'test_overloads',
     'test_pickle',
     'test_proxy_multithreaded',
+    'test_proxy_receiver',
     'test_ref',
     'test_reflect',
     'test_repr',
