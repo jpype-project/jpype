@@ -605,8 +605,9 @@ PyObject *PyJPModule_collect(PyObject* module, PyObject *obj)
 	// with an exception set and asserts that none is set when it calls the
 	// callbacks, but PyErr_CheckSignals() runs a scheduled collection since
 	// Python 3.12, so a caller that wrongly calls it with an error set can
-	// get here with one.  CPython then reports a SystemError for this
-	// callback and clears the error, so it is lost whatever this does.
+	// get here with one.  A debug build of CPython aborts on that assert;
+	// a release build reports a SystemError for this callback and clears
+	// the error, so it is lost whatever this does.
 	// Skip the bookkeeping rather than call Java with it pending; onEnd()
 	// ignores a "stop" without a "start".
 	if (PyErr_Occurred())

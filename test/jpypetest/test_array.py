@@ -59,15 +59,24 @@ class ArrayTestCase(common.JPypeTestCase):
                 gc.set_threshold(1)
                 x = [[], [], [], []]
                 return -1
+        collected = []
+
+        def record(phase, info):
+            if phase == "start":
+                collected.append(1)
         gc.collect()
         sys.unraisablehook = unraisable.append
+        gc.callbacks.append(record)
         try:
             with self.assertRaisesRegex(ValueError, "should return >= 0"):
                 JArray(JInt)(badlist([1]))
         finally:
+            gc.callbacks.remove(record)
             gc.set_threshold(*old_threshold)
             sys.unraisablehook = old_hook
         self.assertEqual(unraisable, [])
+        if not collected:
+            self.skipTest("no collection ran, so nothing was tested")
 
     def testJPArray_initExc(self):
         with self.assertRaises(TypeError):
