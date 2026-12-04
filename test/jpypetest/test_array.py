@@ -43,6 +43,32 @@ class ArrayTestCase(common.JPypeTestCase):
         with self.assertRaisesRegex(SystemError, "fault"):
             JArray(JInt)(5)
 
+    @common.unittest.skipIf(sys.version_info < (3, 12),
+                            "PyErr_CheckSignals() runs scheduled collections from 3.12")
+    def testInitErrorWithCollectionScheduled(self):
+        # A collection scheduled just before __len__ fails must not run
+        # while its error is pending, or CPython reports a SystemError from
+        # the gc callbacks and the error is lost (#1650).
+        import gc
+        unraisable = []
+        old_hook = sys.unraisablehook
+        old_threshold = gc.get_threshold()
+
+        class badlist(list):
+            def __len__(self):
+                gc.set_threshold(1)
+                x = [[], [], [], []]
+                return -1
+        gc.collect()
+        sys.unraisablehook = unraisable.append
+        try:
+            with self.assertRaisesRegex(ValueError, "should return >= 0"):
+                JArray(JInt)(badlist([1]))
+        finally:
+            gc.set_threshold(*old_threshold)
+            sys.unraisablehook = old_hook
+        self.assertEqual(unraisable, [])
+
     def testJPArray_initExc(self):
         with self.assertRaises(TypeError):
             _jpype._JArray("foo")
