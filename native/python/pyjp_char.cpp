@@ -632,7 +632,7 @@ static Py_hash_t PyJPChar_hash(PyObject *self)
 	if (isNull(self))
 		return Py_TYPE(Py_None)->tp_hash(Py_None);
 	return PyUnicode_Type.tp_hash((PyObject*) self);
-	JP_PY_CATCH(0);  // GCOVR_EXCL_LINE
+	JP_PY_CATCH(-1);  // GCOVR_EXCL_LINE
 }
 
 static int PyJPChar_bool(PyJPChar *self)
@@ -641,7 +641,7 @@ static int PyJPChar_bool(PyJPChar *self)
 	if (isNull((PyObject*) self))
 		return 0;
 	return fromJPChar(self) != 0;
-	JP_PY_CATCH(0);  // GCOVR_EXCL_LINE
+	JP_PY_CATCH(-1);  // GCOVR_EXCL_LINE
 }
 
 
