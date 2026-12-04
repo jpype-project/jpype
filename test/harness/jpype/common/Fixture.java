@@ -31,7 +31,7 @@ public class Fixture
   public final static int final_static_int_field = 12345;
   public final int final_int_field = 67890;
 
-  // Java names may start with "_" too (hot patch, #1354).
+  // Java names may start with "_" too.
   public static int _underscore_static_field = 5;
   public final static int _underscore_final_field = 7;
   public int _underscore_int_field = 3;

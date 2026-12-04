@@ -224,6 +224,56 @@ class FieldsTestCase(common.JPypeTestCase):
         self.assertEqual(self.obj.getStaticObject(), "Charlie")
         self.assertEqual(self.cls.getStaticObject(), "Charlie")
 
+    def testDeleteStaticField(self):
+        # Deleting a Java field used to crash the process.
+        self.cls.static_int_field = 21
+        with self.assertRaisesRegex(AttributeError, "can't be deleted"):
+            del self.cls.static_int_field
+        self.assertEqual(self.cls.static_int_field, 21)
+        self.cls.static_object_field = "kept"
+        with self.assertRaisesRegex(AttributeError, "can't be deleted"):
+            delattr(self.cls, "static_object_field")
+        self.assertEqual(self.cls.static_object_field, "kept")
+
+    def testDeleteStaticFieldThroughInstance(self):
+        self.cls.static_int_field = 22
+        with self.assertRaisesRegex(AttributeError, "can't be deleted"):
+            del self.obj.static_int_field
+        self.assertEqual(self.cls.static_int_field, 22)
+
+    def testDeleteInstanceField(self):
+        self.obj.int_field = 23
+        with self.assertRaisesRegex(AttributeError, "can't be deleted"):
+            del self.obj.int_field
+        self.assertEqual(self.obj.int_field, 23)
+
+    def testDeleteFinalField(self):
+        with self.assertRaisesRegex(AttributeError, "can't be deleted"):
+            del self.cls.final_static_int_field
+        with self.assertRaisesRegex(AttributeError, "can't be deleted"):
+            del self.obj.final_int_field
+        self.assertEqual(self.cls.final_static_int_field, 12345)
+        self.assertEqual(self.obj.final_int_field, 67890)
+
+    def testDeleteThroughDescriptor(self):
+        field = type(self.obj).__dict__["int_field"]
+        with self.assertRaisesRegex(AttributeError, "can't be deleted"):
+            field.__delete__(self.obj)
+
+    def testDeleteInheritedField(self):
+        Integer = JClass("java.lang.Integer")
+        with self.assertRaisesRegex(AttributeError, "can't be deleted"):
+            del Integer.MAX_VALUE
+        self.assertEqual(Integer.MAX_VALUE, 2147483647)
+
+    def testDeleteClassAttribute(self):
+        # class_ is set up by JPype, and deleting it also crashed.
+        for cls in (self.cls, JClass("java.lang.Object"), JArray(JInt)):
+            name = cls.class_.getName()
+            with self.assertRaisesRegex(AttributeError, "can't be deleted"):
+                del cls.class_
+            self.assertEqual(cls.class_.getName(), name)
+
     def testUnderscoreStaticField(self):
         # A Java field whose name starts with "_" is still the Java field.
         old = self.cls._underscore_static_field
@@ -249,16 +299,6 @@ class FieldsTestCase(common.JPypeTestCase):
         self.assertIsNotNone(cls._hints)
         self.assertEqual(cls.getValue(), "java")
 
-    def testHotpatchDelete(self):
-        field = getattr(self.cls, ".static_int_field")
-        try:
-            delattr(self.cls, ".static_int_field")
-            self.assertNotIn("static_int_field", self.cls.__dict__)
-        finally:
-            setattr(self.cls, ".static_int_field", field)
-        self.cls.static_int_field = 6
-        self.assertEqual(self.cls.getStaticInt(), 6)
-
     def testUnderscoreFieldDelete(self):
         with self.assertRaisesRegex(AttributeError, "can't be deleted"):
             del self.cls._underscore_static_field
@@ -278,18 +318,28 @@ class FieldsTestCase(common.JPypeTestCase):
     def testUnderscorePythonAttribute(self):
         # Other "_" names are ordinary Python attributes of the class.
         try:
-            self.cls._hotpatch_test = 1
-            self.cls._hotpatch_test = 2
-            self.assertEqual(self.cls._hotpatch_test, 2)
+            self.cls._underscore_test = 1
+            self.cls._underscore_test = 2
+            self.assertEqual(self.cls._underscore_test, 2)
         finally:
-            del self.cls._hotpatch_test
-        self.assertFalse(hasattr(self.cls, "_hotpatch_test"))
+            del self.cls._underscore_test
+        self.assertFalse(hasattr(self.cls, "_underscore_test"))
         doc = self.cls.__doc__
         try:
             self.cls.__doc__ = "patched"
             self.assertEqual(self.cls.__doc__, "patched")
         finally:
             self.cls.__doc__ = doc
+
+    def testHotpatchDelete(self):
+        field = getattr(self.cls, ".static_int_field")
+        try:
+            delattr(self.cls, ".static_int_field")
+            self.assertNotIn("static_int_field", self.cls.__dict__)
+        finally:
+            setattr(self.cls, ".static_int_field", field)
+        self.cls.static_int_field = 6
+        self.assertEqual(self.cls.getStaticInt(), 6)
 
     def testHotpatchReadsStoredValue(self):
         field = getattr(self.cls, ".static_int_field")
@@ -348,53 +398,3 @@ class FieldsTestCase(common.JPypeTestCase):
             getattr(self.cls, ".not_a_member")
         with self.assertRaisesRegex(AttributeError, "not_a_member"):
             delattr(self.cls, ".not_a_member")
-
-    def testDeleteStaticField(self):
-        # Deleting a Java field used to crash the process.
-        self.cls.static_int_field = 21
-        with self.assertRaisesRegex(AttributeError, "can't be deleted"):
-            del self.cls.static_int_field
-        self.assertEqual(self.cls.static_int_field, 21)
-        self.cls.static_object_field = "kept"
-        with self.assertRaisesRegex(AttributeError, "can't be deleted"):
-            delattr(self.cls, "static_object_field")
-        self.assertEqual(self.cls.static_object_field, "kept")
-
-    def testDeleteStaticFieldThroughInstance(self):
-        self.cls.static_int_field = 22
-        with self.assertRaisesRegex(AttributeError, "can't be deleted"):
-            del self.obj.static_int_field
-        self.assertEqual(self.cls.static_int_field, 22)
-
-    def testDeleteInstanceField(self):
-        self.obj.int_field = 23
-        with self.assertRaisesRegex(AttributeError, "can't be deleted"):
-            del self.obj.int_field
-        self.assertEqual(self.obj.int_field, 23)
-
-    def testDeleteFinalField(self):
-        with self.assertRaisesRegex(AttributeError, "can't be deleted"):
-            del self.cls.final_static_int_field
-        with self.assertRaisesRegex(AttributeError, "can't be deleted"):
-            del self.obj.final_int_field
-        self.assertEqual(self.cls.final_static_int_field, 12345)
-        self.assertEqual(self.obj.final_int_field, 67890)
-
-    def testDeleteThroughDescriptor(self):
-        field = type(self.obj).__dict__["int_field"]
-        with self.assertRaisesRegex(AttributeError, "can't be deleted"):
-            field.__delete__(self.obj)
-
-    def testDeleteInheritedField(self):
-        Integer = JClass("java.lang.Integer")
-        with self.assertRaisesRegex(AttributeError, "can't be deleted"):
-            del Integer.MAX_VALUE
-        self.assertEqual(Integer.MAX_VALUE, 2147483647)
-
-    def testDeleteClassAttribute(self):
-        # class_ is set up by JPype, and deleting it also crashed.
-        for cls in (self.cls, JClass("java.lang.Object"), JArray(JInt)):
-            name = cls.class_.getName()
-            with self.assertRaisesRegex(AttributeError, "can't be deleted"):
-                del cls.class_
-            self.assertEqual(cls.class_.getName(), name)
