@@ -467,7 +467,7 @@ int PyJPClass_init(PyObject *self, PyObject *args, PyObject *kwargs)
 {
 	JP_PY_TRY("PyJPClass_init");
 
-	if (!PyObject_IsInstance(self, (PyObject*) PyJPClass_Type))
+	if (!PyObject_TypeCheck(self, PyJPClass_Type))
 	{
 		PyErr_SetString(PyExc_TypeError, "Type incorrect");
 		return -1;
@@ -1220,7 +1220,7 @@ static PyObject *PyJPClass_cast(PyJPClass *self, PyObject *other)
 
 	// Special case.  If the otherClass is an array and the array is
 	// a slice then we need to copy it here.
-	if (PyObject_IsInstance(other, (PyObject*) PyJPArray_Type))
+	if (PyObject_TypeCheck(other, PyJPArray_Type))
 	{
 		auto *array = (PyJPArray*) other;
 		if (array->m_Array->isSlice())

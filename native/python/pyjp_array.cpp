@@ -77,7 +77,7 @@ static int PyJPArray_init(PyObject *self, PyObject *args, PyObject *kwargs)
 
 		// Check if the input is a PyJPArray and if it's a slice
 		// If so, we need to clone it to get the actual sliced elements
-		if (PyObject_IsInstance(v, (PyObject*) PyJPArray_Type))
+		if (PyObject_TypeCheck(v, PyJPArray_Type))
 		{
 			JPArray* srcArray = ((PyJPArray*) v)->m_Array;
 			if (srcArray->isSlice())
@@ -222,7 +222,7 @@ static int PyJPArray_assignSubscript(PyJPArray *self, PyObject *item, PyObject *
 		JP_RAISE(PyExc_ValueError, "Null array");
 
 	// Watch out for self assignment
-	if (PyObject_IsInstance(value, (PyObject*) PyJPArray_Type))
+	if (PyObject_TypeCheck(value, PyJPArray_Type))
 	{
 		jobject v1 = PyJPValue_getJValue(frame, (PyObject *)self).l;
 		jobject v2 = PyJPValue_getJValue(frame, value).l;

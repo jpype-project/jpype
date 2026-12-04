@@ -731,6 +731,50 @@ class ProxyTestCase(common.JPypeTestCase):
             del before
 
 
+    def testDeadWeakrefProxyIsNotAProxy(self):
+        # isinstance() on a dead weakref.proxy raises, which must not be
+        # read as "is a proxy" (#1657).
+        import gc
+        import weakref
+
+        class T:
+            pass
+        t = T()
+        dead = weakref.proxy(t)
+        del t
+        gc.collect()
+        with self.assertRaises(TypeError):
+            JClass("java.lang.Thread")(dead)
+
+    def testClassClaimingProxyIsNotAProxy(self):
+        # An object whose __class__ claims to be a proxy is not one (#1657).
+        class Liar:
+            @property
+            def __class__(self):
+                return _jpype._JProxy
+        with self.assertRaises(TypeError):
+            JClass("java.lang.Thread")(Liar())
+
+
+    def testConversionReturningFakeProxy(self):
+        # A conversion that returns an object claiming to be a proxy must
+        # not be read as one (#1657).
+        class Marker:
+            pass
+
+        class Liar:
+            @property
+            def __class__(self):
+                return _jpype._JProxy
+
+        # Registered on a test-only interface: conversions are global.
+        @JConversion("jpype.proxy.TestInterface2", instanceof=Marker)
+        def _convert(jcls, obj):
+            return Liar()
+        with self.assertRaises(TypeError):
+            self._triggers().testCallbackWithParameters(Marker())
+
+
 @subrun.TestCase(individual=True)
 class TestProxyDefinitionWithoutJVM(common.JPypeTestCase):
     def setUp(self):
