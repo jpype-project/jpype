@@ -328,4 +328,8 @@ JPRef<jref>& JPRef<jref>::operator=(const JPRef<jref>& other)
 	return *this;
 }
 
+#ifdef JP_INSTRUMENTATION
+int JPContext_javaFeatureVersion(const string& vmPath);
+#endif
+
 #endif /* JP_CONTEXT_H */

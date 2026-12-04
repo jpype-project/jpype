@@ -774,6 +774,13 @@ static PyObject* PyJPModule_fault(PyObject *module, PyObject *args)
 	_PyJPModule_fault_code = u;
 	return PyLong_FromLong(_PyJPModule_fault_code);
 }
+
+static PyObject* PyJPModule_javaFeatureVersion(PyObject *module, PyObject *args)
+{
+	JP_PY_TRY("PyJPModule_javaFeatureVersion");
+	return PyLong_FromLong(JPContext_javaFeatureVersion(JPPyString::asStringUTF8(args)));
+	JP_PY_CATCH(nullptr);
+}
 #endif
 
 #ifdef ANDROID
@@ -821,6 +828,7 @@ static PyMethodDef moduleMethods[] = {
 	{"trace", (PyCFunction) PyJPModule_trace, METH_O, ""},
 #ifdef JP_INSTRUMENTATION
 	{"fault", (PyCFunction) PyJPModule_fault, METH_O, ""},
+	{"javaFeatureVersion", (PyCFunction) PyJPModule_javaFeatureVersion, METH_O, ""},
 #endif
 	{"examine", (PyCFunction) examine, METH_O, ""},
 
