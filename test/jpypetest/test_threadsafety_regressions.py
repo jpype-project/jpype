@@ -295,6 +295,8 @@ print("CONVERSION INFO OK", flush=True)
 '''
         _run(script, "CONVERSION INFO OK", timeout=120)
 
+
+@unittest.skipUnless(sys.platform.startswith("linux"), "reads /proc/self/status")
 class ArrayExportRaceTest(unittest.TestCase):
 
     def testLosingViewReleasesJavaElements(self):
