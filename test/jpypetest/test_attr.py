@@ -283,6 +283,8 @@ class AttributeTestCase(common.JPypeTestCase):
         # including ART, whose freeMemory() is not a fixed heap's.
         rt = jpype.java.lang.Runtime.getRuntime()
         heap = rt.maxMemory()
+        if heap == jpype.java.lang.Long.MAX_VALUE:
+            raise common.unittest.SkipTest("the JVM reports no heap limit")
         chunk = max(1024 * 1024, min(100 * 1024 * 1024, heap // 8))
         byte_buffer = jpype.JClass('java.nio.ByteBuffer')
 
