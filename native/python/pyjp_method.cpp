@@ -90,6 +90,14 @@ static PyObject *PyJPMethod_get(PyJPMethod *self, PyObject *obj, PyObject *type)
 static PyObject *PyJPMethod_call(PyJPMethod *self, PyObject *args, PyObject *kwargs)
 {
 	JP_PY_TRY("PyJPMethod_call");
+	// Java has no keyword arguments, so they would otherwise be dropped.
+	if (kwargs != nullptr && PyDict_Size(kwargs) > 0)
+	{
+		PyErr_Format(PyExc_TypeError, "%s.%s() takes no keyword arguments",
+				self->m_Method->getClass()->getCanonicalName().c_str(),
+				self->m_Method->getName().c_str());
+		return nullptr;
+	}
 	JPJavaFrame frame = JPJavaFrame::outer();
 	JP_TRACE(self->m_Method->getName());
 	// Clear any pending interrupts if we are on the main thread
@@ -109,7 +117,7 @@ static PyObject *PyJPMethod_call(PyJPMethod *self, PyObject *args, PyObject *kwa
 	JP_PY_CATCH(nullptr); // GCOVR_EXCL_LINE
 }
 
-static PyObject *PyJPMethod_matches(PyJPMethod *self, PyObject *args, PyObject *kwargs)
+static PyObject *PyJPMethod_matches(PyJPMethod *self, PyObject *args)
 {
 	JP_PY_TRY("PyJPMethod_matches");
 	JPJavaFrame frame = JPJavaFrame::outer();
