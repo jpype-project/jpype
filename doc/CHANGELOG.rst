@@ -124,7 +124,7 @@ Latest Changes:
 
     - Fixed JArray constructor ignoring slice bounds when creating from sliced array. (`#845 <https://github.com/jpype-project/jpype/issues/845>`__)
 
-    - Fixed annotation and interface methods using incorrect JNI call type. (`#880 <https://github.com/jpype-project/jpype/issues/880>`__)
+    - Methods declared by an interface, including inherited default methods, are now always called virtually, so a function accessor such as ``I.m(obj)`` runs ``obj``'s override instead of the default method's own body. (`#880 <https://github.com/jpype-project/jpype/issues/880>`__)
 
     - Added jdk.zipfs module dependency to module-info for proper jlink/jdeps detection. (`#908 <https://github.com/jpype-project/jpype/issues/908>`__)
 
