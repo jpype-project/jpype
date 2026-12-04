@@ -273,8 +273,9 @@ public class JPypeClassLoader extends URLClassLoader
     // add to the search tree
     super.addURL(url);
 
-    // Only a local file can be scanned.  Any other scheme (http, jar, ...)
-    // has no FileSystemProvider to resolve it, so Paths.get would throw.
+    // Only a local file can be scanned.  Paths.get throws for a scheme with
+    // no installed FileSystemProvider (http) or whose file system is not
+    // open (jar), and other providers' paths have no File to scan.
     if (!"file".equals(url.getProtocol()))
       return;
 
