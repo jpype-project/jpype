@@ -340,7 +340,7 @@ static Py_hash_t PyJPNumberLong_hash(PyObject *self)
 			return Py_TYPE(Py_None)->tp_hash(Py_None);
 	}
 	return PyLong_Type.tp_hash(self);
-	JP_PY_CATCH(0);
+	JP_PY_CATCH(-1);  // -1 is the hash error value
 }
 
 static Py_hash_t PyJPNumberFloat_hash(PyObject *self)
@@ -357,7 +357,7 @@ static Py_hash_t PyJPNumberFloat_hash(PyObject *self)
 			return Py_TYPE(Py_None)->tp_hash(Py_None);
 	}
 	return PyFloat_Type.tp_hash(self);
-	JP_PY_CATCH(0);
+	JP_PY_CATCH(-1);  // -1 is the hash error value
 }
 
 static PyObject *PyJPBoolean_new(PyTypeObject *type, PyObject *args, PyObject *kwargs)
