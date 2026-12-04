@@ -1578,7 +1578,8 @@ Set attribute
   to this rule.  Sometime it is necessary to attach addition private meta data to
   classes and objects.  Attributes that begin with an underbar are consider to be
   Python private attributes, unless the class has a Java field of that name, in
-  which case the Java field is set.  Private attributes are handled by the
+  which case the Java field is set.  JPype's own class attributes, such as
+  ``_hints``, still come before a Java field of the same name.  Private attributes are handled by the
   default Python attribute handler, allowing data to be attached to the Python
   handle.  This data is invisible to Java and it is retained only on the Python
   instance.  If an object with Python meta data is passed to Java and Java
