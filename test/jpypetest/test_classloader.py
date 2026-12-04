@@ -13,6 +13,7 @@ The tests verify:
 - Class.forName() with explicit loader works
 - Multiple access patterns (direct, valueOf, JPackage) are consistent
 """
+import sys
 import jpype
 import common
 
@@ -166,8 +167,16 @@ class JPypeClassLoaderAddURLTestCase(common.JPypeTestCase):
         self.loader.addURL(url)
         self.assertIn(url, list(self.loader.getURLs()))
 
+    @common.unittest.skipIf(sys.platform == "win32",
+                            "a UNC path on Windows, which would look up the host")
     def testFileURLWithAuthority(self):
         url = self.URL("file://somehost/some/file.jar")
+        self.loader.addURL(url)
+        self.assertIn(url, list(self.loader.getURLs()))
+
+    def testFileURLWithQuery(self):
+        # Not a path on any platform.
+        url = self.URL("file:/some/file.jar?q=1")
         self.loader.addURL(url)
         self.assertIn(url, list(self.loader.getURLs()))
 
