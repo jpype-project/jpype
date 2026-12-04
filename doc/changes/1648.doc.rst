@@ -1,0 +1,4 @@
+Documented that abstract methods and methods declared by an interface,
+including inherited default methods, are always called virtually, even
+through a function accessor such as ``I.m(obj)``.  Before 1.8.0 such an
+accessor called the default method's own body.
