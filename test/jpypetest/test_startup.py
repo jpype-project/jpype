@@ -335,13 +335,22 @@ class StartJVMCase(unittest.TestCase):
         mx = jpype.JClass("java.lang.management.ManagementFactory").getRuntimeMXBean()
         passed = [str(a) for a in mx.getInputArguments()
                   if str(a).startswith("--enable-native-access")]
-        # The version is read from the installation's release file (see
-        # testJavaFeatureVersionLayouts for each platform's layout).
+        # Before JDK 21 the version is read from the installation's release
+        # file (see testJavaFeatureVersionLayouts for each layout); an
+        # installation without one keeps the old behaviour and drops it.
+        import _jpype
         version = jpype.getJVMVersion()[0]
-        if version >= 17:
-            self.assertEqual(passed, ["--enable-native-access=ALL-UNNAMED"])
+        if version >= 21:
+            known = True
+        elif version < 17:
+            known = False
+        elif hasattr(_jpype, "javaFeatureVersion"):
+            known = _jpype.javaFeatureVersion(self.jvmpath) >= 17
         else:
-            self.assertEqual(passed, [])
+            known = None  # depends on the release file; not checked here
+        if known is not None:
+            expected = ["--enable-native-access=ALL-UNNAMED"] if known else []
+            self.assertEqual(passed, expected)
 
     @common.requireInstrumentation
     def testJavaFeatureVersionLayouts(self):
@@ -354,11 +363,15 @@ class StartJVMCase(unittest.TestCase):
             ("bin/server/jvm.dll", ""),
             ("Contents/Home/lib/server/libjvm.dylib", "Contents/Home"),
             ("Contents/Home/lib/libjli.dylib", "Contents/Home"),
+            ("Contents/MacOS/libjli.dylib", "Contents/Home"),
         ]
         for lib, home in layouts:
-            with self.subTest(lib=lib), tempfile.TemporaryDirectory() as root:
+            with self.subTest(lib=lib), tempfile.TemporaryDirectory() as tmp:
+                # A non-ASCII folder, as the path is UTF-8 on every platform.
+                root = os.path.join(tmp, "j\u00f6ran")
                 vm = os.path.join(root, *lib.split("/"))
                 os.makedirs(os.path.dirname(vm))
+                os.makedirs(os.path.join(root, *home.split("/")), exist_ok=True)
                 self.assertEqual(_jpype.javaFeatureVersion(vm), 0)
                 with open(os.path.join(root, *home.split("/"), "release"), "w") as f:
                     f.write('IMPLEMENTOR="Test"\nJAVA_VERSION="17.0.2"\n')

@@ -22,6 +22,7 @@
 #include "jp_platform.h"
 #include "jp_gc.h"
 #include <cstdlib>
+#include <cstring>
 #include <fstream>
 
 #ifdef WIN32
@@ -177,15 +178,48 @@ void JPContext::loadEntryPoints(const string& path)
 namespace
 {
 
-// The feature version from the "release" file at the root of the Java
-// installation holding vmPath, such as 17 for JAVA_VERSION="17.0.2", or 0
-// if unknown.  From JDK 9 the JVM library is two levels below the root
-// (lib/server, or bin\server on Windows), or one level for the libjli the
-// macOS finder picks (Contents/Home/lib).  Only the folders up to the third
-// one above the library are read, so a release file belonging to some outer
-// folder is never used.  JNI has no version constant between 10 and 19, so
-// this is how a JDK 17 to 20 is told apart from an older one before the JVM
-// starts.
+// Reads JAVA_VERSION from a JDK "release" file, such as 17 for
+// JAVA_VERSION="17.0.2"; -1 if the file can't be opened, 0 if it has no
+// usable version.  Paths are UTF-8, as for loading the JVM library.
+int readReleaseVersion(const string& path)
+{
+#ifdef WIN32
+	wchar_t *wpath = Py_DecodeLocale(path.c_str(), nullptr);
+	if (wpath == nullptr)
+		return -1;
+	FILE *release = _wfopen(wpath, L"r");
+	PyMem_RawFree(wpath);
+#else
+	FILE *release = fopen(path.c_str(), "r");
+#endif
+	if (release == nullptr)
+		return -1;
+	int version = 0;
+	char line[256];
+	while (fgets(line, sizeof (line), release) != nullptr)
+	{
+		if (strncmp(line, "JAVA_VERSION=", 13) != 0)
+			continue;
+		const char *start = strpbrk(line, "0123456789");
+		// Java 8 and older are numbered 1.x, and are too old here anyway.
+		if (start != nullptr)
+			version = atoi(start);
+		break;
+	}
+	fclose(release);
+	return version;
+}
+
+// The feature version of the Java installation holding vmPath, or 0 if
+// unknown.  JNI has no version constant between 10 and 19, so this is how
+// a JDK 17 to 20 is told apart from an older one before the JVM starts.
+//
+// The release file is at the installation root.  From JDK 9 the JVM library
+// is two levels below it (lib/server, or bin\server on Windows), or one for
+// Contents/Home/lib/libjli.dylib on macOS.  The macOS finder may also pick
+// Contents/MacOS/libjli.dylib, whose root is Contents/Home.  Only the folders
+// up to the third one above the library are read, so a release file
+// belonging to some outer folder is never used.
 int javaFeatureVersion(const string& vmPath)
 {
 	string dir = vmPath;
@@ -195,21 +229,13 @@ int javaFeatureVersion(const string& vmPath)
 		if (sep == string::npos)
 			return 0;
 		dir.resize(sep);
-		std::ifstream release(dir + "/release");
-		if (!release)
-			continue;
-		string line;
-		while (std::getline(release, line))
-		{
-			if (line.rfind("JAVA_VERSION=", 0) != 0)
-				continue;
-			size_t start = line.find_first_of("0123456789");
-			if (start == string::npos)
-				return 0;
-			// Java 8 and older are numbered 1.x, and are too old here anyway.
-			return atoi(line.c_str() + start);
-		}
+		int version = readReleaseVersion(dir + "/release");
+		if (version < 0 && dir.size() >= 9
+				&& dir.compare(dir.size() - 9, 9, "/Contents") == 0)
+			version = readReleaseVersion(dir + "/Home/release");
 		// A release file without a version is not a JDK's; keep looking.
+		if (version > 0)
+			return version;
 	}
 	return 0;
 }
