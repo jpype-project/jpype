@@ -40,10 +40,14 @@ int PyJPClassHints_init(PyJPClassHints *self, PyObject *args, PyObject *kwargs)
 void PyJPClassHints_dealloc(PyJPClassHints *self)
 {
 	JP_PY_TRY("PyJPClassHints_dealloc", self);
+	PyTypeObject *type = Py_TYPE(self);
 	delete self->m_Hints;
 
-	// Free self
-	Py_TYPE(self)->tp_free(self);
+	type->tp_free(self);
+	// Instances of a heap type hold a reference to it, which a custom
+	// dealloc must release.
+	if (type->tp_flags & Py_TPFLAGS_HEAPTYPE)
+		Py_DECREF(type);
 	JP_PY_CATCH(); // GCOVR_EXCL_LINE
 }
 
