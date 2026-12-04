@@ -219,10 +219,13 @@ static int PyJPClass_traverse(PyJPClass *self, visitproc visit, void *arg)
 	// outgoing edges from this object while other objects (e.g. the
 	// wrapper_descriptors in tp_dict) still count their incoming edge to
 	// us - causing a gc refcount underflow assertion at shutdown.
-	if (PyType_Type.tp_traverse((PyObject*) self, visit, arg) != 0)
-		return -1; // GCOVR_EXCL_LINE
-	if (PyJPSlot_visit((PyObject*) self, &self->m_Doc, visit, arg) != 0)
-		return -1; // GCOVR_EXCL_LINE
+	// tp_traverse must hand the visitor's own result back, not a fixed -1.
+	int r = PyType_Type.tp_traverse((PyObject*) self, visit, arg);
+	if (r != 0)
+		return r; // GCOVR_EXCL_LINE
+	r = PyJPSlot_visit((PyObject*) self, &self->m_Doc, visit, arg);
+	if (r != 0)
+		return r; // GCOVR_EXCL_LINE
 	// self->tp_concrete is the one genuinely OWNED edge in the abstract/
 	// concrete pair (see the struct PyJPClass field comments) -- but is
 	// deliberately not visited here anyway: it is a permanent, JVM-lifetime

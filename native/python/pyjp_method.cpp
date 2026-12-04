@@ -36,13 +36,14 @@ struct PyJPMethod
 static int PyJPMethod_traverse(PyJPMethod *self, visitproc visit, void *arg)
 {
 	Py_VISIT(self->m_Instance);
-	if (PyJPSlot_visit((PyObject*) self, &self->m_Doc, visit, arg) != 0)
-		return -1;
-	if (PyJPSlot_visit((PyObject*) self, &self->m_Annotations, visit, arg) != 0)
-		return -1;
-	if (PyJPSlot_visit((PyObject*) self, &self->m_CodeRep, visit, arg) != 0)
-		return -1;
-	return 0;
+	// tp_traverse must hand the visitor's own result back, not a fixed -1.
+	int r = PyJPSlot_visit((PyObject*) self, &self->m_Doc, visit, arg);
+	if (r != 0)
+		return r;
+	r = PyJPSlot_visit((PyObject*) self, &self->m_Annotations, visit, arg);
+	if (r != 0)
+		return r;
+	return PyJPSlot_visit((PyObject*) self, &self->m_CodeRep, visit, arg);
 }
 
 static int PyJPMethod_clear(PyJPMethod *self)
