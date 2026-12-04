@@ -173,7 +173,7 @@ class MonitorTestCase(common.JPypeTestCase):
         "needs a free-threaded build with the GIL disabled")
     def testConcurrentInitKeepsOne(self):
         # Without the GIL two threads can both find the monitor uninitialized;
-        # only one may set it, and the other must not replace or leak it.
+        # only one may set it, and the others must not replace it.
         import threading
         Object = JClass("java.lang.Object")
         Thread = JClass("java.lang.Thread")
@@ -181,7 +181,7 @@ class MonitorTestCase(common.JPypeTestCase):
         for _ in range(500):
             monitor = _jpype._JMonitor.__new__(_jpype._JMonitor)
             objs = [Object() for _ in range(count)]
-            barrier = threading.Barrier(count)
+            barrier = threading.Barrier(count, timeout=30)
             won, refused = [], []
 
             def init(obj):
