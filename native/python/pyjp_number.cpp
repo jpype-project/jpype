@@ -121,10 +121,6 @@ static bool isNull(PyObject *self)
 	return PyJPValue_getJValue(frame, self).l == nullptr;
 }
 
-// tp_jvalue for the Long/Boolean family: reconstructs a jvalue from the
-// PyLong's own digits, boxing via a real JNI call only when this instance's
-// class is a boxed wrapper. The null-boxed singleton is special-cased first
-// so it costs a pointer compare, not a JNI round trip.
 // Put a value in the jvalue member its primitive type reads.  Setting only
 // .j would leave the narrower members holding the high bytes on a
 // big-endian machine.
@@ -142,6 +138,10 @@ static jvalue packLong(char typeCode, jlong value)
 	return out;
 }
 
+// tp_jvalue for the Long/Boolean family: reconstructs a jvalue from the
+// PyLong's own digits, boxing via a real JNI call only when this instance's
+// class is a boxed wrapper. The null-boxed singleton is special-cased first
+// so it costs a pointer compare, not a JNI round trip.
 static jvalue longJValue(JPJavaFrame& frame, PyObject* self)
 {
 	JPClass *cls = PyJPValue_getJPClass(self);

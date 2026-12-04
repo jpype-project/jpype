@@ -576,7 +576,10 @@ class BoxedIdentityTestCase(common.JPypeTestCase):
             @jpype.JOverride
             def get(self):
                 return True
-        result = java.util.ArrayList()
-        java.util.stream.Stream.generate(Supply()).limit(1).forEach(result.add)
+        # Collect on the Java side: passing each value back through Python
+        # would rebox it and hide what the proxy returned.
+        result = java.util.stream.Stream.generate(Supply()).limit(1).collect(
+            java.util.stream.Collectors.toList())
+        self.assertEqual(result.size(), 1)
         s = self.identitySet(java.lang.Boolean.TRUE)
         self.assertTrue(s.containsAll(result))

@@ -1868,7 +1868,7 @@ result will be checked.  Casting null pointer will raise a ``TypeError``.
      a = int(b)+0 # This fails and raises a TypeError
 
 A boxed ``Boolean``, ``Byte``, ``Short``, ``Integer``, ``Long`` or
-``Character`` held by Python is a plain Python number and does not keep the
+``Character`` held by Python is a plain Python value and does not keep the
 Java object it came from.  When it is passed back to Java it is boxed again
 with ``valueOf``, as Java's autoboxing does.  So ``Boolean.TRUE`` and
 ``Boolean.FALSE`` come back as the same objects, as do Java's cached small
