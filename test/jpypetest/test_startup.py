@@ -32,6 +32,22 @@ cp = str(cp_p)
 test_jar = str(test_jar_p)
 
 
+def releaseFeatureVersion(home):
+    """ The feature version in a Java installation's release file, or 0. """
+    import os
+    try:
+        with open(os.path.join(home, "release"), encoding="utf-8") as f:
+            for line in f:
+                if line.startswith("JAVA_VERSION="):
+                    v = line.split("=", 1)[1].strip().strip('"')
+                    if v.startswith("1."):
+                        v = v[2:]
+                    return int(v.split(".")[0].split("-")[0].split("+")[0])
+    except (OSError, ValueError):
+        pass
+    return 0
+
+
 @subrun.TestCase(individual=True)
 class StartJVMCase(unittest.TestCase):
     def setUp(self):
@@ -338,19 +354,18 @@ class StartJVMCase(unittest.TestCase):
         # Before JDK 21 the version is read from the installation's release
         # file (see testJavaFeatureVersionLayouts for each layout); an
         # installation without one keeps the old behaviour and drops it.
-        import _jpype
+        # Work the expectation out independently, from the running JVM's
+        # own release file, so this is checked in every build.
         version = jpype.getJVMVersion()[0]
         if version >= 21:
             known = True
         elif version < 17:
             known = False
-        elif hasattr(_jpype, "javaFeatureVersion"):
-            known = _jpype.javaFeatureVersion(self.jvmpath) >= 17
         else:
-            known = None  # depends on the release file; not checked here
-        if known is not None:
-            expected = ["--enable-native-access=ALL-UNNAMED"] if known else []
-            self.assertEqual(passed, expected)
+            home = str(jpype.JClass("java.lang.System").getProperty("java.home"))
+            known = releaseFeatureVersion(home) >= 17
+        expected = ["--enable-native-access=ALL-UNNAMED"] if known else []
+        self.assertEqual(passed, expected)
 
     @common.requireInstrumentation
     def testJavaFeatureVersionLayouts(self):
