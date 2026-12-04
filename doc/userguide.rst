@@ -1574,9 +1574,8 @@ Get attribute
   that a class inherits, which are always called virtually.  For those,
   ``I.m(obj)`` and ``K.m(obj)`` run the implementation that ``obj``
   actually uses, which is the override if ``obj``'s class overrides the
-  default method.  Calling an interface method non-virtually would skip
-  the implementing class's own method, which the Java module contract does
-  not allow without specific permission, so JNI cannot do it safely.
+  default method.  This has been the behaviour since 1.8.0; earlier
+  versions called the default method's own body.
 
 Set attribute
   In general, JPype only allows the setting of public non-final fields.  If you
