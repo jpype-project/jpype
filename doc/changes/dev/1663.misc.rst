@@ -1,0 +1,1 @@
+The test suite now checks that Java threads calling into Python proxies, and freeing them, while the main thread runs Python code do not crash or hang (#1649).

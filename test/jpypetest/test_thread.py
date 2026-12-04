@@ -191,3 +191,57 @@ class ThreadTestCase(common.JPypeTestCase):
             self.assertLess(countTypes() - before, n // 10)
         finally:
             executor.shutdown()
+
+    def testJavaThreadsCallProxyWhileMainWorks(self):
+        # Java pool threads call Python proxies, and Java releases proxies
+        # it no longer holds, while the main thread keeps doing JNI work
+        # (#1452, #1649).
+        import time
+        Executors = jpype.JClass("java.util.concurrent.Executors")
+        TimeUnit = jpype.JClass("java.util.concurrent.TimeUnit")
+        System = jpype.JClass("java.lang.System")
+        IntArray = jpype.JArray(jpype.JInt)
+        events = []
+        freed = []
+
+        class Methods(dict):
+            def __del__(self):
+                freed.append(1)
+
+        def run():
+            events.append("c")
+            IntArray(range(10))[2:5]
+            str(jpype.JString("x"))
+
+        count = 400
+        pool = Executors.newFixedThreadPool(8)
+        try:
+            futures = []
+            for _ in range(count):
+                events.append("m")
+                futures.append(pool.submit(jpype.JProxy(
+                    "java.lang.Runnable", dict=Methods(run=run))))
+                self.assertEqual(list(IntArray(range(100))[10:13]), [10, 11, 12])
+            deadline = time.monotonic() + 60
+            i = 0
+            while (not all(f.isDone() for f in futures) or not freed) \
+                    and time.monotonic() < deadline:
+                events.append("m")
+                self.assertEqual(list(IntArray(range(100))[10:13]), [10, 11, 12])
+                i += 1
+                if i % 50 == 0:
+                    System.gc()
+            for f in futures:
+                f.get()
+        finally:
+            pool.shutdown()
+            pool.awaitTermination(60, TimeUnit.SECONDS)
+        self.assertTrue(pool.isTerminated())
+        self.assertEqual(events.count("c"), count)
+        # The callbacks ran in between the main thread's work, not after it.
+        switches = sum(1 for a, b in zip(events, events[1:]) if a != b)
+        self.assertGreater(switches, 10)
+        # Freeing proxies alongside the main thread's work is only exercised
+        # if the JVM collected some; System.gc() is a request, not a promise.
+        if not freed:
+            self.skipTest("the JVM collected no proxies")
