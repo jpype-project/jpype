@@ -22,19 +22,24 @@ import common
 
 class ForNameTestCase(common.JPypeTestCase):
 
-    # Class.forName(String) resolves the caller's classloader via ART's own
-    # native caller-sensitivity machinery, which - reached here through
-    # JPype's own JNI call, not a real interpreted Java frame - resolves to
-    # a loader with no dex visibility on Android (same underlying platform
-    # difference as testForName2's explicit getSystemClassLoader() below;
-    # see doc/android.rst).
-    @common.skipOnAndroid("Class.forName(String) caller-sensitivity differs on Android")
     def testForName(self):
         cls = jpype.JClass('java.lang.Class')
         test = cls.forName('jpype.overloads.Test1')
         # Should return a java.lang.Class, rather than the python wrapper for java.lang.Class
         self.assertTrue(type(test) == type(cls.class_))
         self.assertEqual(test.getName(), 'jpype.overloads.Test1')
+
+    def testForNameFromThread(self):
+        # A Python thread has no Java frame of the application above the call.
+        import threading
+        out = []
+
+        def run():
+            out.append(jpype.JClass('java.lang.Class').forName('jpype.overloads.Test1').getName())
+        t = threading.Thread(target=run)
+        t.start()
+        t.join()
+        self.assertEqual(out, ['jpype.overloads.Test1'])
 
     # ClassLoader.getSystemClassLoader() returns a boot-loader stub with
     # no dex visibility on Android - unlike desktop, where it happens to
