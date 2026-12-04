@@ -16,6 +16,7 @@
 #
 # *****************************************************************************
 import jpype
+import _jpype
 from jpype.types import *
 from jpype import JPackage, java
 import common
@@ -223,21 +224,90 @@ class FieldsTestCase(common.JPypeTestCase):
         self.assertEqual(self.obj.getStaticObject(), "Charlie")
         self.assertEqual(self.cls.getStaticObject(), "Charlie")
 
-    def testStaticRename(self):
-        Fixture = JClass("jpype.common.Fixture")
-        Fixture.static_long_field = 52
-        self.assertEqual(Fixture.static_long_field, 52)
-        setattr(Fixture, ".alias", getattr(Fixture, ".static_long_field"))
-        self.assertEqual(Fixture.alias, 52)
-        Fixture.alias = 17
-        self.assertEqual(Fixture.static_long_field, 17)
+    def testUnderscoreStaticField(self):
+        # A Java field whose name starts with "_" is still the Java field.
+        old = self.cls._underscore_static_field
+        try:
+            self.cls._underscore_static_field = 9
+            self.assertEqual(self.cls.getUnderscoreStatic(), 9)
+            self.assertEqual(self.cls._underscore_static_field, 9)
+            self.assertIsInstance(self.cls.__dict__["_underscore_static_field"],
+                                  _jpype._JField)
+        finally:
+            self.cls._underscore_static_field = old
 
-    def testDot(self):
-        Fixture = JClass("jpype.common.Fixture")
+    def testUnderscoreFinalField(self):
+        with self.assertRaisesRegex(AttributeError, "final"):
+            self.cls._underscore_final_field = 1
+        self.assertEqual(self.cls._underscore_final_field, 7)
+
+    def testUnderscoreInstanceField(self):
+        self.obj._underscore_int_field = 11
+        self.assertEqual(self.obj.getUnderscoreInt(), 11)
+
+    def testUnderscorePythonAttribute(self):
+        # Other "_" names are ordinary Python attributes of the class.
+        try:
+            self.cls._hotpatch_test = 1
+            self.cls._hotpatch_test = 2
+            self.assertEqual(self.cls._hotpatch_test, 2)
+        finally:
+            del self.cls._hotpatch_test
+        self.assertFalse(hasattr(self.cls, "_hotpatch_test"))
+        doc = self.cls.__doc__
+        try:
+            self.cls.__doc__ = "patched"
+            self.assertEqual(self.cls.__doc__, "patched")
+        finally:
+            self.cls.__doc__ = doc
+
+    def testHotpatchReadsStoredValue(self):
+        field = getattr(self.cls, ".static_int_field")
+        self.assertIsInstance(field, _jpype._JField)
+        method = getattr(self.cls, ".getStaticObject")
+        self.assertIsInstance(method, _jpype._JMethod)
+        # Inherited names are found too.
+        self.assertIs(getattr(self.cls, ".hashCode"), getattr(self.cls, ".hashCode"))
+
+    def testHotpatchAlias(self):
+        old = self.cls.static_long_field
+        try:
+            setattr(self.cls, ".alias", getattr(self.cls, ".static_long_field"))
+            self.cls.alias = 17
+            self.assertEqual(self.cls.static_long_field, 17)
+            self.assertEqual(self.cls.alias, 17)
+        finally:
+            delattr(self.cls, ".alias")
+            self.cls.static_long_field = old
+        self.assertFalse(hasattr(self.cls, "alias"))
+
+    def testHotpatchReplacesField(self):
+        # A "." name stores the value itself, even over a Java field.
+        field = getattr(self.cls, ".static_int_field")
+        try:
+            setattr(self.cls, ".static_int_field", "patched")
+            self.assertEqual(self.cls.static_int_field, "patched")
+        finally:
+            setattr(self.cls, ".static_int_field", field)
+        self.cls.static_int_field = 4
+        self.assertEqual(self.cls.getStaticInt(), 4)
+
+    def testHotpatchReplacesMethod(self):
+        method = getattr(self.cls, ".getStaticObject")
+        try:
+            setattr(self.cls, ".getStaticObject", staticmethod(lambda: "python"))
+            self.assertEqual(self.cls.getStaticObject(), "python")
+        finally:
+            setattr(self.cls, ".getStaticObject", method)
+        self.cls.static_object_field = "java"
+        self.assertEqual(self.cls.getStaticObject(), "java")
+
+    def testHotpatchBadNames(self):
         with self.assertRaises(AttributeError):
-            getattr(Fixture, ".")
+            getattr(self.cls, ".")
         with self.assertRaises(AttributeError):
-            setattr(Fixture, ".", 1)
+            setattr(self.cls, ".", 1)
         with self.assertRaises(AttributeError):
-            getattr(Fixture, ".not")
-        
+            getattr(self.cls, ".not_a_member")
+        with self.assertRaisesRegex(AttributeError, "not_a_member"):
+            delattr(self.cls, ".not_a_member")
