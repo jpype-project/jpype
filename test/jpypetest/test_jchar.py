@@ -42,6 +42,19 @@ class JChar2TestCase(common.JPypeTestCase):
         self.assertEqual(ord(jpype.JChar(chr(255))), 255)
         self.assertEqual(ord(jpype.JChar(chr(10255))), 10255)
 
+    def testCastFromFloatIsRangeChecked(self):
+        import math
+        import decimal
+        import fractions
+        self.assertEqual(JChar(65.9), "A")
+        self.assertEqual(JChar(fractions.Fraction(131, 2)), "A")
+        for value in (-1.0, 65536.0, 1e20, math.inf, decimal.Decimal(70000)):
+            with self.subTest(value=value):
+                with self.assertRaises(OverflowError):
+                    JChar(value)
+        with self.assertRaises(ValueError):
+            JChar(math.nan)
+
     def testCharCastFloat(self):
         self.assertEqual(ord(jpype.JChar(65.0)), 65)
 
