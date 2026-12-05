@@ -415,7 +415,7 @@ def startJVM(
             if match:
                 version = int(match.group(1)) - 44
                 raise RuntimeError(
-                    f"{jvmpath} is older than required Java version{version}") from ex
+                    f"{jvmpath} is older than required Java version {version}") from ex
         raise
 
     # Under PEP 810 global lazy imports (python -X lazy_imports=all) a bare
