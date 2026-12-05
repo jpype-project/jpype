@@ -38,7 +38,7 @@ static int PyJPMonitor_init(PyJPMonitor *self, PyObject *args)
 	JP_PY_TRY("PyJPMonitor_init");
 	if (self->m_Monitor.load() != nullptr)
 	{
-		PyErr_SetString(PyExc_RuntimeError, "monitor is already initialized");
+		PyErr_SetString(PyExc_TypeError, "Java monitor is already initialized");
 		return -1;
 	}
 	JPContext *context = PyJPModule_getContext();
@@ -81,7 +81,7 @@ static int PyJPMonitor_init(PyJPMonitor *self, PyObject *args)
 	{
 		// Another thread initialized it first.
 		delete monitor;
-		PyErr_SetString(PyExc_RuntimeError, "monitor is already initialized");
+		PyErr_SetString(PyExc_TypeError, "Java monitor is already initialized");
 		return -1;
 	}
 	return 0;
@@ -110,7 +110,7 @@ static PyObject *PyJPMonitor_enter(PyJPMonitor *self, PyObject *args)
 	JPMonitor *monitor = self->m_Monitor.load();
 	if (monitor == nullptr)
 	{
-		PyErr_SetString(PyExc_RuntimeError, "monitor is not initialized");
+		PyErr_SetString(PyExc_TypeError, "Java monitor is not initialized");
 		return nullptr;
 	}
 	monitor->enter();
@@ -125,7 +125,7 @@ static PyObject *PyJPMonitor_exit(PyJPMonitor *self, PyObject *args)
 	JPMonitor *monitor = self->m_Monitor.load();
 	if (monitor == nullptr)
 	{
-		PyErr_SetString(PyExc_RuntimeError, "monitor is not initialized");
+		PyErr_SetString(PyExc_TypeError, "Java monitor is not initialized");
 		return nullptr;
 	}
 	monitor->exit();

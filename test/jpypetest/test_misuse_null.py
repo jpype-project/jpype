@@ -142,9 +142,9 @@ class MonitorTestCase(common.JPypeTestCase):
 
     def testUninitializedMonitor(self):
         monitor = _jpype._JMonitor.__new__(_jpype._JMonitor)
-        with self.assertRaises(RuntimeError):
+        with self.assertRaisesRegex(TypeError, "not initialized"):
             monitor.__enter__()
-        with self.assertRaises(RuntimeError):
+        with self.assertRaisesRegex(TypeError, "not initialized"):
             monitor.__exit__(None, None, None)
 
     def testReinitRefused(self):
@@ -152,9 +152,9 @@ class MonitorTestCase(common.JPypeTestCase):
         # __enter__, so a second __init__ raises and the first one stays.
         obj = JClass("java.lang.Object")()
         monitor = jpype.synchronized(obj)
-        with self.assertRaises(RuntimeError):
+        with self.assertRaisesRegex(TypeError, "already initialized"):
             monitor.__init__(JClass("java.lang.Object")())
-        with self.assertRaises(RuntimeError):
+        with self.assertRaisesRegex(TypeError, "already initialized"):
             monitor.__init__(None)
         with monitor:
             self.assertTrue(JClass("java.lang.Thread").holdsLock(obj))
@@ -164,7 +164,7 @@ class MonitorTestCase(common.JPypeTestCase):
         obj = JClass("java.lang.Object")()
         monitor = jpype.synchronized(obj)
         with monitor:
-            with self.assertRaises(RuntimeError):
+            with self.assertRaisesRegex(TypeError, "already initialized"):
                 monitor.__init__(JClass("java.lang.Object")())
         self.assertFalse(JClass("java.lang.Thread").holdsLock(obj))
 
@@ -189,8 +189,10 @@ class MonitorTestCase(common.JPypeTestCase):
                 try:
                     monitor.__init__(obj)
                     won.append(obj)
-                except RuntimeError:
-                    refused.append(obj)
+                except TypeError as ex:
+                    # Any other error leaves refused short, failing below.
+                    if "already initialized" in str(ex):
+                        refused.append(obj)
             threads = [threading.Thread(target=init, args=(obj,)) for obj in objs]
             for t in threads:
                 t.start()
@@ -205,7 +207,7 @@ class MonitorTestCase(common.JPypeTestCase):
         monitor = _jpype._JMonitor.__new__(_jpype._JMonitor)
         with self.assertRaises(TypeError):
             monitor.__init__(None)
-        with self.assertRaises(RuntimeError):
+        with self.assertRaisesRegex(TypeError, "not initialized"):
             monitor.__enter__()
         # A failed init may be retried.
         obj = JClass("java.lang.Object")()
