@@ -1,0 +1,4 @@
+``JArray.of()`` with an object type (such as ``java.lang.Integer``) now
+accepts buffers that are not numpy arrays, such as ``bytearray``, ``bytes``,
+``array.array``, ctypes arrays and multi-dimensional memoryviews, instead of
+raising ``AttributeError`` or ``NotImplementedError``.
