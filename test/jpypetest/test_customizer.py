@@ -162,6 +162,49 @@ class CustomizerTestCase(common.JPypeTestCase):
         with self.assertRaises(AttributeError):
             IStackImpl().remove(None)
 
+    def testStickyRetroactive(self):
+        # A sticky method registered after the JVM started also reaches the
+        # classes that already exist, not only the ones created later
+        # (#1644).
+        ILate = jpype.JClass("jpype.override.Overrides.ILate")
+        ILateImpl = jpype.JClass("jpype.override.Overrides.ILateImpl")
+        ILateOverride = jpype.JClass("jpype.override.Overrides.ILateOverride")
+
+        class PythonDefined(ILateImpl, internal=True):
+            pass
+
+        class PythonOverride(ILateOverride, internal=True):
+            def remove(self, obj):
+                return 3
+        own = PythonOverride.__dict__["remove"]
+        seen = []
+
+        @jpype.JImplementationFor("jpype.override.Overrides.ILate")
+        class _Late:
+            def __jclass_init__(cls):
+                # Hooks run before the sticky methods are installed, as
+                # for a class created later.
+                seen.append((cls, isinstance(cls.__dict__.get("remove"), jpype.JMethod)))
+
+            @jpype.JOverride(sticky=True, rename="remove_")
+            def remove(self, obj):
+                return self.remove_(obj) + 100
+
+        ILateSub = jpype.JClass("jpype.override.Overrides.ILateSub")
+        self.assertEqual(ILateImpl().remove(None), 101)
+        self.assertEqual(ILateOverride().remove(None), 102)
+        self.assertEqual(ILateSub().remove(None), 101)
+        # A class defined in Python inherits the sticky method, but keeps a
+        # method it defines itself, as when registered up front.
+        self.assertIs(PythonDefined.remove, _Late.__dict__["remove"])
+        self.assertIs(PythonOverride.__dict__["remove"], own)
+        for cls in (ILate, ILateImpl, ILateOverride, ILateSub):
+            self.assertIs(cls.__dict__["remove"], _Late.__dict__["remove"])
+            self.assertEqual(str(cls.remove_), cls.__name__ + ".remove")
+        self.assertIn((ILateImpl, True), seen)
+        self.assertIn((ILateOverride, True), seen)
+        self.assertIn((ILateSub, True), seen)
+
     def testRetroactiveCustomizerComposition(self):
         # https://github.com/jpype-project/jpype/issues/1476
         #
