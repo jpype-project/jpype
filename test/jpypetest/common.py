@@ -157,6 +157,22 @@ class JPypeTestCase(unittest.TestCase):
 
 
 @lru_cache(1)
+def systemJavaCompiler(testcase):
+    """Return the JVM's Java compiler, or skip the test if it has none.
+
+    Android has no javax.tools at all, and a JRE built without the
+    java.compiler module has the class but no compiler."""
+    import jpype
+    try:
+        ToolProvider = jpype.JClass("javax.tools.ToolProvider")
+    except TypeError:
+        testcase.skipTest("no javax.tools")
+    compiler = ToolProvider.getSystemJavaCompiler()
+    if compiler is None:
+        testcase.skipTest("no system Java compiler")
+    return compiler
+
+
 def java_version():
     import subprocess
     import sys
