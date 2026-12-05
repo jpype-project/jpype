@@ -843,15 +843,28 @@ public class TypeManager
       }
     } else
     {
-      // Without the annotation (Android), a Java frame does not help: the
-      // caller seen through Method.invoke is a boot class.  Only
-      // Class.forName(String) needs the caller, and Reflector0 loads it
-      // with JPype's loader.  Everything else is called directly.
-      return method.getDeclaringClass() == Class.class
-              && method.getName().equals("forName")
-              && method.getParameterCount() == 1;
+      return isCallerSensitiveFallback(method);
     }
     return false;
+  }
+
+  /**
+   * Checks whether a method needs its caller where the CallerSensitive
+   * annotation is not available (Android).
+   * <p>
+   * There a Java frame does not help: the caller seen through Method.invoke
+   * is a boot class. Only Class.forName(String) needs the caller, and
+   * Reflector0 loads it with JPype's loader. Everything else is called
+   * directly.
+   *
+   * @param method is the method to be probed.
+   * @return true if the method must go through Reflector0.
+   */
+  public static boolean isCallerSensitiveFallback(Method method)
+  {
+    return method.getDeclaringClass() == Class.class
+            && method.getName().equals("forName")
+            && method.getParameterCount() == 1;
   }
 
 //</editor-fold>

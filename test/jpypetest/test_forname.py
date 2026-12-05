@@ -93,3 +93,21 @@ class DriverManagerTestCase(common.JPypeTestCase):
         t.join()
         self.assertEqual(out, [('jpype.sql.HarnessDriver',
                                 'HarnessDriver reached: ' + self.URL)])
+
+
+class CallerSensitiveFallbackTestCase(common.JPypeTestCase):
+    """ Without the CallerSensitive annotation (Android), only
+    Class.forName(String) goes through Reflector0. """
+
+    def testFallback(self):
+        TypeManager = jpype.JClass('org.jpype.manager.TypeManager')
+        Class = jpype.JClass('java.lang.Class')
+        String = jpype.JClass('java.lang.String')
+        ClassLoader = jpype.JClass('java.lang.ClassLoader')
+        forName1 = Class.class_.getMethod('forName', String)
+        forName3 = Class.class_.getMethod('forName', String, jpype.JBoolean, ClassLoader)
+        getDriver = jpype.JClass('java.sql.DriverManager').class_.getMethod('getDriver', String)
+        toString = jpype.JClass('java.lang.Object').class_.getMethod('toString')
+        self.assertTrue(TypeManager.isCallerSensitiveFallback(forName1))
+        for method in (forName3, getDriver, toString):
+            self.assertFalse(TypeManager.isCallerSensitiveFallback(method), str(method))
