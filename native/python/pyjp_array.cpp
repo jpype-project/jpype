@@ -135,9 +135,9 @@ static void PyJPArray_dealloc(PyJPArray *self)
 	delete self->m_Array;
 	type->tp_free(self);
 	// Instances of a heap type hold a reference to it, which a custom
-	// dealloc must release.
-	if (type->tp_flags & Py_TPFLAGS_HEAPTYPE)
-		Py_DECREF(type);
+	// dealloc must release.  Every JPype type is created from a spec,
+	// so it is a heap type.
+	Py_DECREF(type);
 	JP_PY_CATCH(); // GCOVR_EXCL_LINE
 }
 
