@@ -15,6 +15,7 @@
 #   See NOTICE file for details.
 #
 # *****************************************************************************
+import _jpype
 import jpype
 from jpype import java, JProxy
 from jpype.types import *
@@ -41,6 +42,19 @@ class ExceptionTestCase(common.JPypeTestCase):
             trace = ex.stacktrace()
             self.assertTrue(str(trace).startswith(
                 'java.lang.RuntimeException: Foo'))
+
+    def testThrowingToString(self):
+        # The exception Java threw is reported even when its toString() or
+        # getMessage() throws, and even when every toString() throws again
+        # (#1704).  Its text falls back to the class name.
+        for name in ("jpype.exc.BadToStringException",
+                     "jpype.exc.BadToStringException$BadMessage",
+                     "jpype.exc.BadToStringException$Always"):
+            with self.subTest(name=name):
+                cls = JClass(name)
+                with self.assertRaises(cls) as cm:
+                    cls.raise_()
+                self.assertEqual(cm.exception.args, (name,))
 
     def testExceptionByJavaClass(self):
         ext = JClass('jpype.exc.ExceptionTest')
@@ -120,6 +134,46 @@ class ExceptionTestCase(common.JPypeTestCase):
             frame = frame.tb_next
             i += 1
         self.assertEqual(i, len(expected))
+
+    @common.requireInstrumentation
+    def testCauseFrameFailureKeepsChain(self):
+        # If one frame of a Java stack cannot be converted, it is left out
+        # and the frames on either side of it are kept, without leaking the
+        # ones already built (#1652).
+        import gc
+        import types
+        cls = jpype.JClass("jpype.exc.ExceptionTest")
+
+        def names():
+            try:
+                cls.throwChain()
+            except Exception as ex:
+                tb = ex.__cause__.__traceback__
+            out = []
+            while tb is not None:
+                out.append(tb.tb_frame.f_code.co_name)
+                tb = tb.tb_next
+            return out
+
+        def tracebacks():
+            gc.collect()
+            return sum(1 for o in gc.get_objects()
+                       if type(o) is types.TracebackType)
+        full = names()
+        # method2 is the innermost frame, built first; method1 is in between.
+        for name in ('jpype.exc.ExceptionTest.method2',
+                     'jpype.exc.ExceptionTest.method1'):
+            self.assertIn(name, full)
+            before = tracebacks()
+            _jpype.fault("tb_create:" + name)
+            try:
+                partial = names()
+                for _ in range(50):
+                    names()
+            finally:
+                _jpype.fault(None)
+            self.assertEqual(partial, [n for n in full if n != name])
+            self.assertLess(tracebacks() - before, 10)
 
     def testCauseNoLineInfo(self):
         # #1178: frames without Java line-number info (e.g. from ASM-
@@ -210,6 +264,83 @@ class ExceptionTestCase(common.JPypeTestCase):
         with self.assertRaises(StopIteration):
             JInt(Number())
 
+class CauseCycleTestCase(common.JPypeTestCase):
+    # Java lets causes form a cycle (initCause only refuses the exception
+    # itself).  Following such a chain used to loop forever, growing memory.
+
+    def cycle(self, n):
+        excs = [java.lang.Exception(str(i)) for i in range(n)]
+        for i, ex in enumerate(excs):
+            ex.initCause(excs[(i + 1) % n])
+        return excs
+
+    def causes(self, ex):
+        out = []
+        while ex is not None and len(out) < 20:
+            out.append(str(ex.getMessage()) if hasattr(ex, "getMessage") else None)
+            ex = ex.__cause__
+        return out
+
+    def testExpandTwoCycle(self):
+        a, b = self.cycle(2)
+        a._expandStacktrace()
+        self.assertEqual(self.causes(a), ["0", "1"])
+
+    def testExpandThreeCycle(self):
+        a, b, c = self.cycle(3)
+        a._expandStacktrace()
+        self.assertEqual(self.causes(a), ["0", "1", "2"])
+
+    def testCycleNotIncludingFirst(self):
+        a, b, c = (java.lang.Exception(str(i)) for i in range(3))
+        a.initCause(b)
+        b.initCause(c)
+        c.initCause(b)
+        a._expandStacktrace()
+        self.assertEqual(self.causes(a), ["0", "1", "2"])
+
+    def testLongChain(self):
+        excs = [java.lang.Exception(str(i)) for i in range(1200)]
+        for i in range(len(excs) - 1):
+            excs[i].initCause(excs[i + 1])
+        excs[0]._expandStacktrace()
+        depth, ex = 0, excs[0]
+        while ex is not None:
+            depth, ex = depth + 1, ex.__cause__
+        self.assertEqual(depth, 1000)
+
+    def testCycleFailsCleanly(self):
+        # Run one cycle in a child process, so a regression is reported as
+        # a failure rather than taking the whole test run down.
+        import subprocess
+        import sys
+        script = (
+            "import jpype; jpype.startJVM();"
+            "E = jpype.java.lang.Exception; a = E('a'); b = E('b');"
+            "a.initCause(b); b.initCause(a); a._expandStacktrace(); print('done')")
+        result = subprocess.run([sys.executable, "-c", script],
+                                capture_output=True, text=True, timeout=30)
+        self.assertIn("done", result.stdout, result.stderr)
+
+    def testRaisedFromJava(self):
+        a, b = self.cycle(2)
+        CompletableFuture = JClass("java.util.concurrent.CompletableFuture")
+        with self.assertRaises(JClass("java.util.concurrent.CompletionException")) as cm:
+            CompletableFuture.failedFuture(a).join()
+        # CompletionException, the "Java Exception" marker, then a and b.
+        self.assertEqual(self.causes(cm.exception)[2:], ["0", "1"])
+
+    def testRaisedExceptionInCycle(self):
+        # Java throws an exception that is itself part of the cycle.
+        a, b = self.cycle(2)
+        Optional = JClass("java.util.Optional")
+        with self.assertRaises(java.lang.Exception) as cm:
+            Optional.empty().orElseThrow(lambda: a)
+        self.assertEqual(str(cm.exception.getMessage()), "0")
+        # a, the "Java Exception" marker, then b, stopping before a again.
+        self.assertEqual(self.causes(cm.exception.__cause__.__cause__), ["1"])
+
+
 class StackTraceTestCase(common.JPypeTestCase):
 
     def _thrown(self):
@@ -238,3 +369,28 @@ class StackTraceTestCase(common.JPypeTestCase):
         # An enclosing trace starting at the cause's first frame leaves
         # nothing unique.
         self.assertEqual(len(ctx.getStackTrace(inner, inner)), 0)
+
+
+@common.unittest.skipUnless(hasattr(__import__("signal"), "setitimer"), "needs setitimer")
+class SignalDuringJavaExceptionTestCase(common.JPypeTestCase):
+
+    def testSignalHandlerWins(self):
+        # A signal arrives while Java is blocked, then the Java call throws.
+        # The signal handler's exception is raised, not the Java one.
+        import signal
+
+        class Alarm(Exception):
+            pass
+
+        def handler(signum, frame):
+            raise Alarm()
+        old = signal.signal(signal.SIGALRM, handler)
+        try:
+            future = JClass("java.util.concurrent.CompletableFuture")()
+            TimeUnit = JClass("java.util.concurrent.TimeUnit")
+            signal.setitimer(signal.ITIMER_REAL, 0.05)
+            with self.assertRaises(Alarm):
+                future.get(500, TimeUnit.MILLISECONDS)  # TimeoutException
+        finally:
+            signal.setitimer(signal.ITIMER_REAL, 0)
+            signal.signal(signal.SIGALRM, old)

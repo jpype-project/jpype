@@ -216,6 +216,7 @@ void JPLongType::setArrayRange(JPJavaFrame& frame, jarray a,
 			if (view.suboffsets && view.suboffsets[0] >= 0)
 				memory = *((char**) memory) + view.suboffsets[0];
 			jsize index = start;
+			checkNarrowing(view, "j");
 			jconverter conv = getConverter(view.format, (int) view.itemsize, "j");
 			for (Py_ssize_t i = 0; i < length; ++i, index += step)
 			{
@@ -236,7 +237,9 @@ void JPLongType::setArrayRange(JPJavaFrame& frame, jarray a,
 	jsize index = start;
 	for (Py_ssize_t i = 0; i < length; ++i, index += step)
 	{
-		PyObject *item = seq[i].get();
+		// Keep the item alive while it is used: seq[i] is a new reference.
+		JPPyObject owner = seq[i];
+		PyObject *item = owner.get();
 		if (!PyIndex_Check(item))
 		{
 			PyErr_Format(PyExc_TypeError, "Unable to implicitly convert '%s' to long", Py_TYPE(item)->tp_name);

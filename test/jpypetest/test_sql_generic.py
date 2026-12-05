@@ -1,4 +1,5 @@
 # This file is Public Domain and may be used without restrictions.
+import jpype
 import jpype.dbapi2 as dbapi2
 import common
 import time
@@ -141,6 +142,67 @@ class CursorSetParamsTestCase(common.JPypeTestCase):
         cur._statement.getParameterMetaData.return_value.getParameterCount.return_value = 1
         cur._setParams((1,))
         cur._statement.getParameterMetaData.assert_called_once()
+
+
+class CursorMissingParamsTestCase(common.JPypeTestCase):
+    """ A statement with markers executed without parameters (#1646). """
+
+    def _cursor(self, markers):
+        cx = mock.MagicMock(spec=dbapi2.Connection)
+        cx._jcx = mock.MagicMock()
+        cx._jcx.isClosed.return_value = False
+        cx._batch = True
+        cur = dbapi2.Cursor(cx)
+        stmt = mock.MagicMock()
+        stmt.getUpdateCount.return_value = 1
+        stmt.executeBatch.return_value = [1]
+        meta = stmt.getParameterMetaData
+        if markers is None:
+            # A strict driver that raises for a statement without markers.
+            meta.side_effect = jpype.JClass("java.sql.SQLException")("no markers")
+        elif markers == "unsupported":
+            # A driver that does not implement the lookup.
+            meta.side_effect = jpype.JClass("java.lang.UnsupportedOperationException")()
+        else:
+            meta.return_value.getParameterCount.return_value = markers
+        cx._jcx.prepareStatement.return_value = stmt
+        return cur, stmt
+
+    def test_without_question_mark_skips_metadata(self):
+        cur, stmt = self._cursor(None)
+        stmt.execute.return_value = False
+        cur.execute("insert into t values (1)", ())
+        cur.executemany("insert into t values (1)", [(), ()])
+        stmt.getParameterMetaData.assert_not_called()
+
+    def test_execute_with_markers(self):
+        cur, stmt = self._cursor(2)
+        with self.assertRaisesRegex(dbapi2.ProgrammingError, r"\(2!=0\)"):
+            cur.execute("insert into t values (?, ?)", ())
+        stmt.execute.assert_not_called()
+
+    def test_execute_question_mark_without_markers(self):
+        # A "?" that is not a marker, such as in a literal, costs one lookup.
+        # A strict driver raising from the lookup means no markers.
+        for markers in (0, None, "unsupported"):
+            cur, stmt = self._cursor(markers)
+            stmt.execute.return_value = False
+            cur.execute("insert into t values ('?')", ())
+            stmt.getParameterMetaData.assert_called_once()
+            stmt.execute.assert_called_once()
+
+    def test_executemany_with_markers(self):
+        cur, stmt = self._cursor(1)
+        with self.assertRaisesRegex(dbapi2.ProgrammingError, r"\(1!=0\)"):
+            cur.executemany("insert into t values (?)", [()])
+        stmt.addBatch.assert_not_called()
+
+    def test_executemany_checks_once(self):
+        for markers in (0, None):
+            cur, stmt = self._cursor(markers)
+            cur.executemany("insert into t values ('?')", [(), (), ()])
+            self.assertEqual(stmt.addBatch.call_count, 3)
+            stmt.getParameterMetaData.assert_called_once()
 
 
 class CursorCallprocTestCase(common.JPypeTestCase):

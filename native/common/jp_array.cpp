@@ -132,8 +132,21 @@ JPPyObject JPArray::getItem(jsize ndx)
 jarray JPArray::clone(JPJavaFrame& frame, PyObject* obj)
 {
 	JPValue value = m_Class->newArray(frame, m_Length);
-	JPClass* compType = m_Class->getComponentType();
 	auto out = (jarray) value.getValue().l;
+	if (m_Step == 1)
+	{
+		// A contiguous range is copied by Java without going through Python.
+		JPContext *context = frame.getContext();
+		jvalue args[5];
+		args[0].l = m_Object.get();
+		args[1].i = m_Start;
+		args[2].l = out;
+		args[3].i = 0;
+		args[4].i = m_Length;
+		frame.CallStaticVoidMethodA(context->m_System.get(), context->m_System_ArrayCopyID, args);
+		return out;
+	}
+	JPClass* compType = m_Class->getComponentType();
 	compType->setArrayRange(frame, out, 0, m_Length, 1, obj);
 	return out;
 }
@@ -221,7 +234,9 @@ JPArrayView::JPArrayView(JPArray* array, jobject collection)
 	m_Buffer.suboffsets = nullptr;
 	m_Buffer.itemsize = itemsize;
 	m_Buffer.format = const_cast<char*> (componentType->getBufferFormat());
-	m_Buffer.buf = (char*) m_Memory + m_Buffer.itemsize * array->m_Start;
+	// The collection holds only the elements of a slice (getBuffer clones
+	// it first), so the buffer starts at the beginning of the copy.
+	m_Buffer.buf = (char*) m_Memory;
 	m_Buffer.len = sz;
 	m_Buffer.shape = m_Shape;
 	m_Buffer.strides = m_Strides;
@@ -240,11 +255,13 @@ void JPArrayView::reference()
 	m_RefCount++;
 }
 
-bool JPArrayView::unreference()
+bool JPArrayView::unreference(bool release)
 {
 	m_RefCount--;
-	auto *type = dynamic_cast<JPPrimitiveType*>( m_Array->getClass()->getComponentType());
-	if (m_RefCount == 0 && !m_Owned)
+	if (release && m_RefCount == 0 && !m_Owned)
+	{
+		auto *type = dynamic_cast<JPPrimitiveType*>( m_Array->getClass()->getComponentType());
 		type->releaseView(*this);
+	}
 	return m_RefCount == 0;
 }

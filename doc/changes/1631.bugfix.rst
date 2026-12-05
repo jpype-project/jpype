@@ -1,0 +1,1 @@
+``JPickler.clear_memo()`` now also clears the Java serialization state, so a Java object pickled again after it is stored with its current state instead of as a reference to the earlier copy.  The documentation now warns that :class:`jpype.pickle.JUnpickler` must only load trusted data.

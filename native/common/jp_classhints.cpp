@@ -17,6 +17,8 @@
 
 #include <Python.h>
 #include "jpype.h"
+#include "jp_array.h"
+#include "jp_boxedtype.h"
 #include "jp_arrayclass.h"
 #include "jp_classhints.h"
 #include "jp_proxy.h"
@@ -40,8 +42,14 @@ void JPMatch::resolveSlot()
 		return;
 	m_SlotResolved = true;
 	m_SlotClass = PyJPValue_getJPClass(object);
-	if (m_SlotClass != nullptr && frame != nullptr)
-		m_SlotValue = PyJPValue_getJValue(*frame, object);
+	if (m_SlotClass == nullptr || frame == nullptr)
+		return;
+	m_SlotValue = PyJPValue_getJValue(*frame, object);
+	if (m_SlotClass->isArray() && PyObject_TypeCheck(object, PyJPArray_Type))
+	{
+		JPArray *array = ((PyJPArray*) object)->m_Array;
+		m_SlotSlice = array != nullptr && array->isSlice();
+	}
 }
 
 JPClass *JPMatch::getJPClass()
@@ -53,6 +61,15 @@ JPClass *JPMatch::getJPClass()
 jvalue JPMatch::getJValue()
 {
 	resolveSlot();
+	// A slice of a Java array is a view that shares the whole array's
+	// value.  Java has no views, so it receives a copy of the slice, made
+	// only when the value is converted.  Java's changes to the copy are
+	// not seen through the slice.
+	if (m_SlotSlice)
+	{
+		m_SlotSlice = false;
+		m_SlotValue.l = ((PyJPArray*) object)->m_Array->clone(*frame, object);
+	}
 	return m_SlotValue;
 }
 
@@ -62,6 +79,21 @@ jvalue JPMatch::convert()
 	if (conversion == nullptr)
 		JP_RAISE(PyExc_SystemError, "Fail in conversion"); // GCOVR_EXCL_LINE
 	return conversion->convert(*this);
+}
+
+// The functional conversion checks the number of arguments a function
+// accepts, which depends on its code and on its defaults.
+static long functionDefaults(PyObject* func)
+{
+	if (!PyFunction_Check(func))
+		return 0;
+	JPPyObject defaults = JPPyObject::accept(PyObject_GetAttrString(func, "__defaults__"));
+	if (defaults.isNull())
+	{
+		PyErr_Clear();
+		return 0;
+	}
+	return PyTuple_Check(defaults.get()) ? 1 + (long) PyTuple_GET_SIZE(defaults.get()) : 0;
 }
 
 JPMethodMatch::JPMethodMatch(JPJavaFrame &frame, JPPyObjectVector& args, bool callInstance)
@@ -90,12 +122,31 @@ JPMethodMatch::JPMethodMatch(JPJavaFrame &frame, JPPyObjectVector& args, bool ca
 			// A single pointer dereference is much faster than PyFunction_GetCode
 			// co_argcount is at a fixed offset in the code object.
 			PyObject* code = ((PyFunctionObject*)arg)->func_code;
-			m_Hash ^= (long)code; 
+			m_Hash ^= (long)code;
+			m_Hash += functionDefaults(arg);
 		}
 		else if (type == &PyMethod_Type)
 		{
 			PyObject* func = ((PyMethodObject*)arg)->im_func;
 			m_Hash ^= (long)func;
+			m_Hash += functionDefaults(func);
+		}
+		// A string or bytes of length one also converts to char.
+		else if ((PyUnicode_Check(arg) && PyUnicode_GetLength(arg) == 1)
+				|| (PyBytes_Check(arg) && PyBytes_Size(arg) == 1))
+		{
+			m_Hash ^= 0x5bd1e995;
+		}
+		// A proxy converts according to its interfaces.  A JProxy has its
+		// own, while a JImplements class shares them, but both are hashed.
+		else if (PyObject_TypeCheck(arg, PyJPProxy_Type))
+		{
+			JPProxy *proxy = ((PyJPProxy*) arg)->m_Proxy;
+			if (proxy != nullptr)
+			{
+				for (JPClass *itf : proxy->getInterfaces())
+					m_Hash = m_Hash * 31 + (long) itf;
+			}
 		}
 	}
 }
@@ -150,6 +201,46 @@ void JPNumberConversion::getInfo(JPClass *cls, JPConversionInfo &info)
 /**
  * Conversion for all user specified conversions.
  */
+// The instance check of a plain class, an abstract base class, or a typing
+// alias such as typing.Sequence is decided by the object's type.  Another
+// __instancecheck__, such as a runtime checkable typing.Protocol's, can look
+// at the object itself.
+static PyObject *getAttr(PyObject *obj, const char *name)
+{
+	if (obj == nullptr)
+		return nullptr;
+	return PyObject_GetAttrString(obj, name);
+}
+
+// An object of a built-in type without an instance dictionary gets its
+// attributes from its type, so even an instance check that reads the object
+// gives the same answer for every object of that type.
+static bool attributesFromType(PyObject *obj)
+{
+	PyTypeObject *type = Py_TYPE(obj);
+	return !(type->tp_flags & Py_TPFLAGS_HEAPTYPE) && type->tp_dictoffset == 0;
+}
+
+static bool instanceCheckReadsObject(PyObject *type)
+{
+	PyObject *meta = (PyObject*) Py_TYPE(type);
+	if (meta == (PyObject*) &PyType_Type)
+		return false;
+	JPPyObject check = JPPyObject::accept(getAttr(meta, "__instancecheck__"));
+	JPPyObject plain = JPPyObject::accept(getAttr((PyObject*) &PyType_Type, "__instancecheck__"));
+	JPPyObject abc = JPPyObject::accept(PyImport_ImportModule("abc"));
+	JPPyObject abcMeta = JPPyObject::accept(getAttr(abc.get(), "ABCMeta"));
+	JPPyObject abcCheck = JPPyObject::accept(getAttr(abcMeta.get(), "__instancecheck__"));
+	JPPyObject typing = JPPyObject::accept(PyImport_ImportModule("typing"));
+	JPPyObject alias = JPPyObject::accept(getAttr(typing.get(), "_BaseGenericAlias"));
+	JPPyObject aliasCheck = JPPyObject::accept(getAttr(alias.get(), "__instancecheck__"));
+	PyErr_Clear();
+	if (check.isNull())
+		return true;
+	PyObject *c = check.get();
+	return c != plain.get() && c != abcCheck.get() && c != aliasCheck.get();
+}
+
 class JPPythonConversion : public JPConversion
 {
 public:
@@ -170,8 +261,17 @@ public:
 		JPClass *retCls = PyJPValue_getJPClass(ret.get());
 		if (retCls != nullptr)
 		{
-			jvalue v = PyJPValue_getJValue(*match.frame, ret.get());
+			// Read it as an argument is read, so a returned array slice is
+			// copied.
+			JPMatch result(match.frame, ret.get());
+			jvalue v = result.getJValue();
 			JP_TRACE("Value", v.l);
+			// Primitive classes never consult user conversions, so the target
+			// is a reference type and the result must be one too.
+			if (retCls->isPrimitive())
+				JP_RAISE(PyExc_TypeError, "Conversion to a Java object must not return a Java primitive");
+			if (v.l != nullptr && !match.frame->IsInstanceOf(v.l, cls->getJavaClass()))
+				JP_RAISE(PyExc_TypeError, "Conversion returned an object of the wrong Java type");
 			v.l = match.frame->NewLocalRef(v.l);
 			return v;
 		}
@@ -180,6 +280,8 @@ public:
 		{
 			jvalue v = proxy->getProxy();
 			JP_TRACE("Proxy", v.l);
+			if (!match.frame->IsInstanceOf(v.l, cls->getJavaClass()))
+				JP_RAISE(PyExc_TypeError, "Conversion returned a proxy of the wrong Java type");
 			v.l = match.frame->NewLocalRef(v.l);
 			return v;
 		}
@@ -207,6 +309,7 @@ public:
 	JPMatch::Type matches(JPClass *cls, JPMatch &match) override
 	{
 		JP_TRACE_IN("JPAttributeConversion::matches");
+		match.contentDependent = true;
 		JPPyObject attr = JPPyObject::accept(PyObject_GetAttrString(match.object, attribute_.c_str()));
 		if (attr.isNull())
 			return JPMatch::_none;
@@ -245,6 +348,7 @@ public:
 	explicit JPNoneConversion(PyObject *type)
 	{
 		type_ = JPPyObject::use(type);
+		readsObject_ = instanceCheckReadsObject(type);
 	}
 
 	~JPNoneConversion() override
@@ -253,7 +357,12 @@ public:
 	JPMatch::Type matches(JPClass *cls, JPMatch &match) override
 	{
 		JP_TRACE_IN("JPTypeConversion::matches");
-		if (!PyObject_IsInstance(match.object, type_.get()))
+		if (readsObject_ && !attributesFromType(match.object))
+			match.contentDependent = true;
+		int ok = PyObject_IsInstance(match.object, type_.get());
+		if (ok < 0)
+			JP_RAISE_PYTHON();
+		if (!ok)
 			return JPMatch::_none;
 		match.closure = cls;
 		match.conversion = this;
@@ -274,6 +383,7 @@ public:
 
 private:
 	JPPyObject type_;
+	bool readsObject_;
 } ;
 
 class JPTypeConversion : public JPPythonConversion
@@ -284,6 +394,8 @@ public:
 	: JPPythonConversion(method), exact_(exact)
 	{
 		type_ = JPPyObject::use(type);
+		// exact= compares the type alone, which never reads the object.
+		readsObject_ = !exact && instanceCheckReadsObject(type);
 	}
 
 	~JPTypeConversion() override
@@ -292,8 +404,21 @@ public:
 	JPMatch::Type matches(JPClass *cls, JPMatch &match) override
 	{
 		JP_TRACE_IN("JPTypeConversion::matches");
-		if ((exact_ && ((PyObject*) Py_TYPE(match.object)) == type_.get())
-				|| PyObject_IsInstance(match.object, type_.get()))
+		if (readsObject_ && !attributesFromType(match.object))
+			match.contentDependent = true;
+		int ok;
+		if (exact_)
+		{
+			// Only the type itself, not subclasses or anything isinstance()
+			// would accept.
+			ok = ((PyObject*) Py_TYPE(match.object)) == type_.get();
+		} else
+		{
+			ok = PyObject_IsInstance(match.object, type_.get());
+			if (ok < 0)
+				JP_RAISE_PYTHON();
+		}
+		if (ok)
 		{
 			match.closure = cls;
 			match.conversion = this;
@@ -311,6 +436,7 @@ public:
 private:
 	JPPyObject type_;
 	bool exact_;
+	bool readsObject_;
 } ;
 
 void JPClassHints::addTypeConversion(PyObject *type, PyObject *method, bool exact)
@@ -407,7 +533,20 @@ public:
 		}
 
 		// Convert to a string
-		string str = JPPyString::asStringUTF8(match.object);
+		string str;
+		if (PyBytes_Check(match.object))
+		{
+			// Bytes are decoded as UTF-8.  Decode strictly so that invalid
+			// input raises rather than being silently cut short.
+			char *buffer = nullptr;
+			Py_ssize_t size = 0;
+			if (PyBytes_AsStringAndSize(match.object, &buffer, &size) == -1)
+				JP_RAISE_PYTHON();  // GCOVR_EXCL_LINE
+			JPPyObject decoded = JPPyObject::call(
+					PyUnicode_DecodeUTF8(buffer, size, nullptr));
+			str = JPPyString::asStringUTF8(decoded.get());
+		} else
+			str = JPPyString::asStringUTF8(match.object);
 
 		// Convert to new java string
 		jstring jstr = frame->fromStringUTF8(str);
@@ -504,6 +643,11 @@ public:
 		    (componentType == JPContext_global->_char || componentType == JPContext_global->_byte))
 			return match.type = JPMatch::_none;
 
+		// A sequence is matched by its first element.  Anything else,
+		// such as a numpy scalar, has no length and never matches.
+		if (PySequence_Check(match.object))
+			match.contentDependent = true;
+
 		// If is isn't a buffer we can skip
 		JPPyBuffer	buffer(match.object, PyBUF_ND | PyBUF_FORMAT);
 		if (!buffer.valid())
@@ -565,6 +709,8 @@ public:
 		JP_TRACE_IN("JPConversionSequence::matches");
 		if ( !PySequence_Check(match.object) || JPPyString::check(match.object))
 			return match.type = JPMatch::_none;
+		// Matched by its elements.
+		match.contentDependent = true;
 		auto *acls = dynamic_cast<JPArrayClass*>( cls);
 		JPClass *componentType = acls->getComponentType();
 		JPPySequence seq = JPPySequence::use(match.object);
@@ -788,8 +934,24 @@ public:
 	jvalue convert(JPMatch &match) override
 	{
 		jvalue res;
-		JPPyObjectVector args(match.object, nullptr);
 		auto *cls = (JPClass*) match.closure;
+		// Box with valueOf, as Java's autoboxing does (Boolean.TRUE/FALSE,
+		// Java's cached small integers), rather than the boxed constructors,
+		// which are deprecated for removal.
+		auto *boxed = dynamic_cast<JPBoxedType*>(cls);
+		if (boxed != nullptr)
+		{
+			JPMatch prim(match.frame, match.object);
+			boxed->getPrimitive()->findJavaConversion(prim);
+			// Implicit or better only, as the constructor overload resolution
+			// it replaces would accept: JObject(1.5, Integer) must still fail.
+			if (prim.type >= JPMatch::_implicit)
+			{
+				res.l = boxed->box(*match.frame, prim.convert());
+				return res;
+			}
+		}
+		JPPyObjectVector args(match.object, nullptr);
 		JPValue pobj = cls->newInstance(*match.frame, args);
 		res.l = pobj.getJavaObject();
 		return res;
@@ -1016,7 +1178,16 @@ public:
 	jvalue convert(JPMatch &match) override
 	{
 		auto *cls = (JPClass*) match.closure;
-		return cls->getValueFromObject(*match.frame, JPValue(match.getJPClass(), match.getJValue()));
+		JPJavaFrame &frame = *match.frame;
+		// A typed null such as JObject(None, JInt) matches by its class, but
+		// has nothing to unbox; throw as Java does.
+		if (match.getJValue().l == nullptr)
+		{
+			frame.ThrowNew(frame.FindClass("java/lang/NullPointerException"),
+					"Cannot unbox a null value");
+			frame.check();
+		}
+		return cls->getValueFromObject(frame, JPValue(match.getJPClass(), match.getJValue()));
 	}
 } _unboxConversion;
 

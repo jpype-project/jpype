@@ -65,8 +65,14 @@ static void dtor(PyObject *self)
 	auto jo = (jobject) PyCapsule_GetPointer(self, nullptr);
 	if (jo == nullptr)
 		return;
-	JPJavaFrame frame = JPJavaFrame::outer();
-	frame.DeleteGlobalRef(jo);
+	// As for any Java reference released by a destructor: don't attach a
+	// thread the user detached, and don't throw into the capsule's dealloc.
+	try
+	{
+		context->ReleaseGlobalRef(jo);
+	} catch (...)  // GCOVR_EXCL_LINE
+	{
+	}
 }
 
 static jobject getPackage(JPJavaFrame &frame, PyObject *self)
@@ -80,18 +86,37 @@ static jobject getPackage(JPJavaFrame &frame, PyObject *self)
 		return jo;
 	}
 
+	// The name is NULL with an exception set if __name__ was deleted or
+	// replaced by a non-string.
 	const char *name = PyModule_GetName(self);
+	if (name == nullptr)
+	{
+		PyErr_SetString(PyExc_AttributeError, "Java package has no valid __name__");
+		return nullptr;
+	}
 	// Attempt to load the object.
 	jo =	frame.getPackage(name);
 
 	// Found it, use it.
 	if (jo != nullptr)
 	{
+		// The capsule owns the global reference and the module dict owns
+		// the capsule, so dtor releases the reference with the capsule.
 		jo = frame.NewGlobalRef(jo);
-		capsule = PyCapsule_New(jo, nullptr, dtor);
-		PyDict_SetItemString(dict, "_jpackage", capsule); // no steal
-		//		Py_DECREF(capsule);
-		return jo;
+		PyObject *made = PyCapsule_New(jo, nullptr, dtor);
+		if (made == nullptr)
+		{
+			frame.DeleteGlobalRef(jo);
+			return nullptr;
+		}
+		JPPyObject owner = JPPyObject::call(made);
+		JPPyObject key = JPPyObject::call(PyUnicode_FromString("_jpackage"));
+		// If another thread stored a capsule first, use that one; ours is
+		// released with owner.
+		PyObject *stored = PyDict_SetDefault(dict, key.get(), owner.get()); // borrowed
+		if (stored == nullptr)
+			return nullptr;
+		return (jobject) PyCapsule_GetPointer(stored, nullptr);
 	}
 
 	// Otherwise, this is a bad package.
@@ -136,13 +161,23 @@ static PyObject *PyJPPackage_getattro(PyObject *self, PyObject *attr)
 	if (attrName.compare(0, 2, "__") == 0)
 		return PyObject_GenericGetAttr((PyObject*) self, attr);
 
+	// The package name, which is missing if __name__ was deleted or replaced.
+	PyObject *nameObj = PyModule_GetNameObject(self);
+	if (nameObj == nullptr)
+	{
+		PyErr_Clear();
+		PyErr_Format(PyExc_AttributeError, "Java package has no valid __name__ to look up '%U'", attr);
+		return nullptr;
+	}
+	JPPyObject name = JPPyObject::claim(nameObj);
+
 	// Check for JVM running first
 	JPContext* context = JPContext_global;
 	if (!context->isRunning())
 	{
 		PyErr_Format(PyExc_RuntimeError,
-				"Unable to import '%s.%U' without JVM",
-				PyModule_GetName(self), attr);
+				"Unable to import '%U.%U' without JVM",
+				name.get(), attr);
 		return nullptr;
 	}
 	JPJavaFrame frame = JPJavaFrame::outer();
@@ -175,15 +210,15 @@ static PyObject *PyJPPackage_getattro(PyObject *self, PyObject *attr)
 	}
 	if (obj == nullptr)
 	{
-		PyErr_Format(PyExc_AttributeError, "Java package '%s' has no attribute '%U'",
-				PyModule_GetName(self), attr);
+		PyErr_Format(PyExc_AttributeError, "Java package '%U' has no attribute '%U'",
+				name.get(), attr);
 		return nullptr;
 	} else if (frame.IsInstanceOf(obj, context->_java_lang_Class->getJavaClass()))
 		out = PyJPClass_create(frame, frame.findClass((jclass) obj));
 	else if (frame.IsInstanceOf(obj, context->_java_lang_String->getJavaClass()))
 	{
-		JPPyObject u = JPPyObject::call(PyUnicode_FromFormat("%s.%U",
-				PyModule_GetName(self), attr));
+		JPPyObject u = JPPyObject::call(PyUnicode_FromFormat("%U.%U",
+				name.get(), attr));
 		JPPyObject args = JPPyTuple_Pack(u.get());
 		out = JPPyObject::call(PyObject_Call((PyObject*) PyJPPackage_Type, args.get(), nullptr));
 	} else
@@ -226,14 +261,32 @@ static PyObject *PyJPPackage_str(PyObject *self, PyObject *args, PyObject *kwarg
 static PyObject *PyJPPackage_repr(PyObject *self, PyObject *args, PyObject *kwargs)
 {
 	JP_PY_TRY("PyJPPackage_repr");
-	return PyUnicode_FromFormat("<java package '%s'>", PyModule_GetName(self));
+	// As CPython shows a module with no valid name.
+	PyObject *name = PyModule_GetNameObject(self);
+	if (name == nullptr)
+	{
+		PyErr_Clear();
+		return PyUnicode_FromString("<java package '?'>");
+	}
+	PyObject *out = PyUnicode_FromFormat("<java package '%U'>", name);
+	Py_DECREF(name);
+	return out;
 	JP_PY_CATCH(nullptr);
 }
 
 static PyObject *PyJPPackage_call(PyObject *self, PyObject *args, PyObject *kwargs)
 {
 	JP_PY_TRY("PyJPPackage_call");
-	PyErr_Format(PyExc_TypeError, "Package `%s` is not callable.", PyModule_GetName(self));
+	PyObject *name = PyModule_GetNameObject(self);
+	if (name == nullptr)
+	{
+		PyErr_Clear();
+		PyErr_SetString(PyExc_TypeError, "Package is not callable.");
+		return nullptr;
+	}
+	PyErr_Format(PyExc_TypeError, "Package `%U` is not callable.", name);
+	Py_DECREF(name);
+	return nullptr;
 	JP_PY_CATCH(nullptr);
 }
 
@@ -282,6 +335,9 @@ static PyObject *PyJPPackage_dir(PyObject *self)
 static PyObject *PyJPPackage_cast(PyObject *self, PyObject *other)
 {
 	JP_PY_TRY("PyJPPackage_cast");
+	// This slot is also called for "value @ package" with the value first.
+	if (!PyObject_TypeCheck(self, PyJPPackage_Type))
+		Py_RETURN_NOTIMPLEMENTED;
 	PyObject *dict = PyModule_GetDict(self);
 	PyObject* matmul = PyDict_GetItemString(dict, "__matmul__");
 	if (matmul == nullptr)

@@ -121,6 +121,23 @@ static bool isNull(PyObject *self)
 	return PyJPValue_getJValue(frame, self).l == nullptr;
 }
 
+// Put a value in the jvalue member its primitive type reads.  Setting only
+// .j would leave the narrower members holding the high bytes on a
+// big-endian machine.
+static jvalue packLong(char typeCode, jlong value)
+{
+	jvalue out{};
+	switch (typeCode)
+	{
+		case 'Z': out.z = value != 0; break;
+		case 'B': out.b = (jbyte) value; break;
+		case 'S': out.s = (jshort) value; break;
+		case 'I': out.i = (jint) value; break;
+		default: out.j = value; break;
+	}
+	return out;
+}
+
 // tp_jvalue for the Long/Boolean family: reconstructs a jvalue from the
 // PyLong's own digits, boxing via a real JNI call only when this instance's
 // class is a boxed wrapper. The null-boxed singleton is special-cased first
@@ -128,17 +145,24 @@ static bool isNull(PyObject *self)
 static jvalue longJValue(JPJavaFrame& frame, PyObject* self)
 {
 	JPClass *cls = PyJPValue_getJPClass(self);
-	jvalue prim{};
-	prim.j = (jlong) PyLong_AsLongLong(self);
-	if (cls == nullptr || cls->isPrimitive())
+	jlong value = (jlong) PyLong_AsLongLong(self);
+	if (cls == nullptr)
+	{
+		jvalue prim{};
+		prim.j = value;
 		return prim;
+	}
+	if (cls->isPrimitive())
+		return packLong(static_cast<JPPrimitiveType*>(cls)->getTypeCode(), value);
 	if (self == PyJPClass_GetNullBoxed(Py_TYPE(self)))
 	{
 		jvalue null_{};
 		return null_;
 	}
+	auto *boxed = dynamic_cast<JPBoxedType*>(cls);
+	jvalue prim = packLong(boxed->getPrimitive()->getTypeCode(), value);
 	jvalue out{};
-	out.l = (dynamic_cast<JPBoxedType*>(cls))->box(frame, prim);
+	out.l = boxed->box(frame, prim);
 	return out;
 }
 
@@ -156,8 +180,9 @@ static PyObject *PyJPNumber_new(PyTypeObject *type, PyObject *args, PyObject *kw
 
 	JPJavaFrame frame = JPJavaFrame::outer();
 	jvalue val;
-	// One argument tries Java conversion first
-	if (PyTuple_Size(args) == 1)
+	// One argument tries Java conversion first.  Keyword arguments (such as
+	// base=) are left to int() or float() below, which also rejects others.
+	if (PyTuple_Size(args) == 1 && (kwargs == nullptr || PyDict_Size(kwargs) == 0))
 	{
 		PyObject *arg = PyTuple_GetItem(args, 0);
 		JPMatch match(&frame, arg);
@@ -177,7 +202,12 @@ static PyObject *PyJPNumber_new(PyTypeObject *type, PyObject *args, PyObject *kw
 		JPPyObject self = JPPyObject::call(PyLong_Type.tp_new(&PyLong_Type, args, kwargs));
 		JPMatch match(&frame, self.get());
 		cls->findJavaConversion(match);
-		match.type = JPMatch::_exact;
+		// An integer wraps as a Java cast does.  A number that isn't one (a
+		// float, Decimal, ...) was truncated by int() above, which raises for
+		// NaN and infinities, and must fit the type.
+		PyObject *arg = PyTuple_Size(args) == 1 ? PyTuple_GetItem(args, 0) : nullptr;
+		if (arg == nullptr || !PyNumber_Check(arg) || PyIndex_Check(arg))
+			match.type = JPMatch::_exact;
 		val = match.convert();
 		return cls->convertToPythonObject(frame, val, true).keep();
 	} else if (PyObject_IsSubclass((PyObject*) type, (PyObject*) & PyFloat_Type))
@@ -340,7 +370,7 @@ static Py_hash_t PyJPNumberLong_hash(PyObject *self)
 			return Py_TYPE(Py_None)->tp_hash(Py_None);
 	}
 	return PyLong_Type.tp_hash(self);
-	JP_PY_CATCH(0);
+	JP_PY_CATCH(-1);  // -1 is the hash error value
 }
 
 static Py_hash_t PyJPNumberFloat_hash(PyObject *self)
@@ -357,18 +387,25 @@ static Py_hash_t PyJPNumberFloat_hash(PyObject *self)
 			return Py_TYPE(Py_None)->tp_hash(Py_None);
 	}
 	return PyFloat_Type.tp_hash(self);
-	JP_PY_CATCH(0);
+	JP_PY_CATCH(-1);  // -1 is the hash error value
 }
 
 static PyObject *PyJPBoolean_new(PyTypeObject *type, PyObject *args, PyObject *kwargs)
 {
 	JP_PY_TRY("PyJPBoolean_new", type);
+	if (kwargs != nullptr && PyDict_Size(kwargs) > 0)
+	{
+		PyErr_Format(PyExc_TypeError, "%s() takes no keyword arguments", type->tp_name);
+		return nullptr;
+	}
 	if (PyTuple_Size(args) != 1)
 	{
 		PyErr_SetString(PyExc_TypeError, "Requires one argument");
 		return nullptr;
 	}
 	int i = PyObject_IsTrue(PyTuple_GetItem(args, 0));
+	if (i < 0)
+		return nullptr;  // __bool__ raised; nothing allocated yet
 	JPClass *cls = PyJPClass_getJPClass((PyObject*) type);
 	if (cls == nullptr)
 	{

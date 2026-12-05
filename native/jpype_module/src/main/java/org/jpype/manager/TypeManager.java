@@ -25,6 +25,7 @@ import java.lang.reflect.Member;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.lang.reflect.Proxy;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.nio.Buffer;
 import java.util.HashMap;
@@ -113,6 +114,21 @@ public class TypeManager
   }
 
   /**
+   * Checks whether a synthetic class name is that of a lambda class.
+   * <p>
+   * Lambda classes are named Outer$$Lambda$N/0x... up to JDK 20 and
+   * Outer$$Lambda/0x... from JDK 21, so only the common "$$Lambda" is
+   * matched. On Android, D8 desugars them into Outer$$ExternalSyntheticLambdaN.
+   *
+   * @param name is the class name.
+   * @return true if the name is that of a lambda class.
+   */
+  public static boolean isLambdaClassName(String name)
+  {
+    return name.contains("$$Lambda") || name.contains("$$ExternalSyntheticLambda");
+  }
+
+  /**
    * Find a wrapper for a class.
    * <p>
    * Creates one if needed. This a front end used by JPype.
@@ -128,9 +144,7 @@ public class TypeManager
       return 0;
 
     long out;
-    // Lambda classes are named Outer$$Lambda$N/0x... up to JDK 20 and
-    // Outer$$Lambda/0x... from JDK 21, so only match the common "$$Lambda".
-    if (cls.isSynthetic() && cls.getName().contains("$$Lambda")
+    if (cls.isSynthetic() && isLambdaClassName(cls.getName())
             && cls.getInterfaces().length > 0)
     {
       // If is it lambda, we need a special wrapper
@@ -542,14 +556,44 @@ public class TypeManager
       throw new RuntimeException("Class not loaded");
     if (desc.fields != null)
       return;
+    boolean done = false;
     try
     {
       createMembers(desc);
+      done = true;
     } catch (Exception ex)
     {
       ex.printStackTrace(System.out);
       throw ex;
+    } finally
+    {
+      // Reflecting on members can fail part way, for example with
+      // NoClassDefFoundError when a signature names a class that can't be
+      // loaded.  Discard what was built and clear desc.fields; otherwise the
+      // next use returns above with no members.
+      if (!done)
+        discardMembers(desc);
     }
+  }
+
+  private void discardMembers(ClassDescriptor desc)
+  {
+    // The destroyer only queues these for deletion at shutdown, so anything
+    // still pointing at them stays valid.  In any case nothing should: other
+    // classes only borrow this class's overloads after it populates
+    // successfully.
+    destroyer.add(desc.constructorDispatch);
+    destroyer.add(desc.constructors);
+    destroyer.add(desc.methodDispatch);
+    destroyer.add(desc.methods);
+    destroyer.add(desc.fields);
+    desc.constructorDispatch = 0;
+    desc.constructors = null;
+    desc.methodDispatch = null;
+    desc.methods = null;
+    desc.methodIndex = null;
+    desc.methodCounter = 0;
+    desc.fields = null;
   }
 
   private void createMembers(ClassDescriptor desc)
@@ -577,7 +621,9 @@ public class TypeManager
     // members declared earlier
     LinkedList<Field> fields = filterPublic(desc.cls.getDeclaredFields());
 
+    // Record each field as it is defined so a failure part way can discard it.
     long[] fieldPtr = new long[fields.size()];
+    desc.fields = fieldPtr;
     int i = 0;
     for (Field field : fields)
     {
@@ -588,7 +634,6 @@ public class TypeManager
               getClass(field.getType()).classPtr,
               field.getModifiers() & 0xffff);
     }
-    desc.fields = fieldPtr;
   }
 //</editor-fold>
 //<editor-fold desc="ctor" defaultstate="collapsed">
@@ -638,6 +683,9 @@ public class TypeManager
   {
     int n = overloads.size();
     long[] overloadPtrs = new long[overloads.size()];
+    // Record each constructor as it is defined so a failure part way can
+    // discard it.
+    desc.constructors = overloadPtrs;
     for (MethodResolution ov : overloads)
     {
       Constructor constructor = (Constructor) ov.executable;
@@ -697,6 +745,42 @@ public class TypeManager
     {
       desc.methodDispatch[i++] = this.createMethodDispatch(desc, name, methods);
     }
+  }
+
+  /**
+   * Find the method a proxy class method implements: java.lang.Object's for
+   * equals, hashCode and toString (as Proxy does), otherwise an interface
+   * method with the same name, parameters and return type.
+   *
+   * A proxy class declares one method for each distinct return type when its
+   * interfaces declare a method with different (covariant) return types. The
+   * return type selects which of them a call reaches, and that method chooses
+   * the Method its InvocationHandler receives.
+   */
+  static Method proxyTarget(Class<?> cls, Method method)
+  {
+    Method target = findPublicMethod(Object.class, method);
+    if (target != null)
+      return target;
+    for (Class<?> intf : cls.getInterfaces())
+    {
+      target = findPublicMethod(intf, method);
+      if (target != null)
+        return target;
+    }
+    return method;
+  }
+
+  private static Method findPublicMethod(Class<?> cls, Method method)
+  {
+    for (Method m : cls.getMethods())
+    {
+      if (m.getName().equals(method.getName())
+              && m.getReturnType() == method.getReturnType()
+              && Arrays.equals(m.getParameterTypes(), method.getParameterTypes()))
+        return m;
+    }
+    return null;
   }
 
   private long createMethodDispatch(
@@ -786,13 +870,22 @@ public class TypeManager
         modifiers |= ModifierCode.BEAN_MUTATOR.value;
       if (isBeanAccessor(method))
         modifiers |= ModifierCode.BEAN_ACCESSOR.value;
-      if (isCallerSensitive(method))
+      // A method generated on a proxy class is called through the id of
+      // the method it implements; ART rejects JNI calls through the ids of
+      // proxy methods.
+      Method target = method;
+      if (Proxy.isProxyClass(desc.cls))
+      {
+        target = proxyTarget(desc.cls, method);
+        modifiers |= ModifierCode.PROXY.value;
+      }
+      if (isCallerSensitive(target))
         modifiers |= ModifierCode.CALLER_SENSITIVE.value;
 
       ov.ptr = typeFactory.defineMethod(context,
               desc.classPtr,
               method.toString(),
-              method,
+              target,
               precedencePtrs,
               modifiers);
       overloadPtrs[--n] = ov.ptr;
@@ -843,18 +936,28 @@ public class TypeManager
       }
     } else
     {
-      // JDK prior versions prior to 9 do not annotate methods that
-      // require special handling, thus we will just blanket those
-      // classes known to have issues.
-      Class<?> cls = method.getDeclaringClass();
-      if (cls.equals(java.lang.Class.class)
-              || cls.equals(java.lang.ClassLoader.class)
-              || cls.equals(java.sql.DriverManager.class))
-      {
-        return true;
-      }
+      return isCallerSensitiveFallback(method);
     }
     return false;
+  }
+
+  /**
+   * Checks whether a method needs its caller where the CallerSensitive
+   * annotation is not available (Android).
+   * <p>
+   * There a Java frame does not help: the caller seen through Method.invoke
+   * is a boot class. Only Class.forName(String) needs the caller, and
+   * Reflector0 loads it with JPype's loader. Everything else is called
+   * directly.
+   *
+   * @param method is the method to be probed.
+   * @return true if the method must go through Reflector0.
+   */
+  public static boolean isCallerSensitiveFallback(Method method)
+  {
+    return method.getDeclaringClass() == Class.class
+            && method.getName().equals("forName")
+            && method.getParameterCount() == 1;
   }
 
 //</editor-fold>
@@ -891,10 +994,16 @@ public class TypeManager
    */
   public static LinkedList<Method> filterOverridden(Class<?> cls, Method[] methods)
   {
+    HashMap<String, List<Method>> byName = new HashMap<>();
+    for (Method m : cls.getMethods())
+    {
+      byName.computeIfAbsent(m.getName(), k -> new ArrayList<>()).add(m);
+    }
     LinkedList<Method> out = new LinkedList<>();
     for (Method method : methods)
     {
-      if (!Modifier.isPublic(method.getModifiers()) || isOverridden(cls, method))
+      if (!Modifier.isPublic(method.getModifiers())
+              || isOverridden(cls, method, byName.get(method.getName())))
         continue;
       out.add(method);
     }
@@ -912,13 +1021,44 @@ public class TypeManager
    */
   public static boolean isOverridden(Class<?> cls, Method method)
   {
+    return isOverridden(cls, method, Arrays.asList(cls.getMethods()));
+  }
+
+  static boolean isOverridden(Class<?> cls, Method method, List<Method> sameName)
+  {
     try
     {
-      return !method.equals(cls.getMethod(method.getName(), method.getParameterTypes()));
+      Method chosen = cls.getMethod(method.getName(), method.getParameterTypes());
+      return !method.equals(narrowestReturn(chosen, sameName));
     } catch (NoSuchMethodException | SecurityException ex)
     {
       return false;
     }
+  }
+
+  /**
+   * A class can declare several public methods with the same name and
+   * parameters but different return types, such as a proxy whose interfaces
+   * declare a method with covariant return types, or a covariant override
+   * and its bridge. Of these, choose the one with the most specific return
+   * type, as Java does. HotSpot's Class.getMethod makes this choice, but not
+   * every JVM's does (Android's runtime can return another). Methods
+   * declared by other classes are left to Class.getMethod.
+   */
+  static Method narrowestReturn(Method chosen, List<Method> candidates)
+  {
+    if (candidates == null)
+      return chosen;
+    for (Method m : candidates)
+    {
+      if (m.getDeclaringClass() == chosen.getDeclaringClass()
+              && m.getName().equals(chosen.getName())
+              && m.getReturnType() != chosen.getReturnType()
+              && chosen.getReturnType().isAssignableFrom(m.getReturnType())
+              && Arrays.equals(m.getParameterTypes(), chosen.getParameterTypes()))
+        chosen = m;
+    }
+    return chosen;
   }
 
   /**

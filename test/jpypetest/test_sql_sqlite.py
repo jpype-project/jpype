@@ -805,6 +805,14 @@ class CursorTestCase(common.JPypeTestCase):
                 cu.execute("insert into booze(name,price) values(?,?)", mygen(['Budweiser', 2, 'no']))
             with self.assertRaises(dbapi2.InterfaceError):
                 cu.execute("insert into booze(name,price) values(?,?)", object())
+            # No parameters for a statement with markers (#1646).
+            for empty in ((), [], None, mygen([])):
+                with self.assertRaises(dbapi2.ProgrammingError):
+                    cu.execute("insert into booze(name,price) values(?,?)", empty)
+            with self.assertRaises(dbapi2.ProgrammingError):
+                cu.executemany("insert into booze(name,price) values(?,?)", [()])
+            cu.execute("select count(*) from booze where name = 'Pabst Blue Robot'", ())
+            self.assertEqual(cu.fetchall()[0][0], 1)
 
 
 @common.unittest.skipUnless(zlib, "requires zlib")

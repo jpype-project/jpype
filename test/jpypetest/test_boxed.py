@@ -37,6 +37,21 @@ class BoxedTestCase(common.JPypeTestCase):
         self.Number = jpype.JClass('java.lang.Number')
         self.Comparable = jpype.JClass('java.lang.Comparable')
 
+    def testUnboxNull(self):
+        # A typed null of a boxed type has nothing to unbox; Java throws
+        # NullPointerException (#1692).
+        NPE = java.lang.NullPointerException
+        for t in (JBoolean, JByte, JChar, JShort, JInt, JLong, JFloat, JDouble):
+            with self.subTest(type=t.__name__):
+                a = JArray(t)(1)
+                with self.assertRaises(NPE):
+                    a[0] = JObject(None, t)
+        with self.assertRaises(NPE):
+            java.lang.Math.abs(JObject(None, JInt))
+        Fixture = JClass("jpype.common.Fixture")
+        with self.assertRaises(NPE):
+            Fixture.static_int_field = JObject(None, JInt)
+
     def testShort(self):
         c1 = 12345
         # Check passed from and passed to
@@ -498,3 +513,105 @@ class BoxedTestCase(common.JPypeTestCase):
         self.assertIsInstance(java.lang.Long(1), java.lang.Number)
         self.assertIsInstance(java.lang.Float(1), java.lang.Number)
         self.assertIsInstance(java.lang.Double(1), java.lang.Number)
+
+
+class HashErrorTestCase(common.JPypeTestCase):
+
+    def testHashError(self):
+        # A Java hashCode() that throws used to be reported as a
+        # SystemError (hash returned 0 with an exception set).
+        bad = JClass("jpype.common.BadHash")()
+        with self.assertRaises(JClass("java.lang.IllegalStateException")):
+            hash(bad)
+        d = {}
+        with self.assertRaises(JClass("java.lang.IllegalStateException")):
+            d[bad] = 1
+
+    def testNullBoxedHash(self):
+        for cls in ("java.lang.Integer", "java.lang.Double", "java.lang.Boolean"):
+            self.assertEqual(hash(JObject(None, JClass(cls))), hash(None))
+
+
+class BoxedIdentityTestCase(common.JPypeTestCase):
+    # Boxing goes through valueOf, as Java's autoboxing does, so values that
+    # Java caches keep their identity when they pass through Python.
+
+    def identitySet(self, *items):
+        s = java.util.Collections.newSetFromMap(java.util.IdentityHashMap())
+        for item in items:
+            s.add(item)
+        return s
+
+    def testBooleanSingletons(self):
+        s = self.identitySet(java.lang.Boolean.TRUE, java.lang.Boolean.FALSE)
+        self.assertTrue(s.contains(java.lang.Boolean.TRUE))
+        self.assertTrue(s.contains(java.lang.Boolean.FALSE))
+        self.assertTrue(s.contains(JObject(True, java.lang.Boolean)))
+        self.assertEqual(s.size(), 2)
+
+    def testCachedIntegers(self):
+        for cls in (java.lang.Integer, java.lang.Long, java.lang.Short, java.lang.Byte):
+            s = self.identitySet(cls.valueOf(7))
+            self.assertTrue(s.contains(cls.valueOf(7)), cls)
+
+    def testCachedCharacter(self):
+        s = self.identitySet(java.lang.Character.valueOf("a"))
+        self.assertTrue(s.contains(java.lang.Character.valueOf("a")))
+
+    def testPythonBoolToObject(self):
+        # Python True passed where Java expects an Object becomes the
+        # Boolean.TRUE singleton, as Java's autoboxing gives.
+        lst = java.util.ArrayList()
+        lst.add(True)
+        lst.add(False)
+        s = self.identitySet(java.lang.Boolean.TRUE, java.lang.Boolean.FALSE)
+        self.assertTrue(s.containsAll(lst))
+
+    def testValuesThroughBoxing(self):
+        # Each boxed type gets its value back.  (The jvalue member it is
+        # stored in only matters on a big-endian machine.)
+        lst = java.util.ArrayList()
+        for cls, value in ((java.lang.Byte, -5), (java.lang.Short, -300),
+                           (java.lang.Integer, -70000), (java.lang.Long, -2**40),
+                           (java.lang.Boolean, True), (java.lang.Boolean, False)):
+            lst.add(JObject(value, cls))
+            self.assertEqual(lst.get(lst.size() - 1), value, cls)
+
+    def testPythonIntToObject(self):
+        # Small Python and numpy ints passed as an Object get Java's cached
+        # objects, as autoboxing gives.
+        lst = java.util.ArrayList()
+        lst.add(5)
+        try:
+            import numpy
+            lst.add(numpy.int32(5))
+            lst.add(numpy.int64(5))
+        except ImportError:
+            pass
+        s = self.identitySet(java.lang.Long.valueOf(5), java.lang.Integer.valueOf(5))
+        self.assertTrue(s.containsAll(lst))
+
+    def testExplicitCastStillChecked(self):
+        # Boxing through valueOf must not accept more than the constructors
+        # did: a float is not an Integer.
+        for cls in (java.lang.Integer, java.lang.Long, java.lang.Short, java.lang.Byte):
+            with self.assertRaises(TypeError, msg=cls):
+                JObject(1.5, cls)
+        self.assertEqual(JObject(7, java.lang.Integer), 7)
+        self.assertEqual(JObject(True, java.lang.Boolean), True)
+
+    def testProxyReturnsBooleanSingleton(self):
+        # A Python callable returning True for an Object result gave a new
+        # Boolean, which failed identity checks such as Clojure's true?.
+        @jpype.JImplements("java.util.function.Supplier")
+        class Supply:
+            @jpype.JOverride
+            def get(self):
+                return True
+        # Collect on the Java side: passing each value back through Python
+        # would rebox it and hide what the proxy returned.
+        result = java.util.stream.Stream.generate(Supply()).limit(1).collect(
+            java.util.stream.Collectors.toList())
+        self.assertEqual(result.size(), 1)
+        s = self.identitySet(java.lang.Boolean.TRUE)
+        self.assertTrue(s.containsAll(result))

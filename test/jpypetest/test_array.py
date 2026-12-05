@@ -19,6 +19,7 @@ import sys
 import _jpype
 import jpype
 from jpype.types import *
+from jpype import JProxy
 from jpype import JPackage, java
 import common
 try:
@@ -42,6 +43,41 @@ class ArrayTestCase(common.JPypeTestCase):
         _jpype.fault("PyJPModule_getContext")
         with self.assertRaisesRegex(SystemError, "fault"):
             JArray(JInt)(5)
+
+    @common.unittest.skipIf(sys.version_info < (3, 12),
+                            "PyErr_CheckSignals() runs scheduled collections from 3.12")
+    def testInitErrorWithCollectionScheduled(self):
+        # A collection scheduled just before __len__ fails must not run
+        # while its error is pending, or CPython reports a SystemError from
+        # the gc callbacks and the error is lost (#1650).
+        import gc
+        unraisable = []
+        old_hook = sys.unraisablehook
+        old_threshold = gc.get_threshold()
+
+        class badlist(list):
+            def __len__(self):
+                gc.set_threshold(1)
+                x = [[], [], [], []]
+                return -1
+        collected = []
+
+        def record(phase, info):
+            if phase == "start":
+                collected.append(1)
+        gc.collect()
+        sys.unraisablehook = unraisable.append
+        gc.callbacks.append(record)
+        try:
+            with self.assertRaisesRegex(ValueError, "should return >= 0"):
+                JArray(JInt)(badlist([1]))
+        finally:
+            gc.callbacks.remove(record)
+            gc.set_threshold(*old_threshold)
+            sys.unraisablehook = old_hook
+        self.assertEqual(unraisable, [])
+        if not collected:
+            self.skipTest("no collection ran, so nothing was tested")
 
     def testJPArray_initExc(self):
         with self.assertRaises(TypeError):
@@ -343,6 +379,34 @@ class ArrayTestCase(common.JPypeTestCase):
         with self.assertRaises(ValueError):
             a[1:3] = b[1:4]
 
+    def testTemporarySequenceItems(self):
+        # Items made on demand by __getitem__ are only owned by the call
+        # that fetched them; they must stay alive while converted (#1693).
+        # Without that, the item is freed first, and reading it fails or
+        # crashes.
+        class Index:
+            def __init__(self, v):
+                self.v = v
+
+            def __index__(self):
+                return self.v
+
+        class Seq:
+            def __len__(self):
+                return 3
+
+            def __getitem__(self, i):
+                if i >= 3:
+                    raise IndexError
+                return Index(10 + i)
+
+        for t in (JByte, JShort, JInt, JLong):
+            with self.subTest(type=t.__name__):
+                a = JArray(t)(3)
+                a[:] = Seq()
+                self.assertEqual(list(a), [10, 11, 12])
+                self.assertEqual(list(JArray(t)(Seq())), [10, 11, 12])
+
     def testJArrayConstructFromSlice(self):
         # Test that constructing a new JArray from a sliced JArray
         # correctly creates an array with the slice length, not the full array length
@@ -469,6 +533,130 @@ class ArrayTestCase(common.JPypeTestCase):
         ja = JArray.of(a, dtype=jtype)
         self.assertIsInstance(ja, JArray(jtype))
         self.assertTrue(np.all(a.astype(dtype) == ja))
+
+    def testArrayOfShapelessBufferObjectType(self):
+        # A buffer without a shape attribute, given a non-primitive type,
+        # converts as a 1-D sequence instead of raising AttributeError.
+        import array
+        Integer = JClass("java.lang.Integer")
+        for src in (bytearray(b"\x01\x02\x03"), array.array("b", [1, 2, 3]),
+                    b"\x01\x02\x03"):
+            with self.subTest(src=type(src).__name__):
+                arr = JArray.of(src, Integer)
+                self.assertIsInstance(arr, JArray(Integer))
+                self.assertEqual(list(arr), [1, 2, 3])
+
+    def testArrayOfMultiDimMemoryviewObjectType(self):
+        # The dimensions come from the buffer; a memoryview can't be walked
+        # as a nested sequence, but its buffer can.
+        Integer = JClass("java.lang.Integer")
+        src = memoryview(bytearray(range(6))).cast("B", (2, 3))
+        arr = JArray.of(src, Integer)
+        self.assertIsInstance(arr, JArray(Integer, 2))
+        self.assertEqual([list(row) for row in arr], [[0, 1, 2], [3, 4, 5]])
+
+    def testArrayOfNonSequenceExporterObjectType(self):
+        # An exporter that is not a sequence at all.
+        import pickle
+        src = pickle.PickleBuffer(memoryview(bytearray(b"\x01\x02\x03\x04")).cast("B", (2, 2)))
+        arr = JArray.of(src, JClass("java.lang.Integer"))
+        self.assertEqual([list(row) for row in arr], [[1, 2], [3, 4]])
+
+    def testArrayOfBufferItemsBoxedAsPythonValues(self):
+        # Items read from the buffer are Python values, boxed as such.
+        self.assertEqual(type(JArray.of(bytearray(b"\x01"), JObject)[0]).__name__,
+                         "java.lang.Long")
+
+    def testArrayOfCtypesObjectType(self):
+        # ctypes exports formats memoryview can't unpack ('<i'); the array is
+        # iterated instead.
+        import ctypes
+        src = ((ctypes.c_int * 2) * 2)((1, 2), (3, 4))
+        arr = JArray.of(src, JClass("java.lang.Integer"))
+        self.assertEqual([list(row) for row in arr], [[1, 2], [3, 4]])
+
+    @common.requireNumpy
+    def testArrayOfUnpackableNonSequenceObjectType(self):
+        # A non-sequence whose format memoryview can't unpack reports why.
+        import pickle
+        src = pickle.PickleBuffer(np.arange(3, dtype=">i4"))
+        with self.assertRaisesRegex(NotImplementedError, "format"):
+            JArray.of(src, JClass("java.lang.Integer"))
+
+    @common.unittest.skipIf(sys.version_info < (3, 12), "__buffer__ needs Python 3.12")
+    def testArrayOfShapeAttributeObjectType(self):
+        # A source with a shape is converted by its shape and its items, as
+        # before, even when the buffer it exports is laid out differently.
+        class Grid:
+            shape = (2, 3)
+
+            def __init__(self):
+                self.data = bytearray(range(6))
+
+            def __len__(self):
+                return 2
+
+            def __getitem__(self, i):
+                if not 0 <= i < 2:
+                    raise IndexError(i)
+                return list(self.data[3 * i:3 * i + 3])
+
+            def __buffer__(self, flags):
+                return memoryview(self.data)
+
+        arr = JArray.of(Grid(), JClass("java.lang.Integer"))
+        self.assertEqual([list(row) for row in arr], [[0, 1, 2], [3, 4, 5]])
+
+    def testArrayOfScalarBufferObjectType(self):
+        src = memoryview(b"\x05").cast("B", ())
+        with self.assertRaisesRegex(TypeError, "0-dimensional"):
+            JArray.of(src, JClass("java.lang.Integer"))
+
+    @common.requireNumpy
+    def testArrayOfNumpyObjectTypeKeepsWidth(self):
+        # Items of a numpy array keep their numpy type, so JObject boxes them
+        # by width, in any layout or byte order.
+        for dt, boxed in (("i1", "java.lang.Byte"), ("i4", "java.lang.Integer"),
+                          (">i4", "java.lang.Integer"), ("f4", "java.lang.Float"),
+                          ("f8", "java.lang.Double")):
+            for src in (np.arange(4, dtype=dt), np.arange(4, dtype=dt).reshape(2, 2).T):
+                with self.subTest(dtype=dt, ndim=src.ndim):
+                    arr = JArray.of(src, JObject)
+                    first = arr[0] if src.ndim == 1 else arr[0][0]
+                    self.assertEqual(type(first).__name__, boxed)
+
+    @common.unittest.skipIf(sys.version_info < (3, 12), "__buffer__ needs Python 3.12")
+    def testArrayOfAfterRefusedBufferRequest(self):
+        # JArray.of asks for the most general buffer first; an exporter that
+        # refuses it must still be asked for the simpler ones.
+        import inspect
+
+        class NoIndirect:
+            def __init__(self):
+                self.data = bytearray(b"\x01\x00\x00\x00\x02\x00\x00\x00")
+
+            def __buffer__(self, flags):
+                if flags & inspect.BufferFlags.INDIRECT == inspect.BufferFlags.INDIRECT:
+                    raise BufferError("indirect buffers not supported")
+                return memoryview(self.data).cast("i")
+
+        self.assertEqual(list(JArray.of(NoIndirect())), [1, 2])
+
+    def testArrayOfReportsWhyBufferWasRefused(self):
+        m = memoryview(b"abc")
+        m.release()
+        with self.assertRaises(TypeError) as cm:
+            JArray.of(m)
+        self.assertIsInstance(cm.exception.__cause__, ValueError)
+
+    @common.unittest.skipIf(sys.version_info < (3, 12), "__buffer__ needs Python 3.12")
+    def testArrayOfInterruptedBufferRequest(self):
+        class Interrupted:
+            def __buffer__(self, flags):
+                raise KeyboardInterrupt
+
+        with self.assertRaises(KeyboardInterrupt):
+            JArray.of(Interrupted())
 
     @common.requireNumpy
     def testArrayOfBoolean(self):
@@ -726,3 +914,173 @@ class ArrayTestCase(common.JPypeTestCase):
         np_array = np.array([[True, False], [False, True]])
         bool_2d = JArray(JBoolean, dims=2)(np_array)
         np.testing.assert_array_equal(np_array, bool_2d)
+
+
+class ArraySliceToJavaTestCase(common.JPypeTestCase):
+    """A slice of a Java array is a view in Python.  Passed to Java it
+    becomes a copy of the slice, not the whole array (#1643)."""
+
+    def setUp(self):
+        common.JPypeTestCase.setUp(self)
+        self.Arrays = JClass("java.util.Arrays")
+        self.ja = JArray(JInt)([1, 2, 3, 4, 5, 6])
+
+    def testPrimitiveSlices(self):
+        for key, expected in ((slice(1, 3), "[2, 3]"),
+                              (slice(None, None, 2), "[1, 3, 5]"),
+                              (slice(None, None, -2), "[6, 4, 2]"),
+                              (slice(4, 1), "[]")):
+            with self.subTest(slice=key):
+                self.assertEqual(self.Arrays.toString(self.ja[key]), expected)
+
+    def testObjectSlice(self):
+        ja = JArray(JString)(["a", "b", "c", "d"])
+        self.assertEqual(self.Arrays.toString(ja[1:3]), "[b, c]")
+
+    def testMultiDimensionalSlice(self):
+        ja = JArray(JInt, 2)([[1, 2], [3, 4], [5, 6]])
+        self.assertEqual(self.Arrays.deepToString(ja[1:]), "[[3, 4], [5, 6]]")
+
+    def testObjectParameter(self):
+        lst = JClass("java.util.ArrayList")()
+        lst.add(self.ja[1:3])
+        self.assertEqual(self.Arrays.toString(lst.get(0)), "[2, 3]")
+
+    def testField(self):
+        Fixture = JClass("jpype.common.Fixture")
+        Fixture.static_object_field = self.ja[1:3]
+        self.assertEqual(self.Arrays.toString(Fixture.static_object_field), "[2, 3]")
+
+    def testVarArgs(self):
+        ja = JArray(JString)(["a", "b", "c", "d"])
+        self.assertEqual(list(self.Arrays.asList(ja[1:3])), ["b", "c"])
+
+    def testClone(self):
+        self.assertEqual(list(self.ja[1:3].clone()), [2, 3])
+
+    def testJavaGetsCopy(self):
+        # Java writes to its copy; the original is unchanged.  Writes
+        # through the view itself still reach the original.
+        view = self.ja[1:3]
+        self.Arrays.fill(view, 0)
+        self.assertEqual(list(self.ja), [1, 2, 3, 4, 5, 6])
+        view[0] = 9
+        self.assertEqual(list(self.ja), [1, 9, 3, 4, 5, 6])
+
+    def testWholeArrayNotCopied(self):
+        # Only slices are copied; a full array is passed as itself.
+        self.Arrays.fill(self.ja, 7)
+        self.assertEqual(list(self.ja), [7] * 6)
+
+    def testSteppedObjectSlice(self):
+        ja = JArray(JString)(["a", "b", "c", "d"])
+        self.assertEqual(self.Arrays.toString(ja[::2]), "[a, c]")
+        self.assertEqual(self.Arrays.toString(ja[::-2]), "[d, b]")
+
+    def testSliceOfSlice(self):
+        self.assertEqual(self.Arrays.toString(self.ja[1:5][1:3]), "[3, 4]")
+        self.assertEqual(self.Arrays.toString(self.ja[::2][1:]), "[3, 5]")
+
+    def testStoredInArray(self):
+        ja2 = JArray(JInt, 2)(2)
+        ja2[0] = self.ja[1:3]
+        ja2[1] = self.ja[::3]
+        self.assertEqual(self.Arrays.deepToString(ja2), "[[2, 3], [1, 4]]")
+        built = JArray(JInt, 2)([self.ja[:2], self.ja[4:]])
+        self.assertEqual(self.Arrays.deepToString(built), "[[1, 2], [5, 6]]")
+
+    def testReturnedFromProxy(self):
+        supplier = JProxy("java.util.function.Supplier",
+                          dict={"get": lambda: self.ja[1:3]})
+        Stream = JClass("java.util.stream.Stream")
+        value = Stream.generate(supplier).findFirst().get()
+        self.assertEqual(self.Arrays.toString(value), "[2, 3]")
+
+    def testConversionReturnsSlice(self):
+        class Holder:
+            def __init__(self, array):
+                self.array = array
+
+        @jpype.JConversion(JArray(JInt), instanceof=Holder)
+        def _toInts(jcls, obj):
+            return obj.array[1:3]
+
+        self.assertEqual(self.Arrays.toString(Holder(self.ja)), "[2, 3]")
+
+    def testReceiver(self):
+        # A method called on a slice is called on the array it views, as
+        # in earlier releases; the slice is not copied for it.
+        view = self.ja[1:3]
+        self.assertEqual(view.hashCode(), self.ja.hashCode())
+        self.assertTrue(view.equals(self.ja))
+
+
+class ArrayBoundsTestCase(common.JPypeTestCase):
+
+    def testSliceOf2dBuffer(self):
+        # The buffer of a slice of a 2-D array was read one slice-start too
+        # far along, giving shifted values and reading past the copy.
+        a = JArray(JInt, 2)([[1, 2], [3, 4], [5, 6], [7, 8]])
+        self.assertEqual(memoryview(a[1:]).cast("B").cast("i").tolist(),
+                         [3, 4, 5, 6, 7, 8])
+        self.assertEqual(memoryview(a[2:3]).cast("B").cast("i").tolist(),
+                         [5, 6])
+        self.assertEqual(memoryview(a[::2]).cast("B").cast("i").tolist(),
+                         [1, 2, 5, 6])
+
+    @common.requireNumpy
+    def testSliceOf2dNumpy(self):
+        a = JArray(JDouble, 2)([[1, 2], [3, 4], [5, 6]])
+        self.assertEqual(np.asarray(a[1:]).tolist(), [[3, 4], [5, 6]])
+        self.assertEqual(np.asarray(a[-1:]).tolist(), [[5, 6]])
+
+    def testIndexBeyondInt(self):
+        # A Python index that doesn't fit a Java int used to wrap around.
+        a = JArray(JInt)([10, 20, 30])
+        for i in (2**32, 2**32 + 1, -2**32, 2**31, -2**31 - 1):
+            with self.assertRaises(IndexError):
+                a[i]
+            with self.assertRaises(IndexError):
+                a[i] = 99
+        self.assertEqual(list(a), [10, 20, 30])
+        o = JArray(JObject)([1, 2])
+        with self.assertRaises(IndexError):
+            o[2**32]
+
+    def testSizeBeyondInt(self):
+        # String[2**32 + 3] used to make an array of length 3.
+        String = JClass("java.lang.String")
+        for n in (2**32 + 3, 2**31, 2**70):
+            with self.assertRaises(ValueError):
+                String[n]
+            with self.assertRaises(ValueError):
+                String[n, 2]
+        self.assertEqual(len(String[3]), 3)
+        self.assertEqual(len(String[2, 3]), 2)
+
+    def testHugeSliceStep(self):
+        # A step beyond a Java int wrapped around; 2**32 became 0 and
+        # divided by zero.
+        a = JArray(JInt)([10, 20, 30])
+        self.assertEqual(list(a[::2**32]), [10])
+        self.assertEqual(list(a[::2**32 + 1]), [10])
+        self.assertEqual(list(a[::-(2**32 + 1)]), [30])
+        self.assertEqual(list(a[::2**31]), [10])
+        self.assertEqual(list(a[::-2**31]), [30])
+        self.assertEqual(list(a[::2**63 - 1]), [10])
+        a[::2**32] = [9]
+        self.assertEqual(list(a), [9, 20, 30])
+
+    def testHugeNegativeSize(self):
+        String = JClass("java.lang.String")
+        with self.assertRaises(ValueError):
+            String[-2**32 + 3]
+
+    @common.requireNumpy
+    def testBufferShapeBeyondInt(self):
+        # A numpy dimension beyond a Java int was truncated; a broadcast
+        # array then wrote billions of elements into a short Java array.
+        with self.assertRaises(ValueError):
+            JArray.of(np.broadcast_to(np.int32(7), (2**32 + 2,)))
+        with self.assertRaises(ValueError):
+            JArray.of(np.zeros((2**32 + 1, 0), np.int32))

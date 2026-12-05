@@ -54,7 +54,7 @@ void convertJavaToPython(jthrowable th)
 	// This is condition is only hit if something fails during the initial boot
 	if (context->getJavaContext() == nullptr || context->m_Context_GetExcClassID == nullptr)
 	{
-		PyErr_SetString(PyExc_SystemError, frame.toString(th).c_str());
+		PyErr_SetString(PyExc_SystemError, frame.describeThrowable(th).c_str());
 		return;
 	}
 	// GCOVR_EXCL_STOP
@@ -69,7 +69,7 @@ void convertJavaToPython(jthrowable th)
 	// GCOVR_EXCL_START
 	if (!context->isRunning())
 	{
-		PyErr_SetString(PyExc_RuntimeError, frame.toString((jobject) th).c_str());
+		PyErr_SetString(PyExc_RuntimeError, frame.describeThrowable(th).c_str());
 		return;
 	}
 	// GCOVR_EXCL_STOP
@@ -84,7 +84,7 @@ void convertJavaToPython(jthrowable th)
 	if (cls == nullptr)
 	{
 		// Nope, no class found
-		PyErr_SetString(PyExc_RuntimeError, frame.toString(th).c_str());
+		PyErr_SetString(PyExc_RuntimeError, frame.describeThrowable(th).c_str());
 		return;
 	}
 	// GCOVR_EXCL_STOP
@@ -98,7 +98,7 @@ void convertJavaToPython(jthrowable th)
 	// conversion in some extraordinary way.
 	if (pyvalue.isNull())
 	{
-		PyErr_SetString(PyExc_RuntimeError, frame.toString(th).c_str());
+		PyErr_SetString(PyExc_RuntimeError, frame.describeThrowable(th).c_str());
 		return;
 	}
 	// GCOVR_EXCL_STOP
@@ -156,7 +156,14 @@ void convertPythonToJava(const char* mesg)
 		if (PyJPValue_getJPClass(eframe.m_ExceptionValue.get()) != nullptr)
 		{
 			th = (jthrowable) PyJPValue_getJValue(frame, eframe.m_ExceptionValue.get()).l;
-			JP_TRACE("Throwing Java", frame.toString(th));
+			if (th == nullptr)
+			{
+				// "throw null" is a NullPointerException in Java too.
+				frame.ThrowNew(frame.FindClass("java/lang/NullPointerException"),
+						"Cannot throw a null exception");
+				return;
+			}
+			JP_TRACE("Throwing Java", frame.describeThrowable(th));
 			frame.Throw(th);
 			return;
 		}
@@ -253,9 +260,12 @@ void JPJavaError::toPython()
 	JP_TRACE_IN("JPJavaError::toPython");
 	try
 	{
-		if (PyErr_CheckSignals() != 0)
-			return;
+		// An error that is already set wins.  PyErr_CheckSignals() must not
+		// be called with one set: it runs signal handlers and, since Python
+		// 3.12, any garbage collection that is scheduled.
 		if (PyErr_Occurred())
+			return;
+		if (PyErr_CheckSignals() != 0)
 			return;
 		convertJavaToPython(getThrowable());
 	} catch (...) // GCOVR_EXCL_LINE
@@ -289,10 +299,15 @@ void JPPythonError::toPython()
 	JP_TRACE_IN("JPPythonError::toPython");
 	try
 	{
-		if (PyErr_CheckSignals() != 0)
-			return;
+		// An error that is already set wins.  PyErr_CheckSignals() must not
+		// be called with one set: it runs signal handlers and, since Python
+		// 3.12, any garbage collection that is scheduled.
 		if (PyErr_Occurred())
 			return;
+		// A signal pending while a Python error unwinds can't be arranged
+		// by a test.
+		if (PyErr_CheckSignals() != 0) // GCOVR_EXCL_BR_LINE
+			return; // GCOVR_EXCL_LINE
 		// Restore the exception fetched and normalized at throw time (see
 		// JPPythonError::fetch()) - it was deliberately held off the thread
 		// state for the whole unwind so no incidental GC pass could disturb
@@ -340,10 +355,15 @@ void JPInternalError::toPython()
 	JP_TRACE_IN("JPInternalError::toPython");
 	try
 	{
-		if (PyErr_CheckSignals() != 0)
-			return;
+		// An error that is already set wins.  PyErr_CheckSignals() must not
+		// be called with one set: it runs signal handlers and, since Python
+		// 3.12, any garbage collection that is scheduled.
 		if (PyErr_Occurred())
 			return;
+		// A signal pending while a Python error unwinds can't be arranged
+		// by a test.
+		if (PyErr_CheckSignals() != 0) // GCOVR_EXCL_BR_LINE
+			return; // GCOVR_EXCL_LINE
 
 		const char* mesg = what();
 		if (isOSError())
@@ -421,6 +441,32 @@ void JPInternalError::toJava()
 	JP_TRACE_OUT; // GCOVR_EXCL_LINE
 }
 
+#ifdef JP_INSTRUMENTATION
+// Lets a test fail the step for one named frame: _jpype.fault("tb_create:" + name).
+static bool tb_create_fault(const char* funcname)
+{
+	uint32_t u = 0;
+	for (const char* q = "tb_create:"; *q; ++q)
+		u = u * 0x1a481023 + *q;
+	for (const char* q = funcname; *q; ++q)
+		u = u * 0x1a481023 + *q;
+	return PyJPModuleFault_check(u) != 0;
+}
+#endif
+
+/**
+ * Add one frame to a traceback chain.
+ *
+ * Callers build the chain one stack frame at a time, innermost (where the
+ * exception was raised) first, so last_traceback is the frame inside this one
+ * and becomes its tb_next.
+ *
+ * Takes the caller's reference to last_traceback and returns a reference to
+ * the new head of the chain.  If a step fails this frame is left out and the
+ * chain built so far, or nullptr if there is none yet, is returned, so the
+ * rest of the trace is kept.  This runs
+ * while an exception is being converted, so it must not throw.
+ */
 PyObject *tb_create(
 		PyObject *last_traceback,
 		PyObject *dict,
@@ -428,58 +474,58 @@ PyObject *tb_create(
 		const char* funcname,
 		int linenum)
 {
+	JPPyObject last = JPPyObject::accept(last_traceback);
+
+	// A failed step leaves a Python error set.  It must be cleared before
+	// the next frame is built, or that frame's PyObject_Call fails too and
+	// every frame after it is lost.  Only clear what this call raised.
+	bool pending = PyErr_Occurred() != nullptr;
+	auto skip = [&]() -> PyObject*
+	{
+		if (!pending)
+			PyErr_Clear();
+		return last.keepNull();
+	};
+
 	// Create a code for this frame. (ref count is 1)
 	JPPyObject code = JPPyObject::accept((PyObject*)PyCode_NewEmpty(filename, funcname, linenum));
-
-	// If we don't get the code object there is no point
+#ifdef JP_INSTRUMENTATION
+	if (tb_create_fault(funcname))
+	{
+		// Fail the way a real step does: no result and an error set.
+		code = JPPyObject();
+		PyErr_NoMemory();
+	}
+#endif
 	if (code.get() == nullptr)
-		return nullptr;
+		return skip();
 
 	// Create a frame for the traceback.
 	PyThreadState *state = PyThreadState_GET();
 	PyFrameObject *pframe = PyFrame_New(state, (PyCodeObject*) code.get(), dict, NULL);
 	JPPyObject frame = JPPyObject::accept((PyObject*)pframe);
-
-	// If we don't get the frame object there is no point
 	if (frame.get() == nullptr)
-		return nullptr;
+		return skip();
 
 	// Create a traceback
 #if PY_MINOR_VERSION<11
-	JPPyObject lasti = JPPyObject::claim(PyLong_FromLong(pframe->f_lasti));
+	JPPyObject lasti = JPPyObject::accept(PyLong_FromLong(pframe->f_lasti));
 #else
-	JPPyObject lasti = JPPyObject::claim(PyLong_FromLong(PyFrame_GetLasti(pframe)));
+	JPPyObject lasti = JPPyObject::accept(PyLong_FromLong(PyFrame_GetLasti(pframe)));
 #endif
-	JPPyObject linenuma = JPPyObject::claim(PyLong_FromLong(linenum));
-	// Callers build these one stack frame at a time, innermost (where the
-	// exception was raised) first, threading each new, more-outer frame's
-	// tb_next to the previously created, more-inner one - last_traceback
-	// here is that previous frame. Chaining through it is what makes the
-	// full call chain walkable via tb_next; passing Py_None instead (as
-	// this used to do, silently dropping the last_traceback parameter
-	// entirely) collapsed every multi-frame Java stack trace down to just
-	// its single outermost frame. That went unnoticed because on desktop
-	// it happened to coincide with what a couple of tests checked, but
-	// Android's real call chain has extra, legitimate frames beneath the
-	// harness code (the JNI/bootstrap frames Python's own execution
-	// thread runs under there), and collapsing down to just the
-	// outermost of those broke visibly (see test_exc.py's testCause).
-	PyObject *tb_next = last_traceback != nullptr ? last_traceback : Py_None;
-	JPPyObject tuple = JPPyTuple_Pack(tb_next, frame.get(), lasti.get(), linenuma.get());
+	JPPyObject linenuma = JPPyObject::accept(PyLong_FromLong(linenum));
+	if (lasti.get() == nullptr || linenuma.get() == nullptr)
+		return skip();
+	PyObject *tb_next = last.get() != nullptr ? last.get() : Py_None;
+	JPPyObject tuple = JPPyObject::accept(PyTuple_Pack(4, tb_next, frame.get(), lasti.get(), linenuma.get()));
+	if (tuple.get() == nullptr)
+		return skip();
 	JPPyObject traceback = JPPyObject::accept(PyObject_Call((PyObject*) &PyTraceBack_Type, tuple.get(), NULL));
-
-	// We could fail in process
 	if (traceback.get() == nullptr)
-	{
-		return nullptr;
-	}
+		return skip();
 
-	// The new traceback object holds its own reference to last_traceback
-	// (PyTraceBack_Type's constructor increfs each tuple element it
-	// keeps), so our own reference to it is redundant now that we're
-	// handing off the newly created, outer traceback in its place.
-	Py_XDECREF(last_traceback);
-
+	// The new traceback holds its own reference to last, so ours is
+	// released when last goes out of scope.
 	return traceback.keep();
 }
 

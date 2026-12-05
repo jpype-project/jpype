@@ -415,7 +415,7 @@ def startJVM(
             if match:
                 version = int(match.group(1)) - 44
                 raise RuntimeError(
-                    f"{jvmpath} is older than required Java version{version}") from ex
+                    f"{jvmpath} is older than required Java version {version}") from ex
         raise
 
     # Under PEP 810 global lazy imports (python -X lazy_imports=all) a bare
@@ -500,13 +500,14 @@ def initializeResources():
     _jpype._type_classes[_jpype.JString] = _jpype._java_lang_String
     _jpype._type_classes[_jpype.JObject] = _jpype._java_lang_Object
     _jpype._type_classes[_jpype.JClass] = _jpype._java_lang_Class
+    # Before the initializers, which may look up classes by name.
+    _jpype.JPypeContext = _jpype.JClass('org.jpype.JPypeContext').getInstance()
+    _jpype.JPypeClassLoader = _jpype.JPypeContext.getClassLoader()
+
     _jinit.runJVMInitializers()
 
     _jpype.JClass('org.jpype.JPypeKeywords').setKeywords(
         list(_pykeywords._KEYWORDS))
-
-    _jpype.JPypeContext = _jpype.JClass('org.jpype.JPypeContext').getInstance()
-    _jpype.JPypeClassLoader = _jpype.JPypeContext.getClassLoader()
 
     # Everything succeeded so started is now true.
     _JVM_started = True
@@ -542,10 +543,20 @@ def _JTerminate():
 
 
 # Android has no shutdownJVM()/_jpype.shutdown at all (DVM can't be
-# stopped mid-process, see doc/android.rst) - only register this hook where
-# there's something for it to call.
-if hasattr(_jpype, 'shutdown'):
-    atexit.register(_JTerminate)
+# stopped mid-process, see doc/android.rst).  The JVM outlives Python there,
+# so stop just the reference queue at exit; otherwise its worker thread can
+# release Python objects while the interpreter is finalizing.  Like the
+# desktop hook, it is skipped when jpype.config.onexit is False.
+def _JStopReferenceQueue():
+    try:
+        import jpype.config
+        if jpype.config.onexit and _jpype.isStarted():
+            _jpype.JClass('org.jpype.ref.JPypeReferenceQueue').getInstance().stopWorker()
+    except Exception:
+        pass  # we are exiting anyway
+
+
+atexit.register(_JTerminate if hasattr(_jpype, 'shutdown') else _JStopReferenceQueue)
 
 
 @deprecated("java.lang.Thread.isAttached")

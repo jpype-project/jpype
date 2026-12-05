@@ -132,6 +132,30 @@ class JMethodTestCase(common.JPypeTestCase):
     def testMethodClassCallWierd(self):
         self.assertEqual(self.cls.substring("foo", 1), "oo")
 
+    def testSliceReceiver(self):
+        # A method called on an array slice runs on the array it views, as a
+        # bound call and through the class.
+        ja = JArray(JInt)([1, 2, 3, 4])
+        view = ja[1:3]
+        self.assertEqual(view.hashCode(), ja.hashCode())
+        self.assertTrue(view.equals(ja))
+        self.assertEqual(JClass("java.lang.Object").hashCode(view), ja.hashCode())
+
+    def testMethodClassCallPrimitive(self):
+        # A JPype primitive is boxed to become the receiver; its raw value
+        # is not an object (#1694).  Object.toString is called nonvirtually
+        # through its class, so it runs Object's own body on the box.
+        Object = JClass("java.lang.Object")
+        self.assertTrue(str(Object.toString(JInt(5))).startswith("java.lang.Integer@"))
+        # Number.intValue is abstract, so the call reaches Double's.
+        self.assertEqual(JClass("java.lang.Number").intValue(JDouble(2.5)), 2)
+        # A primitive called on its own box class is boxed too.
+        self.assertEqual(JClass("java.lang.Integer").intValue(JInt(5)), 5)
+        self.assertEqual(JClass("java.lang.Double").doubleValue(JDouble(2.5)), 2.5)
+        self.assertTrue(JClass("java.lang.Boolean").booleanValue(JBoolean(True)))
+        self.assertEqual(JClass("java.lang.Character").charValue(JChar("a")), "a")
+        self.assertEqual(JClass("java.lang.Integer").compareTo(JInt(5), 3), 1)
+
     def testMethodClassCallFail(self):
         with self.assertRaises(TypeError):
             self.cls.substring(1, 1)
@@ -311,3 +335,74 @@ class JMethodTestCase(common.JPypeTestCase):
         self.assertTrue(js.substring._matches(1))
         self.assertTrue(js.substring._matches(1, 2))
         self.assertFalse(js.substring._matches(1, 2, 3))
+
+
+class KeywordArgumentTestCase(common.JPypeTestCase):
+    # Java has no keyword arguments; they used to be dropped silently.
+
+    def testMethod(self):
+        s = JString("hello")
+        with self.assertRaisesRegex(TypeError, "keyword"):
+            s.substring(1, bogus=2)
+        with self.assertRaisesRegex(TypeError, "keyword"):
+            s.length(x=1)
+        self.assertEqual(s.substring(1), "ello")
+
+    def testStaticMethod(self):
+        Integer = JClass("java.lang.Integer")
+        with self.assertRaisesRegex(TypeError, "keyword"):
+            Integer.parseInt("12", radix=8)
+        with self.assertRaisesRegex(TypeError, "keyword"):
+            Integer.parseInt(s="12")
+        self.assertEqual(Integer.parseInt("12"), 12)
+
+    def testEmptyKeywords(self):
+        self.assertEqual(JString("hello").substring(1, **{}), "ello")
+        self.assertEqual(JClass("java.lang.StringBuilder")("ab", **{}).length(), 2)
+
+    def testConstructor(self):
+        StringBuilder = JClass("java.lang.StringBuilder")
+        with self.assertRaisesRegex(TypeError, "keyword"):
+            StringBuilder("abc", capacity=10)
+        with self.assertRaisesRegex(TypeError, "keyword"):
+            JClass("java.lang.Object")(x=1)
+        self.assertEqual(str(StringBuilder("abc")), "abc")
+
+    def testCustomizerInit(self):
+        # A customizer can add an __init__ that takes keyword arguments,
+        # which object.__new__ allows too.
+        @jpype.JImplementationFor("jpype.common.KeywordInit")
+        class _KeywordInit:
+            def __init__(self, value, scale=1):
+                self.value = value * scale
+
+        KeywordInit = JClass("jpype.common.KeywordInit")
+        self.assertEqual(KeywordInit(3, scale=2).value, 6)
+        self.assertEqual(KeywordInit(3).value, 3)
+
+    def testUnboundMethod(self):
+        String = JClass("java.lang.String")
+        with self.assertRaisesRegex(TypeError, r"java\.lang\.String\.substring\(\) takes no keyword"):
+            String.substring(JString("hello"), 1, bogus=2)
+
+    def testStringFactory(self):
+        with self.assertRaisesRegex(TypeError, "keyword"):
+            JString("hello", bogus=1)
+
+    def testArray(self):
+        with self.assertRaisesRegex(TypeError, "keyword"):
+            JArray(JInt)([1, 2], bogus=1)
+        with self.assertRaisesRegex(TypeError, "keyword"):
+            JArray(JInt, 2)(3, bogus=1)
+
+    def testPrimitives(self):
+        Integer = JClass("java.lang.Integer")
+        for factory, value in ((JInt, 1), (JShort, 1), (JDouble, 1.0),
+                               (Integer, 1), (JClass("java.lang.Double"), 1.0),
+                               (JBoolean, True), (JClass("java.lang.Boolean"), True),
+                               (JChar, "a"), (JClass("java.lang.Character"), "a")):
+            with self.assertRaises(TypeError, msg=factory):
+                factory(value, bogus=1)
+        # int() and float() keywords still apply to the Python conversion.
+        self.assertEqual(JInt("12", base=8), 10)
+        self.assertEqual(Integer("12", base=8), 10)

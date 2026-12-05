@@ -22,14 +22,12 @@ JPMethod::JPMethod(JPJavaFrame& frame,
 		JPClass* claz,
 		const string& name,
 		jobject mth,
-		jmethodID mid,
 		JPMethodList& moreSpecific,
 		jint modifiers)
 : m_Method(frame, mth)
 {
 	m_Class = claz;
 	m_Name = name;
-	m_MethodID = mid;
 	m_MoreSpecificOverloads = moreSpecific;
 	m_Modifiers = modifiers;
 	m_ReturnType = (JPClass*) (-1);
@@ -38,12 +36,27 @@ JPMethod::JPMethod(JPJavaFrame& frame,
 JPMethod::~JPMethod()
 = default;
 
+jmethodID JPMethod::getMethodID(JPJavaFrame& frame)
+{
+	jmethodID mid = m_MethodID.load(std::memory_order_acquire);
+	if (mid == nullptr)
+	{
+		mid = frame.FromReflectedMethod(m_Method.get());
+		m_MethodID.store(mid, std::memory_order_release);
+	}
+	return mid;
+}
+
 void JPMethod::setParameters(
 		JPClass *returnType,
 		JPClassList&& parameterTypes)
 {
 	m_ReturnType = returnType;
 	m_ParameterTypes = parameterTypes;
+	// The method id of a proxy class method belongs to an interface or
+	// Object, but the receiver must still be the proxy class.
+	if (isProxy() && !isStatic() && !m_ParameterTypes.empty())
+		m_ParameterTypes[0] = m_Class;
 }
 
 string JPMethod::toString() const
@@ -203,6 +216,37 @@ void JPMethod::packArgs(JPJavaFrame &frame, JPMethodMatch &match,
 	JP_TRACE_OUT; // GCOVR_EXCL_LINE
 }
 
+// The receiver (arg[0]) of an instance method.  A Java object the match
+// found to be of the method's class (or a subclass) is used as it is.
+// Anything else goes through the conversion the match chose: a Python
+// object implementing an interface, a user conversion, or a JPype
+// primitive, which is boxed even when the match ranks it as derived (an
+// Integer method called with a JInt).  A primitive's raw value is the
+// number itself, not an object.
+jobject JPMethod::getReceiver(JPJavaFrame& frame, JPMethodMatch& match, JPPyObjectVector& arg)
+{
+	JPMatch& receiver = match.m_Arguments[0];
+	JPClass* cls = receiver.getJPClass();
+	jobject self;
+	if (receiver.type >= JPMatch::_derived && cls != nullptr && !cls->isPrimitive())
+		// The object itself, read from the wrapper.  An array slice's
+		// wrapper holds the whole array; a method called on the slice runs
+		// on that array.
+		self = PyJPValue_getJValue(frame, arg[0]).l;
+	else
+		self = receiver.convert().l;
+	if (self != nullptr)
+		return self;
+
+	// JNI does not allow a null receiver.  Report it as Java would.
+	if (!m_ReturnType->isPrimitive())
+		JP_RAISE(PyExc_ValueError, "method called on null object");
+	frame.ThrowNew(frame.FindClass("java/lang/NullPointerException"),
+			"method called on null object");
+	frame.check();
+	return nullptr; // GCOVR_EXCL_LINE
+}
+
 JPPyObject JPMethod::invoke(JPJavaFrame& frame, JPMethodMatch& match, JPPyObjectVector& arg, bool instance)
 {
 	JP_TRACE_IN("JPMethod::invoke");
@@ -222,57 +266,17 @@ JPPyObject JPMethod::invoke(JPJavaFrame& frame, JPMethodMatch& match, JPPyObject
 	{
 		JP_TRACE("invoke static", m_Name);
 		jclass claz = m_Class->getJavaClass();
-		return retType->invokeStatic(frame, claz, m_MethodID, &v[0]);
+		return retType->invokeStatic(frame, claz, getMethodID(frame), &v[0]);
 	} else
 	{
-		jobject c;
-		if (PyJPValue_getJPClass(arg[0]) == nullptr)
-		{
-			// This only can be hit by calling an instance method as a
-			// class object.  We already know it is safe to convert.
-			auto val = match.m_Arguments[0].convert();
-			c = val.l;
-		} else
-		{
-			c = PyJPValue_getJValue(frame, arg[0]).l;
-		}
-		// A java.lang.reflect.Proxy instance's own runtime method table
-		// is a genuinely distinct method identity from wherever JPype
-		// originally bound this JPMethod's methodID (an interface
-		// declaration, or the proxy class's own getMethods() result -
-		// either way, not necessarily JNI-equal to what this specific
-		// instance's vtable/itable actually resolves - confirmed
-		// empirically: Method.equals() returns false between an
-		// interface's declared Method and the same proxy class's own
-		// Method for the same name/signature). A raw JNI call (virtual
-		// or nonvirtual) using that cached methodID against a Proxy
-		// instance is otherwise correct per the JVM spec (works fine on
-		// desktop JVMs) but trips ART's CheckJNI return-type verifier on
-		// at least one Android build - confirmed via a from-scratch
-		// ART/CheckJNI abort: "the return type of CallObjectMethodA does
-		// not match java.lang.String <AnnotationType>.value()", for a
-		// correctly String-typed annotation accessor called on the
-		// runtime proxy Class.getAnnotation() returns (see
-		// test/jpypetest/test_annotation.py's testAnnotationMethodCall,
-		// and doc/android_build.rst). Routing through reflection - the
-		// same mechanism invokeCallerSensitive already uses - sidesteps
-		// this entirely, since Method.invoke() resolves against the
-		// instance's own runtime class correctly. Checked ahead of the
-		// #880 nonvirtual/virtual choice below (and regardless of
-		// m_Class->isInterface(), since a bound JPMethod for a
-		// proxy-returned object is often keyed to the proxy's own
-		// concrete class, not the interface it implements) because it
-		// takes priority over both.
-		if (frame.IsInstanceOf(c, frame.getContext()->m_ReflectProxyClass.get()))
-		{
-			JP_TRACE("invoke proxy via reflection", m_Name);
-			return invokeCallerSensitive(match, arg, instance);
-		}
+		jobject c = getReceiver(frame, match, arg);
 
 		jclass clazz = nullptr;
 		// Issue #880: Interface and annotation methods must always use virtual calls
-		// even when called with a specific class, as they don't have non-virtual form in JNI
-		if (!isAbstract() && !instance && !m_Class->isInterface())
+		// even when called with a specific class, as they don't have non-virtual form in JNI.
+		// A proxy class method has no body of its own; only a virtual call
+		// reaches its invocation handler.
+		if (!isAbstract() && !isProxy() && !instance && !m_Class->isInterface())
 		{
 			clazz = m_Class->getJavaClass();
 			JP_TRACE("invoke nonvirtual", m_Name);
@@ -280,7 +284,7 @@ JPPyObject JPMethod::invoke(JPJavaFrame& frame, JPMethodMatch& match, JPPyObject
 		{
 			JP_TRACE("invoke virtual", m_Name);
 		}
-		return retType->invoke(frame, c, clazz, m_MethodID, &v[0]);
+		return retType->invoke(frame, c, clazz, getMethodID(frame), &v[0]);
 	}
 	JP_TRACE_OUT; // GCOVR_EXCL_LINE
 }
@@ -305,9 +309,7 @@ JPPyObject JPMethod::invokeCallerSensitive(JPMethodMatch& match, JPPyObjectVecto
 	{
 		JP_TRACE("Call instance");
 		len--;
-		if (PyJPValue_getJPClass(arg[0]) == nullptr)
-			JP_RAISE(PyExc_RuntimeError, "Null object"); // GCOVR_EXCL_LINE
-		self = PyJPValue_getJValue(frame, arg[0]).l;
+		self = getReceiver(frame, match, arg);
 	}
 
 	// Convert arguments
@@ -364,7 +366,7 @@ JPValue JPMethod::invokeConstructor(JPJavaFrame& frame, JPMethodMatch& match, JP
 	vector<jvalue> v(alen + 1);
 	packArgs(frame, match, v, arg);
 	JPPyCallRelease call;
-	return JPValue(m_Class, frame.NewObjectA(m_Class->getJavaClass(), m_MethodID, &v[0]));
+	return JPValue(m_Class, frame.NewObjectA(m_Class->getJavaClass(), getMethodID(frame), &v[0]));
 	JP_TRACE_OUT;  // GCOVR_EXCL_LINE
 }
 
