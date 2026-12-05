@@ -120,6 +120,21 @@ public class TypeManager
    * @param cls
    * @return the JPClass, or 0 it one cannot be created.
    */
+  /**
+   * Checks whether a synthetic class name is that of a lambda class.
+   * <p>
+   * Lambda classes are named Outer$$Lambda$N/0x... up to JDK 20 and
+   * Outer$$Lambda/0x... from JDK 21, so only the common "$$Lambda" is
+   * matched. On Android, D8 desugars them into Outer$$ExternalSyntheticLambdaN.
+   *
+   * @param name is the class name.
+   * @return true if the name is that of a lambda class.
+   */
+  public static boolean isLambdaClassName(String name)
+  {
+    return name.contains("$$Lambda") || name.contains("$$ExternalSyntheticLambda");
+  }
+
   public synchronized long findClass(Class<?> cls)
   {
     if (cls == null)
@@ -128,12 +143,7 @@ public class TypeManager
       return 0;
 
     long out;
-    // Lambda classes are named Outer$$Lambda$N/0x... up to JDK 20 and
-    // Outer$$Lambda/0x... from JDK 21, so only match the common "$$Lambda".
-    // On Android, D8 desugars them into Outer$$ExternalSyntheticLambdaN.
-    String name = cls.getName();
-    if (cls.isSynthetic()
-            && (name.contains("$$Lambda") || name.contains("$$ExternalSyntheticLambda"))
+    if (cls.isSynthetic() && isLambdaClassName(cls.getName())
             && cls.getInterfaces().length > 0)
     {
       // If is it lambda, we need a special wrapper
