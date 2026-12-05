@@ -183,6 +183,8 @@ public class JPypeClassLoader extends URLClassLoader
    * @return the class
    * @throws ClassNotFoundException was not found by the class loader.
    * @throws ClassFormatError if the class byte code was invalid.
+   * @throws NoClassDefFoundError if the class found under this name is a
+   * different class, as with URLClassLoader.
    */
   @Override
   public Class findClass(String name) throws ClassNotFoundException, ClassFormatError
