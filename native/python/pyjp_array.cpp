@@ -76,8 +76,10 @@ static int PyJPArray_init(PyObject *self, PyObject *args, PyObject *kwargs)
 			JP_RAISE(PyExc_TypeError, "Array class mismatch");
 
 		// Check if the input is a PyJPArray and if it's a slice
-		// If so, we need to clone it to get the actual sliced elements
-		if (PyObject_TypeCheck(v, PyJPArray_Type))
+		// If so, we need to clone it to get the actual sliced elements.
+		// A Java array value is always wrapped as a PyJPArray, so the false
+		// branch is unreachable.
+		if (PyObject_TypeCheck(v, PyJPArray_Type)) // GCOVR_EXCL_BR_LINE
 		{
 			JPArray* srcArray = ((PyJPArray*) v)->m_Array;
 			if (srcArray->isSlice())

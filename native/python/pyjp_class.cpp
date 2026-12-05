@@ -467,10 +467,12 @@ int PyJPClass_init(PyObject *self, PyObject *args, PyObject *kwargs)
 {
 	JP_PY_TRY("PyJPClass_init");
 
-	if (!PyObject_TypeCheck(self, PyJPClass_Type))
+	// Unreachable: Python only calls tp_init on an instance of the type, and
+	// its slot wrapper rejects any other self first.
+	if (!PyObject_TypeCheck(self, PyJPClass_Type)) // GCOVR_EXCL_BR_LINE
 	{
-		PyErr_SetString(PyExc_TypeError, "Type incorrect");
-		return -1;
+		PyErr_SetString(PyExc_TypeError, "Type incorrect"); // GCOVR_EXCL_LINE
+		return -1; // GCOVR_EXCL_LINE
 	}
 
 	PyTypeObject *type = (PyTypeObject*) self;
