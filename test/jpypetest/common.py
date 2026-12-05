@@ -156,7 +156,6 @@ class JPypeTestCase(unittest.TestCase):
         return UseFunc(self, func, 'assertEqual')
 
 
-@lru_cache(1)
 def systemJavaCompiler(testcase):
     """Return the JVM's Java compiler, or skip the test if it has none.
 
@@ -173,6 +172,7 @@ def systemJavaCompiler(testcase):
     return compiler
 
 
+@lru_cache(1)
 def java_version():
     import subprocess
     import sys
