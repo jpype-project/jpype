@@ -93,7 +93,10 @@ def JImplementationFor(clsname, base=False):
     The method ``__jclass_init__(cls)`` will be called with the constructed
     class as the argument.  This call is used to set methods for all classes
     that derive from the specified class.  Use ``jclass._customize()`` to
-    alter the class methods.
+    alter the class methods.  If it raises while a class is being created,
+    the class is still completed and the error is reported as a
+    ``RuntimeWarning``; if the class already exists when the customizer is
+    registered, the error is raised to the caller.
 
     Using the prototype class as a base class is used mainly to support
     classes which must be derived from a Python type by design.  Use
@@ -144,6 +147,44 @@ def _applyStickyMethods(cls, sticky):
             if isinstance(orig, _jpype._JMethod):
                 cls._customize(rename, orig)
         cls._customize(name, method)
+
+
+def _callInit(func, cls, errors):
+    """ (internal) Run one __jclass_init__ for cls.
+
+    The class must be completed even if a customizer fails, as it may be
+    needed as a base or by its inner classes.  A failure is recorded in
+    errors for _jclassPost to report as a warning once the class is built.
+    Without an errors list (a customizer applied to existing classes) it
+    raises to the caller.
+    """
+    if getattr(func, '_jpype_composed', False):
+        func(cls, errors)
+        return
+    try:
+        func(cls)
+    except Exception as ex:
+        if errors is None:
+            raise
+        errors.append(("__jclass_init__ of %s" % _initName(func), ex))
+
+
+def _initName(func):
+    name = getattr(func, '__qualname__', None) or repr(func)
+    return name.rsplit('.__jclass_init__', 1)[0]
+
+
+def _composedInit(prev, inits, sticky):
+    """ (internal) Build the __jclass_init__ that runs a class's customizers. """
+    def init(cls, errors=None):
+        if prev:
+            _callInit(prev, cls, errors)
+        for m in inits:
+            _callInit(m, cls, errors)
+        if len(sticky) > 0:
+            _applyStickyMethods(cls, sticky)
+    init._jpype_composed = True
+    return init
 
 
 def _applyCustomizerImpl(members, proto, sticky, inits, setter):
@@ -212,15 +253,7 @@ def _applyCustomizerPost(cls, proto):
     # classes (jpype-project/jpype#1476).
     if len(sticky) > 0 or len(inits) > 0:
         prev = cls.__dict__.get('__jclass_init__', None)
-
-        def init(cls):
-            if prev:
-                prev(cls)
-            for m in inits:
-                m(cls)
-            if len(sticky) > 0:
-                _applyStickyMethods(cls, sticky)
-        cls._customize('__jclass_init__', init)
+        cls._customize('__jclass_init__', _composedInit(prev, inits, sticky))
 
     # Apply a customizer to all derived classes
     if '__jclass_init__' in proto.__dict__:
@@ -282,16 +315,13 @@ class JClassHints(_jpype._JClassHints):
                                  lambda p, v: members.__setitem__(p, v))
 
         if len(sticky) > 0 or len(inits) > 0:
-            def init(cls):
-                for m in inits:
-                    m(cls)
-                if len(sticky) > 0:
-                    _applyStickyMethods(cls, sticky)
-            members['__jclass_init__'] = init
+            members['__jclass_init__'] = _composedInit(None, inits, sticky)
 
-    def applyInitializer(self, cls):
+    def applyInitializer(self, cls, errors=None):
         """ (internal) Called after the class is created to apply any customizations
         required by inherited parents.
+
+        Failures of customizer code are appended to errors when it is given.
         """
         self.instantiated = True
         if hasattr(cls, '__jclass_init__'):
@@ -300,7 +330,7 @@ class JClassHints(_jpype._JClassHints):
                 if '__jclass_init__' in base.__dict__:
                     init.insert(0, base.__dict__['__jclass_init__'])
             for func in init:
-                func(cls)
+                _callInit(func, cls, errors)
 
 
 def getClassHints(name):
