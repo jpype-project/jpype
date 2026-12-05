@@ -53,3 +53,40 @@ class ForNameTestCase(common.JPypeTestCase):
         # Should return a java.lang.Class, rather than the python wrapper for java.lang.Class
         self.assertTrue(type(test) == type(cls.class_))
         self.assertEqual(test.getName(), 'jpype.overloads.Test1')
+
+
+class DriverManagerTestCase(common.JPypeTestCase):
+    """ DriverManager checks that a driver is visible to its caller's class
+    loader.  A driver from the application's own classes must be usable
+    when DriverManager is called from Python. """
+
+    URL = "jdbc:jpypeharness:test"
+
+    def setUp(self):
+        common.JPypeTestCase.setUp(self)
+        jpype.JClass('jpype.sql.HarnessDriver')  # registers the driver
+        self.DriverManager = jpype.JClass('java.sql.DriverManager')
+
+    def check(self):
+        DriverManager = self.DriverManager
+        driver = DriverManager.getDriver(self.URL)
+        name = str(driver.getClass().getName())
+        try:
+            DriverManager.getConnection(self.URL)
+        except jpype.JClass('java.sql.SQLException') as ex:
+            return name, str(ex.getMessage())
+        return name, None
+
+    def testDriverManager(self):
+        self.assertEqual(self.check(), ('jpype.sql.HarnessDriver',
+                                        'HarnessDriver reached: ' + self.URL))
+
+    def testDriverManagerFromThread(self):
+        # A Python thread has no Java frame of the application above the call.
+        import threading
+        out = []
+        t = threading.Thread(target=lambda: out.append(self.check()))
+        t.start()
+        t.join()
+        self.assertEqual(out, [('jpype.sql.HarnessDriver',
+                                'HarnessDriver reached: ' + self.URL)])
