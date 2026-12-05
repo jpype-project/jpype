@@ -85,7 +85,8 @@ public class HarnessDriver implements Driver
     return false;
   }
 
-  @Override
+  // No @Override: Android's java.sql.Driver predates JDBC 4.1, which added
+  // this method.
   public Logger getParentLogger() throws SQLFeatureNotSupportedException
   {
     throw new SQLFeatureNotSupportedException();
