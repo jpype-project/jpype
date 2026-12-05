@@ -132,6 +132,21 @@ class JMethodTestCase(common.JPypeTestCase):
     def testMethodClassCallWierd(self):
         self.assertEqual(self.cls.substring("foo", 1), "oo")
 
+    def testMethodClassCallPrimitive(self):
+        # A JPype primitive is boxed to become the receiver; its raw value
+        # is not an object (#1694).  Object.toString is called nonvirtually
+        # through its class, so it runs Object's own body on the box.
+        Object = JClass("java.lang.Object")
+        self.assertTrue(str(Object.toString(JInt(5))).startswith("java.lang.Integer@"))
+        # Number.intValue is abstract, so the call reaches Double's.
+        self.assertEqual(JClass("java.lang.Number").intValue(JDouble(2.5)), 2)
+        # A primitive called on its own box class is boxed too.
+        self.assertEqual(JClass("java.lang.Integer").intValue(JInt(5)), 5)
+        self.assertEqual(JClass("java.lang.Double").doubleValue(JDouble(2.5)), 2.5)
+        self.assertTrue(JClass("java.lang.Boolean").booleanValue(JBoolean(True)))
+        self.assertEqual(JClass("java.lang.Character").charValue(JChar("a")), "a")
+        self.assertEqual(JClass("java.lang.Integer").compareTo(JInt(5), 3), 1)
+
     def testMethodClassCallFail(self):
         with self.assertRaises(TypeError):
             self.cls.substring(1, 1)
