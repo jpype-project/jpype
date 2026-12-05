@@ -1,0 +1,3 @@
+Added a downstream canary workflow that runs orekit_jpype's test suite against
+a JPype build and the release it pins, as a gate before starting a release
+(``doc/canary.md``).
