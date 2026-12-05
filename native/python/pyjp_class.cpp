@@ -935,9 +935,10 @@ static int PyJPClass_setClass(PyObject *self, PyObject *type, PyObject *closure)
 	JP_PY_CATCH(-1);
 }
 
-// The Java class behind a class wrapper.  Wrappers such as JObject,
-// JInterface, JArray and JException stand for a group of classes and have
-// none, so raise TypeError for those instead of dereferencing null.
+// The Java class behind a class wrapper.  JInterface, JArray and
+// JException stand for a group of classes and have none; for those raise
+// the given error (TypeError unless the caller chooses another) instead of
+// dereferencing null.
 static JPClass *PyJPClass_getJPClass(PyJPClass *self, PyObject *error = PyExc_TypeError)
 {
 	JPClass *cls = self->m_Class;
@@ -991,7 +992,8 @@ static int PyJPClass_setHints(PyObject *self, PyObject *value, PyObject *closure
 {
 	JP_PY_TRY("PyJPClass_setHints", self);
 	PyJPModule_getContext();
-	JPClass *cls = PyJPClass_getJPClass((PyJPClass*) self);
+	// AttributeError, as for a class whose hints are already set.
+	JPClass *cls = PyJPClass_getJPClass((PyJPClass*) self, PyExc_AttributeError);
 	if (cls == nullptr)
 		return -1;
 	PyObject *hints = cls->getHints();

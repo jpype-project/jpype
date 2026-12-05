@@ -334,8 +334,8 @@ class JClassFinalTestCase(common.JPypeTestCase):
 
 
 class JClassGenericWrapperTestCase(common.JPypeTestCase):
-    # JObject, JInterface, JArray and JException stand for a group of Java
-    # classes and have no single Java class behind them.  The class methods
+    # JInterface, JArray and JException stand for a group of Java classes
+    # and have no single Java class behind them.  The class methods
     # used to dereference that missing class and crash the process.
 
     def testNoJavaClass(self):
@@ -352,8 +352,11 @@ class JClassGenericWrapperTestCase(common.JPypeTestCase):
                     cls @ 1
 
     def testSetHints(self):
-        with self.assertRaisesRegex(TypeError, "not a specific Java class"):
-            jpype.JInterface._hints = None
+        # AttributeError, as for a class whose hints are already set.
+        for cls in (jpype.JInterface, jpype.JArray, jpype.JException):
+            with self.subTest(cls=cls.__name__):
+                with self.assertRaisesRegex(AttributeError, "not a specific Java class"):
+                    cls._hints = None
 
     def testValueBeforeClass(self):
         # "value @ cls" reaches the cast slot with the value first.
