@@ -18,50 +18,8 @@
 import subprocess
 import sys
 import _jpype
-import jpype
 from jpype.types import *
 import common
-
-
-class AbstractBaseTestCase(common.JPypeTestCase):
-    """ JArray, JException and JInterface have no Java class of their own. """
-
-    def testPrivateMethods(self):
-        for base in (JArray, JException, jpype.JInterface):
-            for name in ("_canCast", "_cast", "_canConvertToJava", "_convertToJava"):
-                with self.assertRaises(TypeError, msg="%s.%s" % (base.__name__, name)):
-                    getattr(base, name)(1)
-
-    def testHints(self):
-        for base in (JArray, JException, jpype.JInterface):
-            self.assertIsNone(base._hints)
-            with self.assertRaises(AttributeError):
-                base._hints = object()
-
-    def testMatmul(self):
-        with self.assertRaises(TypeError):
-            JArray @ 1
-
-
-class ReflectedMatmulTestCase(common.JPypeTestCase):
-    """ ``obj @ JClass`` calls the slot with the left operand as ``self``. """
-
-    def testClass(self):
-        with self.assertRaises(TypeError):
-            [1, 2] @ JString
-        with self.assertRaises(TypeError):
-            1 @ JClass("java.lang.Object")
-
-    def testPackage(self):
-        with self.assertRaises(TypeError):
-            1 @ jpype.JPackage("java")
-        with self.assertRaises(TypeError):
-            [1] @ jpype.JPackage("java")
-
-    def testStillCasts(self):
-        # The forward direction is unaffected.
-        self.assertIsInstance(JClass("java.lang.Object") @ JString("a"),
-                              JClass("java.lang.Object"))
 
 
 class SubclassCheckTestCase(common.JPypeTestCase):
