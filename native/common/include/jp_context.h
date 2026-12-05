@@ -218,6 +218,8 @@ private:
 
 public:
 	JPClassRef m_ContextClass;
+	JPClassRef m_System;
+	jmethodID m_System_ArrayCopyID{};
 	JPClassRef m_RuntimeException;
 
 private:
