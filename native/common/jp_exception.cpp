@@ -297,8 +297,10 @@ void JPPythonError::toPython()
 		// 3.12, any garbage collection that is scheduled.
 		if (PyErr_Occurred())
 			return;
-		if (PyErr_CheckSignals() != 0)
-			return;
+		// A signal pending while a Python error unwinds can't be arranged
+		// by a test.
+		if (PyErr_CheckSignals() != 0) // GCOVR_EXCL_BR_LINE
+			return; // GCOVR_EXCL_LINE
 		// Restore the exception fetched and normalized at throw time (see
 		// JPPythonError::fetch()) - it was deliberately held off the thread
 		// state for the whole unwind so no incidental GC pass could disturb
@@ -351,8 +353,10 @@ void JPInternalError::toPython()
 		// 3.12, any garbage collection that is scheduled.
 		if (PyErr_Occurred())
 			return;
-		if (PyErr_CheckSignals() != 0)
-			return;
+		// A signal pending while a Python error unwinds can't be arranged
+		// by a test.
+		if (PyErr_CheckSignals() != 0) // GCOVR_EXCL_BR_LINE
+			return; // GCOVR_EXCL_LINE
 
 		const char* mesg = what();
 		if (isOSError())
