@@ -96,7 +96,16 @@ static PyGetSetDef fieldGetSets[] = {
 	{nullptr}
 };
 
+// Fields are made by JPype for each Java field (PyJPField_create).  Without
+// this, object.__new__ would make one with no field behind it (JField()).
+static PyObject *PyJPField_new(PyTypeObject *type, PyObject *args, PyObject *kwargs)
+{
+	PyErr_Format(PyExc_TypeError, "cannot create '%s' instances", type->tp_name);
+	return nullptr;
+}
+
 static PyType_Slot fieldSlots[] = {
+	{ Py_tp_new,       (void*) PyJPField_new},
 	{ Py_tp_dealloc,   (void*) PyJPField_dealloc},
 	{ Py_tp_descr_get, (void*) PyJPField_get},
 	{ Py_tp_descr_set, (void*) PyJPField_set},
