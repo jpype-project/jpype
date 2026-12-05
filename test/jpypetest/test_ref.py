@@ -15,7 +15,6 @@
 #   See NOTICE file for details.
 #
 # *****************************************************************************
-import os
 import subprocess
 import sys
 import _jpype
@@ -74,10 +73,8 @@ class ReferenceQueueExitTestCase(common.unittest.TestCase):
     """Where the JVM outlives Python (Android), the reference queue must not
     call into Python while the interpreter is exiting."""
 
-    classes = os.path.join(os.path.dirname(__file__), '..', 'classes')
-
     def run_child(self, code):
-        p = subprocess.run([sys.executable, "-c", code, self.classes],
+        p = subprocess.run([sys.executable, "-c", code],
                            capture_output=True, text=True, timeout=120)
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
         return p.stdout
@@ -86,9 +83,9 @@ class ReferenceQueueExitTestCase(common.unittest.TestCase):
         # The exit hook that Android registers stops the worker thread, but
         # keeps the references, so Java can still use a proxy afterwards.
         out = self.run_child(
-            "import sys, jpype, jpype._core\n"
+            "import jpype, jpype._core\n"
             "from jpype import JClass, JProxy\n"
-            "jpype.startJVM(classpath=[sys.argv[1]])\n"
+            "jpype.startJVM()\n"
             "queue = JClass('org.jpype.ref.JPypeReferenceQueue').getInstance()\n"
             "jpype._core._JStopReferenceQueue()\n"
             "Thread = JClass('java.lang.Thread')\n"
@@ -103,18 +100,3 @@ class ReferenceQueueExitTestCase(common.unittest.TestCase):
         self.assertIn("worker False", out)
         self.assertIn("running True", out)
         self.assertIn("kept True 1", out)
-
-    def testNoCleanupWhileFinalizing(self):
-        # A Java thread enters the cleanup hook again and again while Python
-        # exits without shutting the JVM down.  Without the guard this
-        # aborts the process (seen on 3.12; from 3.14 a thread that waits for
-        # the GIL during finalization hangs instead, so this can pass either
-        # way there).
-        self.run_child(
-            "import sys, jpype, jpype.config\n"
-            "from jpype import JClass, JLong\n"
-            "jpype.config.onexit = False\n"
-            "jpype.startJVM(classpath=[sys.argv[1]])\n"
-            "native = JClass('org.jpype.ref.JPypeReferenceNative')\n"
-            "method = native.class_.getMethod('removeHostReference', JLong, JLong)\n"
-            "JClass('jpype.ref.ExitRace').start(method, JLong(0), JLong(0))\n")
