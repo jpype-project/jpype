@@ -4159,17 +4159,24 @@ Best Practices with JPicker
 Limitations of JPickler
 =======================
 
-1. **Non-Serializable Objects**:
+1. **Trusted Data Only**:
+
+   - Only unpickle data from a source you trust. As with Python's own
+     ``pickle``, loading data can run arbitrary code: the Java objects are
+     read with ``ObjectInputStream``, which creates any serializable class on
+     the class path.
+
+2. **Non-Serializable Objects**:
 
    - Java objects that do not implement `java.io.Serializable` cannot be
      serialized with JPickler.
 
-2. **Cross-Version Compatibility**:
+3. **Cross-Version Compatibility**:
 
    - Serialized Java objects may not be compatible across different JVM
      versions.
 
-3. **Performance**:
+4. **Performance**:
 
    - Serialization and deserialization can be resource-intensive for large or
      complex objects.
