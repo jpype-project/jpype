@@ -32,22 +32,6 @@ cp = str(cp_p)
 test_jar = str(test_jar_p)
 
 
-def releaseFeatureVersion(home):
-    """ The feature version in a Java installation's release file, or 0. """
-    import os
-    try:
-        with open(os.path.join(home, "release"), encoding="utf-8") as f:
-            for line in f:
-                if line.startswith("JAVA_VERSION="):
-                    v = line.split("=", 1)[1].strip().strip('"')
-                    if v.startswith("1."):
-                        v = v[2:]
-                    return int(v.split(".")[0].split("-")[0].split("+")[0])
-    except (OSError, ValueError):
-        pass
-    return 0
-
-
 @subrun.TestCase(individual=True)
 class StartJVMCase(unittest.TestCase):
     def setUp(self):
@@ -346,66 +330,11 @@ class StartJVMCase(unittest.TestCase):
         if jpype.getJVMVersion()[0] >= 21:
             module = jpype.JClass("org.jpype.JPypeContext").class_.getModule()
             self.assertTrue(module.isNativeAccessEnabled())
-        # JDK 17 accepts the option too, so it is passed on there (#1647);
-        # before 17 it is dropped, as the JVM would refuse to start.
+        # The option reaches the JVM once on every JDK (#1647).  Before 21
+        # JPype can't tell the version, so it also asks the JVM to ignore
+        # unrecognized options: JDK 17 to 20 apply it, and an older JDK starts
+        # anyway (it still lists the option, but doesn't act on it).
         mx = jpype.JClass("java.lang.management.ManagementFactory").getRuntimeMXBean()
         passed = [str(a) for a in mx.getInputArguments()
                   if str(a).startswith("--enable-native-access")]
-        # Before JDK 21 the version is read from the installation's release
-        # file (see testJavaFeatureVersionLayouts for each layout); an
-        # installation without one keeps the old behaviour and drops it.
-        # Work the expectation out independently, from the running JVM's
-        # own release file, so this is checked in every build.
-        version = jpype.getJVMVersion()[0]
-        if version >= 21:
-            known = True
-        elif version < 17:
-            known = False
-        else:
-            home = str(jpype.JClass("java.lang.System").getProperty("java.home"))
-            known = releaseFeatureVersion(home) >= 17
-        expected = ["--enable-native-access=ALL-UNNAMED"] if known else []
-        self.assertEqual(passed, expected)
-
-    @common.requireInstrumentation
-    def testJavaFeatureVersionLayouts(self):
-        # The release file is found from the JVM library on each platform's
-        # layout, including the libjli the macOS finder picks (#1647).
-        import _jpype
-        import tempfile
-        layouts = [
-            ("lib/server/libjvm.so", ""),
-            ("bin/server/jvm.dll", ""),
-            ("Contents/Home/lib/server/libjvm.dylib", "Contents/Home"),
-            ("Contents/Home/lib/libjli.dylib", "Contents/Home"),
-            ("Contents/MacOS/libjli.dylib", "Contents/Home"),
-        ]
-        for lib, home in layouts:
-            with self.subTest(lib=lib), tempfile.TemporaryDirectory() as tmp:
-                # A non-ASCII folder, as the path is UTF-8 on every platform.
-                root = os.path.join(tmp, "j\u00f6ran")
-                vm = os.path.join(root, *lib.split("/"))
-                os.makedirs(os.path.dirname(vm))
-                os.makedirs(os.path.join(root, *home.split("/")), exist_ok=True)
-                self.assertEqual(_jpype.javaFeatureVersion(vm), 0)
-                with open(os.path.join(root, *home.split("/"), "release"), "w") as f:
-                    f.write('IMPLEMENTOR="Test"\nJAVA_VERSION="17.0.2"\n')
-                self.assertEqual(_jpype.javaFeatureVersion(vm), 17)
-
-    @common.requireInstrumentation
-    def testJavaFeatureVersionIgnoresOuterRelease(self):
-        # A release file above the installation is not the JDK's own.
-        import _jpype
-        import tempfile
-        with tempfile.TemporaryDirectory() as root:
-            vm = os.path.join(root, "jdk", "lib", "server", "libjvm.so")
-            os.makedirs(os.path.dirname(vm))
-            with open(os.path.join(root, "release"), "w") as f:
-                f.write('JAVA_VERSION="17"\n')
-            self.assertEqual(_jpype.javaFeatureVersion(vm), 0)
-            # A release file without a version is skipped.
-            with open(os.path.join(root, "jdk", "lib", "release"), "w") as f:
-                f.write('IMPLEMENTOR="Test"\n')
-            with open(os.path.join(root, "jdk", "release"), "w") as f:
-                f.write('JAVA_VERSION="20.0.1"\n')
-            self.assertEqual(_jpype.javaFeatureVersion(vm), 20)
+        self.assertEqual(passed, ["--enable-native-access=ALL-UNNAMED"])
