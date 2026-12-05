@@ -14,6 +14,7 @@
    See NOTICE file for details.
  *****************************************************************************/
 #include <cstddef>
+#include <limits>
 #include "jpype.h"
 #include "pyjp.h"
 #include "jp_array.h"
@@ -170,6 +171,9 @@ static PyObject *PyJPArray_getItem(PyJPArray *self, PyObject *item)
 		Py_ssize_t i = PyNumber_AsSsize_t(item, PyExc_IndexError);
 		if (i == -1 && PyErr_Occurred())
 			return nullptr;  // GCOVR_EXCL_LINE
+		// Java indexes with an int; a larger index must not wrap around.
+		if (i > (std::numeric_limits<jsize>::max)() || i < -(Py_ssize_t) (std::numeric_limits<jsize>::max)())
+			JP_RAISE(PyExc_IndexError, "array index out of bounds");
 		return self->m_Array->getItem((jsize) i).keep();
 	}
 
@@ -188,6 +192,12 @@ static PyObject *PyJPArray_getItem(PyJPArray *self, PyObject *item)
 			// This should point to a null array so we don't hold worthless
 			// memory, but this is a low priority
 			start = stop = 0;
+			step = 1;
+		} else if (slicelength == 1)
+		{
+			// One element; the step is unused but could be too large for
+			// a Java int (a[::2**32]).  A longer slice has |step| < length.
+			stop = start + 1;
 			step = 1;
 		}
 
@@ -235,6 +245,9 @@ static int PyJPArray_assignSubscript(PyJPArray *self, PyObject *item, PyObject *
 		Py_ssize_t i = PyNumber_AsSsize_t(item, PyExc_IndexError);
 		if (i == -1 && PyErr_Occurred())
 			return -1;  // GCOVR_EXCL_LINE
+		// Java indexes with an int; a larger index must not wrap around.
+		if (i > (std::numeric_limits<jsize>::max)() || i < -(Py_ssize_t) (std::numeric_limits<jsize>::max)())
+			JP_RAISE(PyExc_IndexError, "java array assignment out of bounds");
 		self->m_Array->setItem((jsize) i, value);
 		return 0;
 	}
@@ -251,6 +264,8 @@ static int PyJPArray_assignSubscript(PyJPArray *self, PyObject *item, PyObject *
 
 		if (slicelength <= 0)
 			return 0;
+		if (slicelength == 1)
+			step = 1;
 
 		self->m_Array->setRange((jsize) start, (jsize) slicelength, (jsize) step,  value);
 		return 0;

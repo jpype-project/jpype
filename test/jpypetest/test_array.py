@@ -726,3 +726,74 @@ class ArrayTestCase(common.JPypeTestCase):
         np_array = np.array([[True, False], [False, True]])
         bool_2d = JArray(JBoolean, dims=2)(np_array)
         np.testing.assert_array_equal(np_array, bool_2d)
+
+
+class ArrayBoundsTestCase(common.JPypeTestCase):
+
+    def testSliceOf2dBuffer(self):
+        # The buffer of a slice of a 2-D array was read one slice-start too
+        # far along, giving shifted values and reading past the copy.
+        a = JArray(JInt, 2)([[1, 2], [3, 4], [5, 6], [7, 8]])
+        self.assertEqual(memoryview(a[1:]).cast("B").cast("i").tolist(),
+                         [3, 4, 5, 6, 7, 8])
+        self.assertEqual(memoryview(a[2:3]).cast("B").cast("i").tolist(),
+                         [5, 6])
+        self.assertEqual(memoryview(a[::2]).cast("B").cast("i").tolist(),
+                         [1, 2, 5, 6])
+
+    @common.requireNumpy
+    def testSliceOf2dNumpy(self):
+        a = JArray(JDouble, 2)([[1, 2], [3, 4], [5, 6]])
+        self.assertEqual(np.asarray(a[1:]).tolist(), [[3, 4], [5, 6]])
+        self.assertEqual(np.asarray(a[-1:]).tolist(), [[5, 6]])
+
+    def testIndexBeyondInt(self):
+        # A Python index that doesn't fit a Java int used to wrap around.
+        a = JArray(JInt)([10, 20, 30])
+        for i in (2**32, 2**32 + 1, -2**32, 2**31, -2**31 - 1):
+            with self.assertRaises(IndexError):
+                a[i]
+            with self.assertRaises(IndexError):
+                a[i] = 99
+        self.assertEqual(list(a), [10, 20, 30])
+        o = JArray(JObject)([1, 2])
+        with self.assertRaises(IndexError):
+            o[2**32]
+
+    def testSizeBeyondInt(self):
+        # String[2**32 + 3] used to make an array of length 3.
+        String = JClass("java.lang.String")
+        for n in (2**32 + 3, 2**31, 2**70):
+            with self.assertRaises(ValueError):
+                String[n]
+            with self.assertRaises(ValueError):
+                String[n, 2]
+        self.assertEqual(len(String[3]), 3)
+        self.assertEqual(len(String[2, 3]), 2)
+
+    def testHugeSliceStep(self):
+        # A step beyond a Java int wrapped around; 2**32 became 0 and
+        # divided by zero.
+        a = JArray(JInt)([10, 20, 30])
+        self.assertEqual(list(a[::2**32]), [10])
+        self.assertEqual(list(a[::2**32 + 1]), [10])
+        self.assertEqual(list(a[::-(2**32 + 1)]), [30])
+        self.assertEqual(list(a[::2**31]), [10])
+        self.assertEqual(list(a[::-2**31]), [30])
+        self.assertEqual(list(a[::2**63 - 1]), [10])
+        a[::2**32] = [9]
+        self.assertEqual(list(a), [9, 20, 30])
+
+    def testHugeNegativeSize(self):
+        String = JClass("java.lang.String")
+        with self.assertRaises(ValueError):
+            String[-2**32 + 3]
+
+    @common.requireNumpy
+    def testBufferShapeBeyondInt(self):
+        # A numpy dimension beyond a Java int was truncated; a broadcast
+        # array then wrote billions of elements into a short Java array.
+        with self.assertRaises(ValueError):
+            JArray.of(np.broadcast_to(np.int32(7), (2**32 + 2,)))
+        with self.assertRaises(ValueError):
+            JArray.of(np.zeros((2**32 + 1, 0), np.int32))
