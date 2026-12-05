@@ -601,16 +601,15 @@ static PyObject *PyJPModule_arrayFromBuffer(PyObject *module, PyObject *args, Py
 
 PyObject *PyJPModule_collect(PyObject* module, PyObject *obj)
 {
-	// This is a gc.callbacks entry, invoked by Python's own cyclic GC
-	// whenever it happens to run - which can be in the middle of unwinding
-	// from an unrelated pending exception (GC isn't aware of, or triggered
-	// by, our own exception-handling code; enough temporary objects
-	// created/destroyed during unwind can cross its allocation threshold).
-	// The RSS-based bookkeeping in onStart/onEnd (including the JNI call to
-	// System.gc() onEnd may make) is a heuristic, not safety-critical - it's
-	// not worth the risk of touching Java/global state while some unrelated
-	// exception is already in flight on this thread, so just skip this
-	// invocation entirely rather than try to save/restore around it.
+	// This is a gc.callbacks entry.  CPython never starts a collection
+	// with an exception set and asserts that none is set when it calls the
+	// callbacks, but PyErr_CheckSignals() runs a scheduled collection since
+	// Python 3.12, so a caller that wrongly calls it with an error set can
+	// get here with one.  A debug build of CPython aborts on that assert;
+	// a release build reports a SystemError for this callback and clears
+	// the error, so it is lost whatever this does.
+	// Skip the bookkeeping rather than call Java with it pending; onEnd()
+	// ignores a "stop" without a "start".
 	if (PyErr_Occurred())
 		Py_RETURN_NONE;
 	JPContext* context = JPContext_global;
