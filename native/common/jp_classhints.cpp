@@ -1016,7 +1016,16 @@ public:
 	jvalue convert(JPMatch &match) override
 	{
 		auto *cls = (JPClass*) match.closure;
-		return cls->getValueFromObject(*match.frame, JPValue(match.getJPClass(), match.getJValue()));
+		JPJavaFrame &frame = *match.frame;
+		// A typed null such as JObject(None, JInt) matches by its class, but
+		// has nothing to unbox; throw as Java does.
+		if (match.getJValue().l == nullptr)
+		{
+			frame.ThrowNew(frame.FindClass("java/lang/NullPointerException"),
+					"Cannot unbox a null value");
+			frame.check();
+		}
+		return cls->getValueFromObject(frame, JPValue(match.getJPClass(), match.getJValue()));
 	}
 } _unboxConversion;
 
