@@ -341,7 +341,12 @@ class JClassInitializeTestCase(common.JPypeTestCase):
         import pathlib
         import shutil
         import tempfile
-        compiler = jpype.JClass("javax.tools.ToolProvider").getSystemJavaCompiler()
+        # Android has no javax.tools; a JRE may have no compiler.
+        try:
+            ToolProvider = jpype.JClass("javax.tools.ToolProvider")
+        except TypeError:
+            self.skipTest("no javax.tools")
+        compiler = ToolProvider.getSystemJavaCompiler()
         if compiler is None:
             self.skipTest("no system Java compiler")
         d = tempfile.mkdtemp()
