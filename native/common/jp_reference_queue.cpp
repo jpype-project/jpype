@@ -53,12 +53,16 @@ JNIEXPORT void JNICALL Java_org_jpype_ref_JPypeReferenceNative_removeHostReferen
 	// The check only narrows the window: a thread that passes it just before
 	// finalization starts still waits for the GIL.  Stopping the worker
 	// before exit (see jpype/_core.py) is what closes it.
+	// Only reached while the interpreter is finalizing, which a test can't
+	// arrange reliably.
+	// GCOVR_EXCL_START
 #if PY_VERSION_HEX >= 0x030d0000
 	if (!Py_IsInitialized() || Py_IsFinalizing())
 #else
 	if (!Py_IsInitialized() || _Py_IsFinalizing())
 #endif
 		return;
+	// GCOVR_EXCL_STOP
 
 	// Exceptions are not allowed here
 	try
