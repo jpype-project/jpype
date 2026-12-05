@@ -55,6 +55,12 @@ class ForNameTestCase(common.JPypeTestCase):
         self.assertEqual(test.getName(), 'jpype.overloads.Test1')
 
 
+def expectedFailureOnAndroid(func):
+    if common.isAndroid():
+        return common.unittest.expectedFailure(func)
+    return func
+
+
 class DriverManagerTestCase(common.JPypeTestCase):
     """ DriverManager checks that a driver is visible to its caller's class
     loader.  A driver from the application's own classes must be usable
@@ -83,7 +89,7 @@ class DriverManagerTestCase(common.JPypeTestCase):
 
     # On Android a Python thread has no context class loader, which is what
     # DriverManager falls back to without a Java caller (#1690).
-    @(common.unittest.expectedFailure if common.isAndroid() else (lambda f: f))
+    @expectedFailureOnAndroid
     def testDriverManagerFromThread(self):
         # A Python thread has no Java frame of the application above the call.
         import threading
