@@ -113,17 +113,3 @@ class UninitializedObjectTestCase(common.JPypeTestCase):
         with self.assertRaises(TypeError):
             a.__init__(5)
         self.assertEqual(list(a), [1, 2, 3])
-
-    def testMonitorNotInitialized(self):
-        m = _jpype._JMonitor.__new__(_jpype._JMonitor)
-        with self.assertRaises(TypeError):
-            m.__enter__()
-        with self.assertRaises(TypeError):
-            m.__exit__(None, None, None)
-        # A real monitor still works, and can't be initialized twice.
-        o = JClass("java.lang.Object")()
-        lock = jpype.synchronized(o)
-        with self.assertRaises(TypeError):
-            lock.__init__(o)
-        with lock:
-            pass

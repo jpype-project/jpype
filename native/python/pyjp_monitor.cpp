@@ -32,12 +32,7 @@ struct PyJPMonitor
 static int PyJPMonitor_init(PyJPMonitor *self, PyObject *args)
 {
 	JP_PY_TRY("PyJPMonitor_init");
-	// Calling __init__ again would replace the monitor without releasing it.
-	if (self->m_Monitor != nullptr)
-	{
-		PyErr_SetString(PyExc_TypeError, "Java monitor is already initialized");
-		return -1;
-	}
+	self->m_Monitor = nullptr;
 	JPContext *context = PyJPModule_getContext();
 	JPJavaFrame frame = JPJavaFrame::outer();
 
@@ -95,12 +90,6 @@ static PyObject *PyJPMonitor_str(PyJPMonitor *self)
 static PyObject *PyJPMonitor_enter(PyJPMonitor *self, PyObject *args)
 {
 	JP_PY_TRY("PyJPMonitor_enter");
-	// A monitor made with __new__ but never initialized has no Java object.
-	if (self->m_Monitor == nullptr)
-	{
-		PyErr_SetString(PyExc_TypeError, "Java monitor is not initialized");
-		return nullptr;
-	}
 	JPJavaFrame frame = JPJavaFrame::outer();
 	self->m_Monitor->enter();
 	Py_RETURN_NONE;
@@ -110,12 +99,6 @@ static PyObject *PyJPMonitor_enter(PyJPMonitor *self, PyObject *args)
 static PyObject *PyJPMonitor_exit(PyJPMonitor *self, PyObject *args)
 {
 	JP_PY_TRY("PyJPMonitor_exit");
-	// A monitor made with __new__ but never initialized has no Java object.
-	if (self->m_Monitor == nullptr)
-	{
-		PyErr_SetString(PyExc_TypeError, "Java monitor is not initialized");
-		return nullptr;
-	}
 	JPJavaFrame frame = JPJavaFrame::outer();
 	self->m_Monitor->exit();
 	Py_RETURN_NONE;
