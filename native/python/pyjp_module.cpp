@@ -48,7 +48,7 @@ extern void PyJPPackage_initType(PyObject* module);
 extern void PyJPChar_initType(PyObject* module);
 
 static PyObject *PyJPModule_convertBuffer(JPPyBuffer& buffer, PyObject *dtype, PyObject *source);
-static PyObject *PyJPModule_convertBufferFallback(PyObject *source, PyObject *dtype);
+static PyObject *PyJPModule_convertBufferFallback(PyObject *source, PyObject *dtype, Py_buffer& view);
 
 // To ensure no leaks (requires C++ linkage)
 
@@ -925,7 +925,7 @@ static PyObject *PyJPModule_convertBuffer(JPPyBuffer& buffer, PyObject *dtype, P
 	// or we need to figure it out from the buffer.
 	JPClass *cls = nullptr;
 
-	if (view.suboffsets != nullptr && view.suboffsets[view.ndim - 1] > 0)
+	if (view.ndim > 0 && view.suboffsets != nullptr && view.suboffsets[view.ndim - 1] > 0)
 	{
 		PyErr_Format(PyExc_TypeError, "last dimension is not contiguous");
 		return nullptr;
@@ -948,7 +948,7 @@ static PyObject *PyJPModule_convertBuffer(JPPyBuffer& buffer, PyObject *dtype, P
 		if (cls == nullptr  || !cls->isPrimitive())
 		{
 			// Not a primitive type - use fallback path for element-by-element conversion
-			return PyJPModule_convertBufferFallback(source, dtype);
+			return PyJPModule_convertBufferFallback(source, dtype, view);
 		}
 	} else
 	{
@@ -1030,7 +1030,7 @@ static PyObject *PyJPModule_convertBuffer(JPPyBuffer& buffer, PyObject *dtype, P
 	return pcls->newMultiArray(frame, buffer, subs, base, (jobject) jdims);
 }
 
-static PyObject *PyJPModule_convertBufferFallback(PyObject *source, PyObject *dtype)
+static PyObject *PyJPModule_convertBufferFallback(PyObject *source, PyObject *dtype, Py_buffer& view)
 {
 	JP_PY_TRY("PyJPModule_convertBufferFallback");
 
@@ -1039,17 +1039,42 @@ static PyObject *PyJPModule_convertBufferFallback(PyObject *source, PyObject *dt
 	// This is slower but handles all cases that the regular Python
 	// conversion path supports (like strings, objects, etc.)
 
-	// Get the shape to determine dimensions
-	JPPyObject shape_obj = JPPyObject::call(PyObject_GetAttrString(source, "shape"));
-	Py_ssize_t ndim = 1;
-	if (!shape_obj.isNull() && PyTuple_Check(shape_obj.get()))
+	// A source with a shape attribute (numpy and look-alikes) is converted
+	// by that shape, with items from iterating it, which keeps the item
+	// types it gives (a numpy int32 boxes as Integer).  Anything else, and a
+	// memoryview (which can't be iterated in more than one dimension), takes
+	// its dimensions and items from the buffer already held.
+	Py_ssize_t ndim = view.ndim;
+	JPPyObject items = JPPyObject::use(source);
+	JPPyObject shape;
+	if (!PyMemoryView_Check(source))
 	{
-		ndim = PyTuple_Size(shape_obj.get());
+		PyObject *attr = PyObject_GetAttrString(source, "shape");
+		if (attr == nullptr)
+		{
+			if (!PyErr_ExceptionMatches(PyExc_AttributeError))
+				return nullptr;
+			PyErr_Clear();
+		}
+		shape = JPPyObject::accept(attr);
 	}
-	else
+	if (!shape.isNull())
 	{
-		// If no shape attribute, assume 1D
-		PyErr_Clear();
+		ndim = PyTuple_Check(shape.get()) ? PyTuple_Size(shape.get()) : 1;
+	} else if (view.ndim < 1)
+	{
+		PyErr_SetString(PyExc_TypeError, "0-dimensional buffers cannot be converted to a Java array");
+		return nullptr;
+	} else
+	{
+		JPPyObject mv = JPPyObject::call(PyMemoryView_FromBuffer(&view));
+		PyObject *list = PyObject_CallMethod(mv.get(), "tolist", nullptr);
+		if (list != nullptr)
+			items = JPPyObject::call(list);
+		else if (PySequence_Check(source) && PyErr_ExceptionMatches(PyExc_NotImplementedError))
+			PyErr_Clear();  // a format memoryview can't unpack: iterate the sequence
+		else
+			return nullptr;
 	}
 
 	// Import jpype module to get JArray
@@ -1071,7 +1096,7 @@ static PyObject *PyJPModule_convertBufferFallback(PyObject *source, PyObject *dt
 		return nullptr;
 
 	// Now construct the array with the source data
-	JPPyObject constructor_args = JPPyObject::call(Py_BuildValue("(O)", source));
+	JPPyObject constructor_args = JPPyObject::call(Py_BuildValue("(O)", items.get()));
 	if (constructor_args.isNull())
 		return nullptr;
 
