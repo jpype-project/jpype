@@ -172,7 +172,7 @@ static PyObject *PyJPArray_getItem(PyJPArray *self, PyObject *item)
 		if (i == -1 && PyErr_Occurred())
 			return nullptr;  // GCOVR_EXCL_LINE
 		// Java indexes with an int; a larger index must not wrap around.
-		if (i > std::numeric_limits<jsize>::max() || i < -(Py_ssize_t) std::numeric_limits<jsize>::max())
+		if (i > (std::numeric_limits<jsize>::max)() || i < -(Py_ssize_t) (std::numeric_limits<jsize>::max)())
 			JP_RAISE(PyExc_IndexError, "array index out of bounds");
 		return self->m_Array->getItem((jsize) i).keep();
 	}
@@ -246,7 +246,7 @@ static int PyJPArray_assignSubscript(PyJPArray *self, PyObject *item, PyObject *
 		if (i == -1 && PyErr_Occurred())
 			return -1;  // GCOVR_EXCL_LINE
 		// Java indexes with an int; a larger index must not wrap around.
-		if (i > std::numeric_limits<jsize>::max() || i < -(Py_ssize_t) std::numeric_limits<jsize>::max())
+		if (i > (std::numeric_limits<jsize>::max)() || i < -(Py_ssize_t) (std::numeric_limits<jsize>::max)())
 			JP_RAISE(PyExc_IndexError, "java array assignment out of bounds");
 		self->m_Array->setItem((jsize) i, value);
 		return 0;

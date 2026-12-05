@@ -1096,7 +1096,7 @@ static PyObject *PyJPClass_array(PyJPClass *self, PyObject *item)
 		Py_ssize_t sz = PyNumber_AsSsize_t(item, PyExc_ValueError);
 		if (sz == -1 && PyErr_Occurred())
 			return nullptr;
-		if (sz > std::numeric_limits<jint>::max() || sz < std::numeric_limits<jint>::min())
+		if (sz > (std::numeric_limits<jint>::max)() || sz < (std::numeric_limits<jint>::min)())
 		{
 			PyErr_SetString(PyExc_ValueError, "array size is too large for Java");
 			return nullptr;
@@ -1133,7 +1133,7 @@ static PyObject *PyJPClass_array(PyJPClass *self, PyObject *item)
 			Py_ssize_t n = PyNumber_AsSsize_t(t, PyExc_ValueError);
 			if (n == -1 && PyErr_Occurred())
 				return nullptr;
-			if (n > std::numeric_limits<jint>::max())
+			if (n > (std::numeric_limits<jint>::max)())
 			{
 				PyErr_SetString(PyExc_ValueError, "array size is too large for Java");
 				return nullptr;
