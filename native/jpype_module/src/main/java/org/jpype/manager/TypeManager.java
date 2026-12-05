@@ -114,14 +114,6 @@ public class TypeManager
   }
 
   /**
-   * Find a wrapper for a class.
-   * <p>
-   * Creates one if needed. This a front end used by JPype.
-   *
-   * @param cls
-   * @return the JPClass, or 0 it one cannot be created.
-   */
-  /**
    * Checks whether a synthetic class name is that of a lambda class.
    * <p>
    * Lambda classes are named Outer$$Lambda$N/0x... up to JDK 20 and
@@ -136,6 +128,14 @@ public class TypeManager
     return name.contains("$$Lambda") || name.contains("$$ExternalSyntheticLambda");
   }
 
+  /**
+   * Find a wrapper for a class.
+   * <p>
+   * Creates one if needed. This a front end used by JPype.
+   *
+   * @param cls
+   * @return the JPClass, or 0 it one cannot be created.
+   */
   public synchronized long findClass(Class<?> cls)
   {
     if (cls == null)
