@@ -842,6 +842,15 @@ class ProxyReturnConversionTestCase(common.JPypeTestCase):
         proxy = self._proxy("java.util.function.LongSupplier", "getAsLong", 2 ** 40)
         self.assertEqual(proxy.getAsLong(), 2 ** 40)
 
+    def testLambdaFloatToIntRejected(self):
+        # A Python callable passed as a functional interface is a proxy too.
+        # True division gives a float even when the result is whole.
+        half = JObject(lambda x: x / 2, "java.util.function.IntUnaryOperator")
+        with self.assertRaises(TypeError):
+            half.applyAsInt(4)
+        half = JObject(lambda x: x // 2, "java.util.function.IntUnaryOperator")
+        self.assertEqual(half.applyAsInt(4), 2)
+
     def testReferenceReturnsAccepted(self):
         proxy = self._proxy("java.util.function.Supplier", "get", "text")
         self.assertEqual(proxy.get(), "text")
