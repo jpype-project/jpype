@@ -1,0 +1,9 @@
+A Python proxy's return value is now held to the same standard as a method
+argument: it must convert implicitly to the declared Java return type.  This
+includes Python functions and lambdas passed as a functional interface
+(``IntSupplier``, ``IntUnaryOperator`` and so on).  Returning a float such as
+``1.5`` or ``2.0`` where Java expects ``int``, ``long``, ``short``, ``byte`` or
+``boolean`` used to be silently truncated and now raises ``TypeError``.  Watch
+for true division: ``lambda x: x / 2`` returns ``2.0`` for ``4``, so use
+``x // 2`` or ``int(...)`` to narrow deliberately.  Integers, and widening such
+as ``int`` or ``float`` to ``double``, are unaffected. #1540
