@@ -42,6 +42,19 @@ class ExceptionTestCase(common.JPypeTestCase):
             self.assertTrue(str(trace).startswith(
                 'java.lang.RuntimeException: Foo'))
 
+    def testThrowingToString(self):
+        # The exception Java threw is reported even when its toString() or
+        # getMessage() throws, and even when every toString() throws again
+        # (#1704).  Its text falls back to the class name.
+        for name in ("jpype.exc.BadToStringException",
+                     "jpype.exc.BadToStringException$BadMessage",
+                     "jpype.exc.BadToStringException$Always"):
+            with self.subTest(name=name):
+                cls = JClass(name)
+                with self.assertRaises(cls) as cm:
+                    cls.raise_()
+                self.assertEqual(cm.exception.args, (name,))
+
     def testExceptionByJavaClass(self):
         ext = JClass('jpype.exc.ExceptionTest')
         try:
