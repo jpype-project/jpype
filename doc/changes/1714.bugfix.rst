@@ -1,0 +1,9 @@
+Converting a float to a Java integral type now follows the rule for Python
+values: an in-range value truncates toward zero, NaN raises ``ValueError`` and
+an out-of-range value raises ``OverflowError``.  This applies to numpy and
+other buffer conversions to Java arrays (which could silently produce
+``Integer.MIN_VALUE``) and to explicit casts such as ``JInt(1e20)`` (which
+wrapped).  Integers still wrap as a Java cast does.  An object with
+``__int__`` but no ``__index__`` is treated as a non-integer, and ``JChar()``
+now accepts the same numbers as ``JInt()``.  Byte-swapped half floats now
+convert correctly.
