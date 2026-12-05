@@ -81,6 +81,9 @@ class DriverManagerTestCase(common.JPypeTestCase):
         self.assertEqual(self.check(), ('jpype.sql.HarnessDriver',
                                         'HarnessDriver reached: ' + self.URL))
 
+    # On Android a Python thread has no context class loader, which is what
+    # DriverManager falls back to without a Java caller (#1690).
+    @(common.unittest.expectedFailure if common.isAndroid() else (lambda f: f))
     def testDriverManagerFromThread(self):
         # A Python thread has no Java frame of the application above the call.
         import threading
