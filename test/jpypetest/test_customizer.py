@@ -15,6 +15,7 @@
 #   See NOTICE file for details.
 #
 # *****************************************************************************
+import warnings
 import _jpype
 import jpype
 from jpype.types import *
@@ -216,3 +217,80 @@ class CustomizerTestCase(common.JPypeTestCase):
         # fix this was never set at all for a class created after the
         # retroactive registration.
         self.assertEqual(str(IRetroSub.removeA_), "jpype.override.Overrides.IRetroSub.remove")
+
+    def testFailedInitializerWarns(self):
+        # A failing __jclass_init__ must not leave the class half-built: the
+        # class is completed (later customizers, inner classes) and each
+        # failure is reported as a warning.
+        ran = []
+
+        @jpype.JImplementationFor("jpype.customizer.FailedInit.Tolerant")
+        class _First:
+            def __jclass_init__(cls):
+                raise RuntimeError("first failed")
+
+        @jpype.JImplementationFor("jpype.customizer.FailedInit.Tolerant")
+        class _Second:
+            def __jclass_init__(cls):
+                ran.append(cls)
+
+        @jpype.JImplementationFor("jpype.customizer.FailedInit.Tolerant")
+        class _Third:
+            def __jclass_init__(cls):
+                raise ValueError("third failed")
+
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            Tolerant = JClass("jpype.customizer.FailedInit$Tolerant")
+        # One warning for the class, listing every failure.
+        messages = [str(w.message) for w in caught
+                    if issubclass(w.category, RuntimeWarning)]
+        self.assertEqual(len(messages), 1)
+        self.assertIn("_First", messages[0])
+        self.assertIn("RuntimeError: first failed", messages[0])
+        self.assertIn("_Third", messages[0])
+        self.assertIn("ValueError: third failed", messages[0])
+        self.assertEqual(ran, [Tolerant])
+        self.assertIs(Tolerant.Inner,
+                      JClass("jpype.customizer.FailedInit$Tolerant$Inner"))
+
+    def testFailedInitializerAsError(self):
+        # With warnings turned into errors the first JClass() raises, but the
+        # class is still complete for later uses.
+        ran = []
+
+        @jpype.JImplementationFor("jpype.customizer.FailedInit.Strict")
+        class _First:
+            def __jclass_init__(cls):
+                raise RuntimeError("strict failed")
+
+        @jpype.JImplementationFor("jpype.customizer.FailedInit.Strict")
+        class _Second:
+            def __jclass_init__(cls):
+                ran.append(cls)
+
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            with self.assertRaisesRegex(RuntimeWarning, "strict failed"):
+                JClass("jpype.customizer.FailedInit$Strict")
+        Strict = JClass("jpype.customizer.FailedInit$Strict")
+        self.assertEqual(ran, [Strict])
+        self.assertIs(Strict.Inner,
+                      JClass("jpype.customizer.FailedInit$Strict$Inner"))
+
+    def testFailedInnerInitializerAsError(self):
+        # An inner class whose customizer fails, with warnings as errors,
+        # must not stop its enclosing class from attaching its other inner
+        # classes.
+        @jpype.JImplementationFor("jpype.customizer.FailedInit.Nested.A")
+        class _A:
+            def __jclass_init__(cls):
+                raise RuntimeError("inner failed")
+
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            with self.assertRaisesRegex(RuntimeWarning, "inner failed"):
+                JClass("jpype.customizer.FailedInit$Nested")
+        Nested = JClass("jpype.customizer.FailedInit$Nested")
+        self.assertIs(Nested.A, JClass("jpype.customizer.FailedInit$Nested$A"))
+        self.assertIs(Nested.B, JClass("jpype.customizer.FailedInit$Nested$B"))

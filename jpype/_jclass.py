@@ -15,6 +15,8 @@
 #   See NOTICE file for details.
 #
 # *****************************************************************************
+import traceback
+import warnings
 import _jpype
 from ._pykeywords import pysafe
 from . import _jcustomizer
@@ -139,20 +141,54 @@ def _jclassPre(name, bases, members):
 
 
 def _jclassPost(res, *args):
-    # Post customizers
-    hints = _jcustomizer.getClassHints(res.__name__)
-    res._hints = hints
-    hints.applyInitializer(res)
+    # The class is cached before this runs and is kept for the life of the
+    # JVM, so it must be completed.  Problems with customizers (and inner
+    # classes) are collected and reported in one warning after the class is
+    # built, rather than raised part way through.
+    errors = []
+    try:
+        # Post customizers
+        hints = _jcustomizer.getClassHints(res.__name__)
+        res._hints = hints
+        hints.applyInitializer(res, errors)
 
-    # Attach public inner classes we find
-    #   Due to bootstrapping, we must wait until java.lang.Class is defined
-    #   before we can access the class structures.
-    if _jpype._java_lang_Class:
-        for cls in res.class_.getDeclaredClasses():
-            if cls.getModifiers() & 1 == 0:
-                continue
-            wrapper = _jpype.JClass(cls)
-            res._customize(str(cls.getSimpleName()), wrapper)
+        # Attach public inner classes we find
+        #   Due to bootstrapping, we must wait until java.lang.Class is defined
+        #   before we can access the class structures.
+        if _jpype._java_lang_Class:
+            for cls in res.class_.getDeclaredClasses():
+                if cls.getModifiers() & 1 == 0:
+                    continue
+                name = str(cls.getSimpleName())
+                try:
+                    wrapper = _jpype.JClass(cls)
+                except Exception as ex:
+                    # The inner class reported a problem (with warnings as
+                    # errors, its own customizer warning).  It is cached
+                    # complete in that case, so fetch it again; if it can't
+                    # be loaded at all, leave it out.
+                    errors.append(("Inner class %s" % name, ex))
+                    try:
+                        wrapper = _jpype.JClass(cls)
+                    except Exception:
+                        continue
+                res._customize(name, wrapper)
+    finally:
+        if errors:
+            _warnClassErrors(res, errors)
+
+
+def _warnClassErrors(res, errors):
+    parts = []
+    for what, ex in errors:
+        if isinstance(ex, Warning):
+            # Already formatted by the inner class.
+            parts.append("%s: %s" % (what, ex))
+        else:
+            parts.append("%s raised:\n%s" % (what, "".join(
+                traceback.format_exception(type(ex), ex, ex.__traceback__))))
+    warnings.warn("Problems while creating %s; the rest of each failed step was skipped.\n\n%s"
+                  % (res.__name__, "\n".join(parts)), RuntimeWarning)
 
 
 def _jclassDoc(cls):

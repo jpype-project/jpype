@@ -1,0 +1,4 @@
+A customizer whose ``__jclass_init__`` raises no longer leaves its Java class
+half-built.  The class is completed (other customizers and inner classes are
+still applied) and the failures are reported in one ``RuntimeWarning`` with
+their tracebacks.
