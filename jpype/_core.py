@@ -542,10 +542,23 @@ def _JTerminate():
 
 
 # Android has no shutdownJVM()/_jpype.shutdown at all (DVM can't be
-# stopped mid-process, see doc/android.rst) - only register this hook where
-# there's something for it to call.
+# stopped mid-process, see doc/android.rst).  The JVM outlives Python there,
+# so stop just the reference queue at exit; otherwise its worker thread can
+# release Python objects while the interpreter is finalizing.  Like the
+# desktop hook, it is skipped when jpype.config.onexit is False.
+def _JStopReferenceQueue():
+    try:
+        import jpype.config
+        if jpype.config.onexit and _jpype.isStarted():
+            _jpype.JClass('org.jpype.ref.JPypeReferenceQueue').getInstance().stopWorker()
+    except Exception:
+        pass  # we are exiting anyway
+
+
 if hasattr(_jpype, 'shutdown'):
     atexit.register(_JTerminate)
+else:
+    atexit.register(_JStopReferenceQueue)
 
 
 @deprecated("java.lang.Thread.isAttached")
