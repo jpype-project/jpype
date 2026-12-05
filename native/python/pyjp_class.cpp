@@ -935,11 +935,28 @@ static int PyJPClass_setClass(PyObject *self, PyObject *type, PyObject *closure)
 	JP_PY_CATCH(-1);
 }
 
+// The Java class behind a class wrapper.  JInterface, JArray and
+// JException stand for a group of classes and have none; for those raise
+// the given error (TypeError unless the caller chooses another) instead of
+// dereferencing null.
+static JPClass *PyJPClass_getJPClass(PyJPClass *self, PyObject *error = PyExc_TypeError)
+{
+	JPClass *cls = self->m_Class;
+	if (cls == nullptr)
+		PyErr_Format(error, "'%s' is not a specific Java class",
+				((PyTypeObject*) self)->tp_name);
+	return cls;
+}
+
 static PyObject *PyJPClass_hints(PyJPClass *self, PyObject *closure)
 {
 	JP_PY_TRY("PyJPClass_hints");
 	PyJPModule_getContext();
-	JPPyObject hints = JPPyObject::use(self->m_Class->getHints());
+	// AttributeError, so hasattr() and getattr() with a default still work.
+	JPClass *cls = PyJPClass_getJPClass(self, PyExc_AttributeError);
+	if (cls == nullptr)
+		return nullptr;
+	JPPyObject hints = JPPyObject::use(cls->getHints());
 	if (hints.get() == nullptr)
 		Py_RETURN_NONE; // GCOVR_EXCL_LINE only triggered if JClassPost failed
 
@@ -975,14 +992,17 @@ static int PyJPClass_setHints(PyObject *self, PyObject *value, PyObject *closure
 {
 	JP_PY_TRY("PyJPClass_setHints", self);
 	PyJPModule_getContext();
-	auto *cls = (PyJPClass*) self;
-	PyObject *hints = cls->m_Class->getHints();
+	// AttributeError, as for a class whose hints are already set.
+	JPClass *cls = PyJPClass_getJPClass((PyJPClass*) self, PyExc_AttributeError);
+	if (cls == nullptr)
+		return -1;
+	PyObject *hints = cls->getHints();
 	if (hints != nullptr)
 	{
 		PyErr_SetString(PyExc_AttributeError, "_hints can't be set");
 		return -1;
 	}
-	cls->m_Class->setHints(value);
+	cls->setHints(value);
 	return 0;
 	JP_PY_CATCH(-1);
 }
@@ -1020,7 +1040,9 @@ static PyObject *PyJPClass_canCast(PyJPClass *self, PyObject *other)
 	JP_PY_TRY("PyJPClass_canCast");
 	JPJavaFrame frame = JPJavaFrame::outer();
 
-	JPClass *cls = self->m_Class;
+	JPClass *cls = PyJPClass_getJPClass(self);
+	if (cls == nullptr)
+		return nullptr;
 
 	// Test the conversion
 	JPMatch match(&frame, other);
@@ -1037,7 +1059,9 @@ static PyObject *PyJPClass_canConvertToJava(PyJPClass *self, PyObject *other)
 	JP_PY_TRY("PyJPClass_canConvertToJava");
 	JPJavaFrame frame = JPJavaFrame::outer();
 
-	JPClass *cls = self->m_Class;
+	JPClass *cls = PyJPClass_getJPClass(self);
+	if (cls == nullptr)
+		return nullptr;
 
 	// Test the conversion
 	JPMatch match(&frame, other);
@@ -1085,9 +1109,8 @@ static PyObject *PyJPClass_array(PyJPClass *self, PyObject *item)
 		// this path.
 		// If __class_getitem__ is not implemented in this class, the raised AttributeError
 		// will make its way back to Python.
-		PyObject *res = PyObject_CallMethod((PyObject *)self, "__class_getitem__", "O", item);
-		Py_DECREF(item);
-		return res;
+		// item is borrowed; it must not be released here.
+		return PyObject_CallMethod((PyObject *)self, "__class_getitem__", "O", item);
 	}
 
 	if (PyIndex_Check(item))
@@ -1169,8 +1192,14 @@ static PyObject *PyJPClass_array(PyJPClass *self, PyObject *item)
 static PyObject *PyJPClass_cast(PyJPClass *self, PyObject *other)
 {
 	JP_PY_TRY("PyJPClass_cast");
+	// This is also the @ slot, which Python calls for "value @ cls" with the
+	// value first; only "cls @ value" is a cast.
+	if (!PyJPClass_Check((PyObject*) self))
+		Py_RETURN_NOTIMPLEMENTED;
 	JPJavaFrame frame = JPJavaFrame::outer();
-	JPClass *type = self->m_Class;
+	JPClass *type = PyJPClass_getJPClass(self);
+	if (type == nullptr)
+		return nullptr;
 	JPClass *valCls = PyJPValue_getJPClass(other);
 
 	// Cast on non-Java
@@ -1250,7 +1279,9 @@ static PyObject *PyJPClass_convertToJava(PyJPClass *self, PyObject *other)
 	JP_PY_TRY("PyJPClass_convertToJava");
 	JPJavaFrame frame = JPJavaFrame::outer();
 
-	JPClass *cls = self->m_Class;
+	JPClass *cls = PyJPClass_getJPClass(self);
+	if (cls == nullptr)
+		return nullptr;
 
 	// Test the conversion
 	JPMatch match(&frame, other);
