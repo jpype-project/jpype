@@ -21,9 +21,6 @@
 #include "jp_proxy.h"
 #include "jp_platform.h"
 #include "jp_gc.h"
-#include <cstdlib>
-#include <cstring>
-#include <fstream>
 
 #ifdef WIN32
 #include <Windows.h>
@@ -178,68 +175,6 @@ void JPContext::loadEntryPoints(const string& path)
 namespace
 {
 
-// Reads JAVA_VERSION from a JDK "release" file, such as 17 for
-// JAVA_VERSION="17.0.2"; -1 if the file can't be opened, 0 if it has no
-// usable version.  Paths are UTF-8, as for loading the JVM library.
-int readReleaseVersion(const string& path)
-{
-#ifdef WIN32
-	wchar_t *wpath = Py_DecodeLocale(path.c_str(), nullptr);
-	if (wpath == nullptr)
-		return -1;
-	FILE *release = _wfopen(wpath, L"r");
-	PyMem_RawFree(wpath);
-#else
-	FILE *release = fopen(path.c_str(), "r");
-#endif
-	if (release == nullptr)
-		return -1;
-	int version = 0;
-	char line[256];
-	while (fgets(line, sizeof (line), release) != nullptr)
-	{
-		if (strncmp(line, "JAVA_VERSION=", 13) != 0)
-			continue;
-		const char *start = strpbrk(line, "0123456789");
-		// Java 8 and older are numbered 1.x, and are too old here anyway.
-		if (start != nullptr)
-			version = atoi(start);
-		break;
-	}
-	fclose(release);
-	return version;
-}
-
-// The feature version of the Java installation holding vmPath, or 0 if
-// unknown.  JNI has no version constant between 10 and 19, so this is how
-// a JDK 17 to 20 is told apart from an older one before the JVM starts.
-//
-// The release file is at the installation root.  From JDK 9 the JVM library
-// is two levels below it (lib/server, or bin\server on Windows), or one for
-// Contents/Home/lib/libjli.dylib on macOS.  The macOS finder may also pick
-// Contents/MacOS/libjli.dylib, whose root is Contents/Home.  Only the folders
-// up to the third one above the library are read, so a release file
-// belonging to some outer folder is never used.
-int javaFeatureVersion(const string& vmPath)
-{
-	string dir = vmPath;
-	for (int level = 0; level < 3; ++level)
-	{
-		size_t sep = dir.find_last_of("/\\");
-		if (sep == string::npos)
-			return 0;
-		dir.resize(sep);
-		int version = readReleaseVersion(dir + "/release");
-		if (version < 0 && dir.size() >= 9
-				&& dir.compare(dir.size() - 9, 9, "/Contents") == 0)
-			version = readReleaseVersion(dir + "/Home/release");
-		// A release file without a version is not a JDK's; keep looking.
-		if (version > 0)
-			return version;
-	}
-	return 0;
-}
-
 // Probe whether the JVM shared library supports JNI_VERSION_21 (JDK 21+).
 // JNI_GetDefaultJavaVMInitArgs fills in the highest JNI version the JVM
 // supports when asked for a version it doesn't recognize, so requesting
@@ -256,14 +191,6 @@ bool isJDK21OrLater(jint(JNICALL *getDefaultArgs)(void*))
 }
 
 } // namespace
-
-#ifdef JP_INSTRUMENTATION
-// Lets the tests check the release file lookup against each JDK layout.
-int JPContext_javaFeatureVersion(const string& vmPath)
-{
-	return javaFeatureVersion(vmPath);
-}
-#endif
 
 void JPContext::startJVM(const string& vmPath, const StringVector& args,
 		bool ignoreUnrecognized, bool convertStrings, bool interrupt)
@@ -282,29 +209,28 @@ void JPContext::startJVM(const string& vmPath, const StringVector& args,
 	// "restricted method" warning unless native access is explicitly
 	// enabled, see https://inside.java/2024/12/09/quality-heads-up/ (#1310).
 	// Default that on for JDK 21+ unless the caller already specified their
-	// own --enable-native-access option.  The option exists since JDK 17,
-	// so a user-specified one is passed on from there, and dropped only on
-	// an older or unknown JDK so it doesn't turn into a hard failure.
+	// own --enable-native-access option.
+	//
+	// The option exists since JDK 17, but only 21+ can be recognized here
+	// (JNI has no version constant between 10 and 19).  On a JDK that can't
+	// be identified, a caller's option is passed on and the JVM is told to
+	// ignore options it doesn't recognize: JDK 17 to 20 apply it, and an
+	// older JDK, which would refuse to start with it, skips it.
 	bool jdk21 = isJDK21OrLater(GetDefaultJavaVMInitArgs_Method);
-	bool nativeAccessKnown = jdk21 || javaFeatureVersion(vmPath) >= 17;
 	bool hasNativeAccessOption = false;
-	StringVector finalArgs;
-	finalArgs.reserve(args.size() + 1);
 	for (const auto& opt : args)
 	{
 		if (opt.rfind("--enable-native-access", 0) == 0)
-		{
-			if (!nativeAccessKnown)
-			{
-				JP_TRACE("Dropping --enable-native-access, JDK < 17", opt);
-				continue;
-			}
 			hasNativeAccessOption = true;
-		}
-		finalArgs.push_back(opt);
 	}
+	StringVector finalArgs(args);
 	if (jdk21 && !hasNativeAccessOption)
 		finalArgs.push_back("--enable-native-access=ALL-UNNAMED");
+	if (!jdk21 && hasNativeAccessOption)
+	{
+		JP_TRACE("JDK not known to be 21+, ignoring unrecognized options");
+		ignoreUnrecognized = true;
+	}
 
 	// Determine the memory requirements
 #define PAD(x) ((x+31)&~31)
