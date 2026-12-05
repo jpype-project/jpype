@@ -100,3 +100,52 @@ class ReferenceQueueExitTestCase(common.unittest.TestCase):
         self.assertIn("worker False", out)
         self.assertIn("running True", out)
         self.assertIn("kept True 1", out)
+
+
+class ReferenceQueueStopWorkerTestCase(common.JPypeTestCase):
+    """ The parts of the Android exit hook that can run inside the test
+    session; the worker is restarted afterwards. """
+
+    def setUp(self):
+        common.JPypeTestCase.setUp(self)
+        self.queue = JClass('org.jpype.ref.JPypeReferenceQueue').getInstance()
+
+    def workerAlive(self):
+        Thread = JClass('java.lang.Thread')
+        return any(str(t.getName()) == 'Python Reference Queue'
+                   for t in Thread.getAllStackTraces().keySet())
+
+    def testStopWorkerAndRestart(self):
+        self.assertTrue(self.workerAlive())
+        try:
+            self.queue.stopWorker()
+            self.assertFalse(self.workerAlive())
+            self.queue.stopWorker()  # a second call returns at once
+            self.assertTrue(self.queue.isRunning())
+        finally:
+            self.queue.start()
+        self.assertTrue(self.workerAlive())
+
+    def testExitHookHonoursOnexit(self):
+        import jpype.config
+        import jpype._core
+        old = jpype.config.onexit
+        jpype.config.onexit = False
+        try:
+            jpype._core._JStopReferenceQueue()
+        finally:
+            jpype.config.onexit = old
+        self.assertTrue(self.workerAlive())
+
+    def testExitHookIgnoresErrors(self):
+        import jpype._core
+
+        def fail():
+            raise RuntimeError("no JVM")
+        old = jpype._core._jpype.isStarted
+        jpype._core._jpype.isStarted = fail
+        try:
+            jpype._core._JStopReferenceQueue()  # must not raise
+        finally:
+            jpype._core._jpype.isStarted = old
+        self.assertTrue(self.workerAlive())

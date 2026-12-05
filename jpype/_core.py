@@ -555,10 +555,7 @@ def _JStopReferenceQueue():
         pass  # we are exiting anyway
 
 
-if hasattr(_jpype, 'shutdown'):
-    atexit.register(_JTerminate)
-else:
-    atexit.register(_JStopReferenceQueue)
+atexit.register(_JTerminate if hasattr(_jpype, 'shutdown') else _JStopReferenceQueue)
 
 
 @deprecated("java.lang.Thread.isAttached")
