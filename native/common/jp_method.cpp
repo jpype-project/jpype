@@ -215,7 +215,10 @@ static jobject getReceiver(JPMethodMatch& match)
 	JPMatch& self = match.m_Arguments[0];
 	JPClass* cls = self.getJPClass();
 	if (self.type >= JPMatch::_derived && cls != nullptr && !cls->isPrimitive())
-		return self.getJValue().l;
+		// The object itself, read from the wrapper.  An array slice's
+		// wrapper holds the whole array; a method called on the slice runs
+		// on that array.
+		return PyJPValue_getJValue(*self.frame, self.object).l;
 	return self.convert().l;
 }
 

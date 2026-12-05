@@ -132,6 +132,15 @@ class JMethodTestCase(common.JPypeTestCase):
     def testMethodClassCallWierd(self):
         self.assertEqual(self.cls.substring("foo", 1), "oo")
 
+    def testSliceReceiver(self):
+        # A method called on an array slice runs on the array it views, as a
+        # bound call and through the class.
+        ja = JArray(JInt)([1, 2, 3, 4])
+        view = ja[1:3]
+        self.assertEqual(view.hashCode(), ja.hashCode())
+        self.assertTrue(view.equals(ja))
+        self.assertEqual(JClass("java.lang.Object").hashCode(view), ja.hashCode())
+
     def testMethodClassCallPrimitive(self):
         # A JPype primitive is boxed to become the receiver; its raw value
         # is not an object (#1694).  Object.toString is called nonvirtually
