@@ -37,6 +37,21 @@ class BoxedTestCase(common.JPypeTestCase):
         self.Number = jpype.JClass('java.lang.Number')
         self.Comparable = jpype.JClass('java.lang.Comparable')
 
+    def testUnboxNull(self):
+        # A typed null of a boxed type has nothing to unbox; Java throws
+        # NullPointerException (#1692).
+        NPE = java.lang.NullPointerException
+        for t in (JBoolean, JByte, JChar, JShort, JInt, JLong, JFloat, JDouble):
+            with self.subTest(type=t.__name__):
+                a = JArray(t)(1)
+                with self.assertRaises(NPE):
+                    a[0] = JObject(None, t)
+        with self.assertRaises(NPE):
+            java.lang.Math.abs(JObject(None, JInt))
+        Fixture = JClass("jpype.common.Fixture")
+        with self.assertRaises(NPE):
+            Fixture.static_int_field = JObject(None, JInt)
+
     def testShort(self):
         c1 = 12345
         # Check passed from and passed to
