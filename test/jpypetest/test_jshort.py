@@ -254,7 +254,25 @@ class JShortTestCase(common.JPypeTestCase):
         self.checkTypeFail(JBoolean(False))
 
     def testCheckJChar(self):
-        self.checkType(JChar("A"))
+        # char to short narrows (JLS 5.1.3); Java does not pass a char
+        # where a short is taken.
+        self.checkTypeFail(JChar("A"))
+
+    def testJCharNotPassedAsShort(self):
+        # U+FFFF would arrive as -1.
+        Short = JClass("java.lang.Short")
+        with self.assertRaises(TypeError):
+            Short.valueOf(JChar("\uffff"))
+
+    def testJCharCastToShort(self):
+        # An explicit cast narrows as Java's (short) c does.
+        self.assertEqual(JShort(JChar("A")), 65)
+        self.assertEqual(JShort(JChar("\uffff")), -1)
+        self.assertEqual(JShort @ JChar("\uffff"), -1)
+        # Java has no (Short) c; like a float, cast to short first.
+        with self.assertRaises(TypeError):
+            JClass("java.lang.Short") @ JChar("A")
+        self.assertEqual(JObject(JShort(JChar("A"))), 65)
 
     def testCheckJByte(self):
         self.checkType(JByte(-128))
