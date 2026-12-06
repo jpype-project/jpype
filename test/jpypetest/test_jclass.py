@@ -394,3 +394,26 @@ class JClassGenericWrapperTestCase(common.JPypeTestCase):
                 except (AttributeError, TypeError):
                     pass
         self.assertEqual(sys.getrefcount(item), before)
+
+
+class JClassDeallocTestCase(common.JPypeTestCase):
+
+    def testFreedTypeReleasesReferences(self):
+        # A class that fails to build is freed with its bases and its
+        # metaclass released.
+        import gc
+        import sys
+        Obj = JClass('java.lang.Object')
+        meta = type(Obj)
+        gc.collect()
+        b0, m0 = sys.getrefcount(Obj), sys.getrefcount(meta)
+        for _ in range(200):
+            try:
+                class X(Obj):
+                    pass
+            except TypeError:
+                pass
+        gc.collect()
+        self.assertLess(sys.getrefcount(Obj) - b0, 20)
+        self.assertLess(sys.getrefcount(meta) - m0, 20)
+
