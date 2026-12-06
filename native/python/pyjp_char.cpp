@@ -733,7 +733,7 @@ void PyJPChar_initType(PyObject* module)
 	// charLeafSpec comment above for tp_name, and FromSpecWithBases always
 	// baking in __module__ "_jpype" (right for _JChar itself, not this leaf).
 	leaf->tp_name = "JChar";
-	PyDict_SetItemString(leaf->tp_dict, "__module__", PyUnicode_FromString("jpype.types"));
+	PyDict_SetItemString(leaf->tp_dict, "__module__", JPPyObject::call(PyUnicode_FromString("jpype.types")).get());
 	JP_PY_CHECK(); // GCOVR_EXCL_LINE
 	PyModule_AddObject(module, "JChar", (PyObject*) leaf);
 	JP_PY_CHECK(); // GCOVR_EXCL_LINE
