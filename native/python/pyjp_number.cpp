@@ -108,7 +108,12 @@ static PyObject* newFloatFixed(PyTypeObject* type, double value)
 static bool isNull(PyObject *self)
 {
 	JPClass *cls = PyJPValue_getJPClass(self);
-	if (cls == nullptr || cls->isPrimitive())
+	if (cls == nullptr)
+		return false;
+	// shutdownJVM() frees the JPClass; JBoolean's str/repr reach here
+	// without a frame.
+	_ASSERT_JVM_RUNNING(JPContext_global);
+	if (cls->isPrimitive())
 		return false;
 	// Reconstructing families (Long/Boolean, see longJValue) never carry a
 	// jvalue that could be null -- tp_jvalue always boxes a live value.
@@ -340,7 +345,7 @@ static Py_hash_t PyJPNumberLong_hash(PyObject *self)
 			return Py_TYPE(Py_None)->tp_hash(Py_None);
 	}
 	return PyLong_Type.tp_hash(self);
-	JP_PY_CATCH(0);
+	JP_PY_CATCH(-1);
 }
 
 static Py_hash_t PyJPNumberFloat_hash(PyObject *self)
@@ -357,7 +362,7 @@ static Py_hash_t PyJPNumberFloat_hash(PyObject *self)
 			return Py_TYPE(Py_None)->tp_hash(Py_None);
 	}
 	return PyFloat_Type.tp_hash(self);
-	JP_PY_CATCH(0);
+	JP_PY_CATCH(-1);
 }
 
 static PyObject *PyJPBoolean_new(PyTypeObject *type, PyObject *args, PyObject *kwargs)
