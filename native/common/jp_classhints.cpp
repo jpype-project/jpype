@@ -512,6 +512,11 @@ public:
 			return match.type = JPMatch::_none;
 		}
 
+		// A buffer of Python objects is matched item by item, as a list is,
+		// by the sequence conversion.
+		if (isObjectFormat(buffer.getView().format))
+			return match.type = JPMatch::_none;
+
 		// If it is a buffer we only need to test the first item in the list
 		JPPySequence seq = JPPySequence::use(match.object);
 		jlong length = seq.size();
