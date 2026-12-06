@@ -120,7 +120,7 @@ JPMethodMatch::JPMethodMatch(JPJavaFrame &frame, JPPyObjectVector& args, bool ca
 	// A conversion added since a result was cached may choose another
 	// overload, so the hash includes the conversions' generation.
 	m_Hash = (callInstance ? 0 : 1000)
-			^ (long) ((unsigned long) JPClassHints::s_Generation.load(std::memory_order_relaxed) * 0x5851F42DUL);
+			^ (long) ((unsigned long) JPClassHints::s_Generation.load(std::memory_order_acquire) * 0x5851F42DUL);
 	bool cacheable = true;
 	for (size_t i = 0; i < args.size(); ++i)
 	{
