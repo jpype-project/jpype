@@ -532,3 +532,19 @@ class BoxedExplicitCastTestCase(common.JPypeTestCase):
         self.check(JBoolean, JClass("java.lang.Boolean"),
                    [True, 1.5, 0.0, float("nan")])
 
+    def testProxyReturn(self):
+        # A proxy return takes explicit conversions, as for a primitive
+        # return; a boxed return type now does the same.
+        Boxed = JClass("jpype.boxed.Boxed")
+
+        @jpype.JImplements("jpype.boxed.Boxed$IntegerSource")
+        class Source:
+            def __init__(self, value):
+                self.value = value
+
+            @jpype.JOverride
+            def get(self):
+                return self.value
+
+        self.assertEqual(Boxed.callSource(Source(7)), 7)
+        self.assertEqual(Boxed.callSource(Source(1.5)), 1)
