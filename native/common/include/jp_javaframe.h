@@ -220,6 +220,7 @@ public:
 	jint RegisterNatives(jclass a0, const JNINativeMethod* a1, jint a2);
 
 	jboolean IsInstanceOf(jobject a0, jclass a1);
+	jboolean IsSameObject(jobject a0, jobject a1);
 	jboolean IsAssignableFrom(jclass a0, jclass a1);
 
 	jsize GetArrayLength(jarray a0);
