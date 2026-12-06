@@ -82,11 +82,8 @@ static int PyJPArray_init(PyObject *self, PyObject *args, PyObject *kwargs)
 			JPArray* srcArray = ((PyJPArray*) v)->m_Array;
 			if (srcArray->isSlice())
 			{
-				// Create a new array with the correct length and copy elements
-				jsize sliceLength = srcArray->getLength();
-				JPValue newArray = arrayClass->newArray(frame, sliceLength);
+				JPValue newArray(arrayClass, srcArray->clone(frame, v));
 				((PyJPArray*) self)->m_Array = new JPArray(newArray);
-				((PyJPArray*) self)->m_Array->setRange(0, sliceLength, 1, v);
 				PyJPValue_assignJavaSlot(frame, self, newArray);
 				return 0;
 			}
