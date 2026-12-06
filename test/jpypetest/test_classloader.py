@@ -13,6 +13,7 @@ The tests verify:
 - Class.forName() with explicit loader works
 - Multiple access patterns (direct, valueOf, JPackage) are consistent
 """
+import sys
 import jpype
 import common
 
@@ -145,3 +146,41 @@ class ClassLoaderTestCase(common.JPypeTestCase):
         test_obj = self.TestInterface()
         test_obj.setRole(role)
         self.assertEqual(test_obj.getRoleAsString(), "Slave")
+
+
+class JPypeClassLoaderAddURLTestCase(common.JPypeTestCase):
+    """addURL accepts URLs that are not local files (#1627)."""
+
+    def setUp(self):
+        common.JPypeTestCase.setUp(self)
+        # A fresh loader, so the shared context loader is left untouched.
+        self.loader = jpype.JClass("org.jpype.JPypeClassLoader")(None)
+        self.URL = jpype.JClass("java.net.URL")
+
+    def testHttpURL(self):
+        url = self.URL("http://example.invalid/some.jar")
+        self.loader.addURL(url)
+        self.assertIn(url, list(self.loader.getURLs()))
+
+    def testJarURL(self):
+        url = self.URL("jar:file:/no/such/file.jar!/")
+        self.loader.addURL(url)
+        self.assertIn(url, list(self.loader.getURLs()))
+
+    @common.unittest.skipIf(sys.platform == "win32",
+                            "a UNC path on Windows, which would look up the host")
+    def testFileURLWithAuthority(self):
+        url = self.URL("file://somehost/some/file.jar")
+        self.loader.addURL(url)
+        self.assertIn(url, list(self.loader.getURLs()))
+
+    def testFileURLWithQuery(self):
+        # Not a path on any platform.
+        url = self.URL("file:/some/file.jar?q=1")
+        self.loader.addURL(url)
+        self.assertIn(url, list(self.loader.getURLs()))
+
+    def testFileURLStillChangesCode(self):
+        code = self.loader.getCode()
+        self.loader.addURL(self.URL("file:/no/such/file.jar"))
+        self.assertNotEqual(self.loader.getCode(), code)
