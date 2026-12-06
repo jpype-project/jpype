@@ -695,8 +695,11 @@ class DispatchCacheContentsTestCase(common.JPypeTestCase):
             pass
         plain, withz = Num(1.0), Num(1.0)
         withz.z = 1
-        self.checkHistory(self.Contents.x, withz, plain)
+        # exact= accepts only the type itself (#1654), which a Protocol
+        # never is, so the attribute makes no difference.
+        self.assertEqual(self.Contents.x(withz), "x(Number)")
         self.assertEqual(self.Contents.x(plain), "x(Number)")
+        self.assertEqual(self.Contents.x(withz), "x(Number)")
 
     def testExcludedProtocol(self):
         Excluded = JClass('jpype.overloads.DispatchCache$Excluded')

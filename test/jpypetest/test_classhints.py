@@ -95,6 +95,83 @@ class ClassHintsTestCase(common.JPypeTestCase):
         dt = datetime.datetime(1969, 12, 31, 23, 59, 59, 500000)
         self.assertEqual(str(jpype.JObject(dt, Instant)), "1969-12-31T23:59:59.500Z")
 
+    def testInstantDatetimeSubclass(self):
+        # Subclasses of datetime, such as pandas.Timestamp, convert too.
+        import datetime
+
+        class MyDatetime(datetime.datetime):
+            pass
+        Instant = jpype.JClass("java.time.Instant")
+        dt = MyDatetime(2024, 1, 1, 12)
+        self.assertEqual(str(jpype.JObject(dt, Instant)), "2024-01-01T12:00:00Z")
+
+    def testConvertExactRejectsSubclass(self):
+        # exact= accepts only the type itself (#1654).
+        class Base:
+            pass
+
+        class Derived(Base):
+            pass
+        cht = self.ClassHintsTest
+
+        @jpype.JConversion(self.Custom, exact=Base)
+        def BaseToCustom(jcls, obj):
+            return self.MyCustom(obj)
+        base = Base()
+        cht.call(base)
+        self.assertIs(cht.input.arg, base)
+        with self.assertRaises(TypeError):
+            cht.call(Derived())
+
+    def testConvertExactRejectsProtocol(self):
+        # exact= with a runtime checkable Protocol does not accept objects
+        # that merely have its attributes (#1654).
+        from typing import Protocol, runtime_checkable
+
+        @runtime_checkable
+        class Shaped(Protocol):
+            def shape_1654(self):
+                ...
+
+        class HasShape:
+            def shape_1654(self):
+                pass
+        self.assertIsInstance(HasShape(), Shaped)
+
+        @jpype.JConversion(self.Custom, exact=Shaped)
+        def ShapedToCustom(jcls, obj):
+            return self.MyCustom(obj)
+        with self.assertRaises(TypeError):
+            self.ClassHintsTest.call(HasShape())
+
+    def testConvertInstanceofErrorRaises(self):
+        # An error from isinstance() is raised, not taken as a match.
+        # Conversions are global, so it only fails during this test.
+        failing = [True]
+
+        class Failing(type):
+            def __instancecheck__(cls, obj):
+                if failing[0]:
+                    raise LookupError("isinstance failed")
+                return False
+
+        class Marker(metaclass=Failing):
+            pass
+        called = []
+
+        @jpype.JConversion(self.Custom, instanceof=Marker)
+        def MarkerToCustom(jcls, obj):
+            called.append(obj)
+            return self.MyCustom(obj)
+        try:
+            with self.assertRaisesRegex(LookupError, "isinstance failed"):
+                self.ClassHintsTest.call(object())
+            with self.assertRaisesRegex(LookupError, "isinstance failed"):
+                self.Custom._canConvertToJava(object())
+        finally:
+            failing[0] = False
+        self.assertEqual(called, [])
+
     def testPath(self):
         import pathlib
         JPath = jpype.JClass("java.nio.file.Path")
