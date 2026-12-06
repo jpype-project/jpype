@@ -273,6 +273,19 @@ class JShortTestCase(common.JPypeTestCase):
         with self.assertRaises(TypeError):
             JClass("java.lang.Short") @ JChar("A")
         self.assertEqual(JObject(JShort(JChar("A"))), 65)
+        with self.assertRaises(TypeError):
+            JObject(JChar("A"), JShort)
+
+    def testJCharShortArrayItem(self):
+        a = JArray(JShort)(1)
+        with self.assertRaises(TypeError):
+            a[0] = JChar("A")
+
+    def testJCharPicksIntOverload(self):
+        # As in Java: char widens to int, but does not convert to short.
+        Test1 = JClass("jpype.overloads.Test1")
+        self.assertEqual(Test1.shortOrInt(JChar("A")), "int")
+        self.assertEqual(Test1.shortOrInt(JShort(1)), "short")
 
     def testCheckJByte(self):
         self.checkType(JByte(-128))
