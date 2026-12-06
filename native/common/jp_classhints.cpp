@@ -17,6 +17,7 @@
 
 #include <Python.h>
 #include "jpype.h"
+#include "jp_array.h"
 #include "jp_arrayclass.h"
 #include "jp_classhints.h"
 #include "jp_proxy.h"
@@ -40,8 +41,14 @@ void JPMatch::resolveSlot()
 		return;
 	m_SlotResolved = true;
 	m_SlotClass = PyJPValue_getJPClass(object);
-	if (m_SlotClass != nullptr && frame != nullptr)
-		m_SlotValue = PyJPValue_getJValue(*frame, object);
+	if (m_SlotClass == nullptr || frame == nullptr)
+		return;
+	m_SlotValue = PyJPValue_getJValue(*frame, object);
+	if (m_SlotClass->isArray() && PyObject_TypeCheck(object, PyJPArray_Type))
+	{
+		JPArray *array = ((PyJPArray*) object)->m_Array;
+		m_SlotSlice = array != nullptr && array->isSlice();
+	}
 }
 
 JPClass *JPMatch::getJPClass()
@@ -53,6 +60,15 @@ JPClass *JPMatch::getJPClass()
 jvalue JPMatch::getJValue()
 {
 	resolveSlot();
+	// A slice of a Java array is a view that shares the whole array's
+	// value.  Java has no views, so it receives a copy of the slice, made
+	// only when the value is converted.  Java's changes to the copy are
+	// not seen through the slice.
+	if (m_SlotSlice)
+	{
+		m_SlotSlice = false;
+		m_SlotValue.l = ((PyJPArray*) object)->m_Array->clone(*frame, object);
+	}
 	return m_SlotValue;
 }
 
@@ -244,7 +260,10 @@ public:
 		JPClass *retCls = PyJPValue_getJPClass(ret.get());
 		if (retCls != nullptr)
 		{
-			jvalue v = PyJPValue_getJValue(*match.frame, ret.get());
+			// Read it as an argument is read, so a returned array slice is
+			// copied.
+			JPMatch result(match.frame, ret.get());
+			jvalue v = result.getJValue();
 			JP_TRACE("Value", v.l);
 			// Primitive classes never consult user conversions, so the target
 			// is a reference type and the result must be one too.
