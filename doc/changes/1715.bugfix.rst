@@ -1,0 +1,5 @@
+``JArray.of()`` no longer rejects a buffer exporter that refuses the most
+general buffer request but grants a simpler one, and no longer leaves an
+exception pending.  When no request is granted, the ``TypeError`` names the
+exporter's error as its cause, and an interrupt raised by the exporter
+propagates.
