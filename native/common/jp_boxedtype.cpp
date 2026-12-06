@@ -28,8 +28,14 @@ m_PrimitiveType(primitiveType)
 {
 	if (name != "java.lang.Void")
 	{
-		string s = string("(") + primitiveType->getTypeCode() + ")V";
-		m_CtorID = frame.GetMethodID(clss, "<init>", s.c_str());
+		// Box with valueOf, as Java's autoboxing does, so Boolean gives the
+		// Boolean.TRUE/FALSE singletons and small integers give Java's cached
+		// objects.  Code that compares boxed values by identity relies on it.
+		string s = string("(") + primitiveType->getTypeCode() + ")L" + name + ";";
+		for (char &c : s)
+			if (c == '.')
+				c = '/';
+		m_ValueOfID = frame.GetStaticMethodID(clss, "valueOf", s.c_str());
 	}
 
 	m_DoubleValueID = nullptr;
@@ -101,7 +107,7 @@ void JPBoxedType::getConversionInfo(JPConversionInfo &info)
 
 jobject JPBoxedType::box(JPJavaFrame &frame, jvalue v)
 {
-	return frame.NewObjectA(m_Class.get(), m_CtorID, &v);
+	return frame.CallStaticObjectMethodA(m_Class.get(), m_ValueOfID, &v);
 }
 
 JPPyObject JPBoxedType::convertToPythonObject(JPJavaFrame& frame, jvalue value, bool cast)
