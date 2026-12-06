@@ -936,6 +936,12 @@ static PyObject *PyJPClass_class(PyObject *self, PyObject *closure)
 static int PyJPClass_setClass(PyObject *self, PyObject *type, PyObject *closure)
 {
 	JP_PY_TRY("PyJPClass_setClass", self);
+	// A delete arrives here with no value.
+	if (type == nullptr)
+	{
+		PyErr_SetString(PyExc_AttributeError, "class_ can't be deleted");
+		return -1;
+	}
 	self = (PyObject*) PyJPClass_real(self);
 	JPJavaFrame frame = JPJavaFrame::outer();
 	JPContext *context = frame.getContext();
