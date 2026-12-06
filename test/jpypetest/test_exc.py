@@ -238,3 +238,28 @@ class StackTraceTestCase(common.JPypeTestCase):
         # An enclosing trace starting at the cause's first frame leaves
         # nothing unique.
         self.assertEqual(len(ctx.getStackTrace(inner, inner)), 0)
+
+
+@common.unittest.skipUnless(hasattr(__import__("signal"), "setitimer"), "needs setitimer")
+class SignalDuringJavaExceptionTestCase(common.JPypeTestCase):
+
+    def testSignalHandlerWins(self):
+        # A signal arrives while Java is blocked, then the Java call throws.
+        # The signal handler's exception is raised, not the Java one.
+        import signal
+
+        class Alarm(Exception):
+            pass
+
+        def handler(signum, frame):
+            raise Alarm()
+        old = signal.signal(signal.SIGALRM, handler)
+        try:
+            future = JClass("java.util.concurrent.CompletableFuture")()
+            TimeUnit = JClass("java.util.concurrent.TimeUnit")
+            signal.setitimer(signal.ITIMER_REAL, 0.05)
+            with self.assertRaises(Alarm):
+                future.get(500, TimeUnit.MILLISECONDS)  # TimeoutException
+        finally:
+            signal.setitimer(signal.ITIMER_REAL, 0)
+            signal.signal(signal.SIGALRM, old)
