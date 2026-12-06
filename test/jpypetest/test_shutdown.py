@@ -107,6 +107,58 @@ class ShutdownSignalWarningTest(unittest.TestCase):
         self.assertIn(b"PRE-JVM-RESTORED", result.stdout)
 
 
+@unittest.skipIf(sys.platform == "win32", "POSIX signals")
+class ShutdownUserSignalTest(unittest.TestCase):
+    # After shutdownJVM() the process handles SIGTERM, SIGINT and SIGHUP as
+    # it did before startJVM(); the JVM's handlers would drop them.
+
+    def _signal(self, name, setup=""):
+        script = (
+            "import jpype, os, signal, time\n"
+            + setup +
+            "jpype.startJVM(convertStrings=False)\n"
+            "jpype.shutdownJVM()\n"
+            "try:\n"
+            "    os.kill(os.getpid(), signal.%s)\n"
+            "    time.sleep(10)\n"
+            "    print('ignored', flush=True)\n"
+            "except KeyboardInterrupt:\n"
+            "    print('interrupted', flush=True)\n" % name)
+        return subprocess.run([sys.executable, "-c", script],
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                              timeout=120)
+
+    def testTerm(self):
+        import signal
+        result = self._signal("SIGTERM")
+        self.assertEqual(result.returncode, -signal.SIGTERM, result.stdout)
+
+    def testHangup(self):
+        import signal
+        result = self._signal("SIGHUP")
+        self.assertEqual(result.returncode, -signal.SIGHUP, result.stdout)
+
+    def testInterrupt(self):
+        result = self._signal("SIGINT")
+        self.assertIn(b"interrupted", result.stdout, result.stderr)
+
+    def testHandlerSetDuringJVMKept(self):
+        # A handler Python set while the JVM ran is not replaced.
+        script = (
+            "import jpype, os, signal, time\n"
+            "jpype.startJVM(convertStrings=False)\n"
+            "signal.signal(signal.SIGTERM, lambda *a: print('handled', flush=True))\n"
+            "jpype.shutdownJVM()\n"
+            "os.kill(os.getpid(), signal.SIGTERM)\n"
+            "time.sleep(0.5)\n"
+            "print('done', flush=True)\n")
+        result = subprocess.run([sys.executable, "-c", script],
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                timeout=120)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(b"handled", result.stdout)
+
+
 class ShutdownParkedDaemonProxyTest(unittest.TestCase):
     """A Python proxy invoked from a *daemon* thread can still be blocked
     inside its Python callback when shutdownJVM() runs: DestroyJavaVM()
