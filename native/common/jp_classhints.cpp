@@ -80,11 +80,39 @@ static long functionDefaults(PyObject* func)
 	return PyTuple_Check(defaults.get()) ? 1 + (long) PyTuple_GET_SIZE(defaults.get()) : 0;
 }
 
+std::atomic<long> JPClassHints::s_Generation{0};
+
+// The type's version tag, which CPython changes whenever the type is
+// modified and never reuses for another type; 0 when the type has none.
+static unsigned int typeVersionTag(PyTypeObject *type)
+{
+	if (!PyType_HasFeature(type, Py_TPFLAGS_VALID_VERSION_TAG))
+	{
+#if PY_VERSION_HEX >= 0x030C0000
+		if (!PyUnstable_Type_AssignVersionTag(type))
+			return 0;
+#else
+		// Before 3.12 a type is given a tag by a lookup through the
+		// method cache.
+		static PyObject *name = PyUnicode_InternFromString("__jpype_version_tag__");
+		if (name != nullptr)
+			_PyType_Lookup(type, name);
+		if (!PyType_HasFeature(type, Py_TPFLAGS_VALID_VERSION_TAG))
+			return 0;
+#endif
+	}
+	return type->tp_version_tag;
+}
+
 JPMethodMatch::JPMethodMatch(JPJavaFrame &frame, JPPyObjectVector& args, bool callInstance)
 	: m_Arguments(args.size()), m_Type(JPMatch::_none), m_IsVarIndirect(false),// m_Overload(nullptr),
 	  m_Offset(0), m_Skip(0)
 {
-	m_Hash = callInstance ? 0 : 1000;
+	// A conversion added since a result was cached may choose another
+	// overload, so the hash includes the conversions' generation.
+	m_Hash = (callInstance ? 0 : 1000)
+			^ (long) ((unsigned long) JPClassHints::s_Generation.load(std::memory_order_relaxed) * 0x5851F42DUL);
+	bool cacheable = true;
 	for (size_t i = 0; i < args.size(); ++i)
 	{
 		PyObject *arg = args[i];
@@ -99,6 +127,13 @@ JPMethodMatch::JPMethodMatch(JPJavaFrame &frame, JPPyObjectVector& args, bool ca
 		m_Hash *= 0x10523C01;
 		PyTypeObject* type = Py_TYPE(arg);
 		m_Hash += (long)type;
+		// The version tag changes when the type is modified (a method such
+		// as __index__ added) and differs for a later type allocated at the
+		// same address.  A type without one is not cached.
+		unsigned int tag = typeVersionTag(type);
+		if (tag == 0)
+			cacheable = false;
+		m_Hash ^= (long) ((unsigned long) tag * 0x9E3779B1UL);
 
 		// Specialized fast-check for functional types
 		if (type == &PyFunction_Type)
@@ -133,6 +168,8 @@ JPMethodMatch::JPMethodMatch(JPJavaFrame &frame, JPPyObjectVector& args, bool ca
 			}
 		}
 	}
+	if (!cacheable)
+		m_Hash = -1;
 }
 
 JPConversion::~JPConversion() = default;
@@ -308,6 +345,7 @@ void JPClassHints::addAttributeConversion(const string &attribute, PyObject *con
 	JP_TRACE_IN("JPClassHints::addAttributeConversion", this);
 	JP_TRACE(attribute);
 	conversions.push_back(new JPAttributeConversion(attribute, conversion));
+	s_Generation++;
 	JP_TRACE_OUT;
 }
 
@@ -403,6 +441,7 @@ void JPClassHints::addTypeConversion(PyObject *type, PyObject *method, bool exac
 	if (PyJPClass_Check(type))
 		m_ConvertJava = true;
 	conversions.push_back(new JPTypeConversion(type, method, exact));
+	s_Generation++;
 	JP_TRACE_OUT;
 }
 
@@ -410,6 +449,7 @@ void JPClassHints::excludeConversion(PyObject *type)
 {
 	JP_TRACE_IN("JPClassHints::addTypeConversion", this);
 	conversions.push_front(new JPNoneConversion(type));
+	s_Generation++;
 	JP_TRACE_OUT;
 }
 
