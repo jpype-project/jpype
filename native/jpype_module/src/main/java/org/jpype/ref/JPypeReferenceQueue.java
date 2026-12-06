@@ -35,8 +35,8 @@ final public class JPypeReferenceQueue extends ReferenceQueue
   private final static JPypeReferenceQueue INSTANCE = new JPypeReferenceQueue();
   private JPypeReferenceSet hostReferences;
   private boolean isStopped = false;
+  private volatile boolean workerRunning = false;
   private Thread queueThread;
-  private Object queueStopMutex = new Object();
   private PhantomReference sentinel = null;
 
   public static JPypeReferenceQueue getInstance()
@@ -90,6 +90,7 @@ final public class JPypeReferenceQueue extends ReferenceQueue
   public void start()
   {
     isStopped = false;
+    workerRunning = true;
     queueThread = new Thread(new Worker(), "Python Reference Queue");
     queueThread.setDaemon(true);
     queueThread.start();
@@ -102,26 +103,44 @@ final public class JPypeReferenceQueue extends ReferenceQueue
    */
   public void stop()
   {
+    synchronized (this)
+    {
+      isStopped = true;
+    }
+    stopWorker();
+
+    // Empty the queue.
+    hostReferences.flush();
+  }
+
+  /**
+   * Stops the worker thread, without releasing the Python objects that Java
+   * still holds.
+   * <p>
+   * Used where the JVM outlives Python (Android), so that no Python cleanup
+   * runs while the interpreter is finalizing. Those objects, and any
+   * registered after this, are leaked on purpose: Java must never release a
+   * Python object once Python has exited.
+   */
+  public void stopWorker()
+  {
+    Thread thread;
+    synchronized (this)
+    {
+      if (!workerRunning)
+        return;
+      workerRunning = false;
+      thread = queueThread;
+    }
+    thread.interrupt();
     try
     {
-      synchronized (queueStopMutex)
-      {
-        synchronized (this)
-        {
-          isStopped = true;
-          queueThread.interrupt();
-        }
-
-        // wait for the thread to finish ...
-        queueStopMutex.wait(10000);
-      }
+      // wait for the thread to finish ...
+      thread.join(10000);
     } catch (InterruptedException ex)
     {
       // who cares ...
     }
-
-    // Empty the queue.
-    hostReferences.flush();
   }
 
   /**
@@ -154,7 +173,7 @@ final public class JPypeReferenceQueue extends ReferenceQueue
     @Override
     public void run()
     {
-      while (!isStopped)
+      while (workerRunning)
       {
         try
         {
@@ -178,11 +197,6 @@ final public class JPypeReferenceQueue extends ReferenceQueue
         {
           // don't know why ... don't really care ...
         }
-      }
-
-      synchronized (queueStopMutex)
-      {
-        queueStopMutex.notifyAll();
       }
     }
   }
