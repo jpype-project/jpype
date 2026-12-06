@@ -216,6 +216,7 @@ void JPLongType::setArrayRange(JPJavaFrame& frame, jarray a,
 			if (view.suboffsets && view.suboffsets[0] >= 0)
 				memory = *((char**) memory) + view.suboffsets[0];
 			jsize index = start;
+			checkNarrowing(view, "j");
 			jconverter conv = getConverter(view.format, (int) view.itemsize, "j");
 			for (Py_ssize_t i = 0; i < length; ++i, index += step)
 			{
