@@ -52,7 +52,7 @@ public class MissingDependency
     ClassLoader loader = new URLClassLoader(new URL[]
     {
       where
-    }, ClassLoader.getPlatformClassLoader())
+    }, null)  // the bootstrap loader; getPlatformClassLoader is not on Android
     {
       @Override
       protected Class<?> loadClass(String name, boolean resolve) throws ClassNotFoundException
