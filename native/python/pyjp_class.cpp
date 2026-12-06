@@ -705,9 +705,12 @@ static void PyJPClass_dealloc(PyJPClass *self)
 	// names and place among its bases' subclasses).  The type's reference
 	// to this metaclass, a heap type, is ours to drop, as subtype_dealloc
 	// does for a metaclass written in Python.
+	// m_Doc is released after the type is untracked and freed.
 	PyTypeObject *meta = Py_TYPE(self);
-	Py_CLEAR(self->m_Doc);
+	PyObject *doc = self->m_Doc;
+	self->m_Doc = nullptr;
 	PyType_Type.tp_dealloc((PyObject*) self);
+	Py_XDECREF(doc);
 	Py_DECREF(meta);
 	JP_PY_CATCH_NONE(); // GCOVR_EXCL_LINE
 }
