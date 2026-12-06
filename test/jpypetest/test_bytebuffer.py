@@ -90,8 +90,10 @@ class DirectBufferExportTestCase(common.JPypeTestCase):
         # A buffer too large for a Java ByteBuffer is refused, and the
         # Python buffer is not left exported.
         import mmap
-        m = mmap.mmap(-1, 2**31 + 1)
-        with self.assertRaises(Exception):
+        try:
+            m = mmap.mmap(-1, 2**31 + 1)
+        except OSError:
+            raise common.unittest.SkipTest("2 GiB mapping refused")
+        with self.assertRaises(jpype.java.lang.IllegalArgumentException):
             jpype.nio.convertToDirectBuffer(m)
         m.close()
-

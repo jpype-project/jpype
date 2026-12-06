@@ -458,11 +458,14 @@ static PyObject* PyJPModule_convertToDirectByteBuffer(PyObject* self, PyObject* 
 		// Create a byte buffer
 		jvalue v;
 		v.l = frame.NewDirectByteBuffer(vw.view->buf, vw.view->len);
+		if (v.l == nullptr)
+			JP_RAISE(PyExc_BufferError, "Unable to create a direct buffer");
 		bool readonly = vw.view->readonly;
 
 		// Bind lifespan of the view to the java object.  Every buffer
 		// derived from this one (read-only, duplicate, slice) keeps it
-		// reachable, but not each other, so this is the one watched.
+		// reachable; on current JDKs they do not keep each other, so this
+		// is the one watched.
 		frame.registerRef(v.l, vw.view, &releaseView);
 		vw.view = nullptr;
 
