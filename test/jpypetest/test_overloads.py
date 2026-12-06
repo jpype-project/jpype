@@ -774,6 +774,64 @@ class DispatchCacheContentsTestCase(common.JPypeTestCase):
             self.assertEqual(self.Contents.h(JL([1, 2])), "h(long[])")
 
 
+class DispatchCacheStaleTestCase(common.JPypeTestCase):
+    """A cached overload is not reused after something that changes the
+    resolution: a conversion added later, or a change to the argument's
+    class."""
+
+    def testConversionAddedAfterUse(self):
+        # A conversion added later can make another overload the better
+        # match.
+        from jpype import JConversion
+
+        class Foo:
+            pass
+
+        @JConversion('java.lang.Object', instanceof=Foo)
+        def _o(jcls, obj):
+            return JString('O')
+        sb = JClass('java.lang.StringBuilder')()
+        sb.append(Foo())
+
+        @JConversion('java.lang.String', instanceof=Foo)
+        def _s(jcls, obj):
+            return JString('S')
+        sb.append(Foo())
+        self.assertEqual(sb.toString(), 'OS')
+
+    def testTypeGainsIndex(self):
+        # A class changed after a call resolves as a fresh class would.
+        Math = JClass('java.lang.Math')
+
+        class A:
+            def __float__(self):
+                return -5.0
+        self.assertEqual(repr(Math.abs(A())), '5.0')
+        A.__index__ = lambda self: -5
+
+        class B:
+            def __float__(self):
+                return -5.0
+
+            def __index__(self):
+                return -5
+        self.assertEqual(repr(Math.abs(A())), repr(Math.abs(B())))
+
+    @common.requireInstrumentation
+    def testUserClassStillCached(self):
+        # An unchanged class keeps using the cache.
+        class A:
+            def __float__(self):
+                return -5.0
+        Math = JClass('java.lang.Math')
+        Math.abs(A())
+        _jpype.fault("JPMethodDispatch::findOverload::resolve")
+        try:
+            self.assertEqual(Math.abs(A()), 5.0)
+        finally:
+            _jpype.fault(None)
+
+
 class VarArgsHierarchyTestCase(common.JPypeTestCase):
     """Fixed-arity vs varargs overload specificity across primitives,
     Object, a Parent/Child hierarchy, and an unrelated type.
