@@ -598,3 +598,37 @@ class BoxedIdentityTestCase(common.JPypeTestCase):
         self.assertEqual(result.size(), 1)
         s = self.identitySet(java.lang.Boolean.TRUE)
         self.assertTrue(s.containsAll(result))
+
+
+class BoxedExplicitCastTestCase(common.JPypeTestCase):
+    """An explicit cast to a boxed type converts as the cast to its
+    primitive does, then boxes the result."""
+
+    def check(self, prim, boxed, values):
+        for v in values:
+            try:
+                expected = prim @ v
+            except Exception as ex:
+                with self.assertRaises(type(ex), msg=repr(v)):
+                    boxed @ v
+                with self.assertRaises(type(ex), msg=repr(v)):
+                    JObject(v, prim)
+                continue
+            for r in (boxed @ v, JObject(v, prim)):
+                self.assertIsInstance(r, boxed, msg=repr(v))
+                self.assertEqual(r, expected, msg=repr(v))
+
+    def testIntegral(self):
+        import decimal
+        import fractions
+        values = [1.5, -1.5, 1e10, float("nan"), 7, 300, JChar("A"),
+                  JByte(5), JShort(5), decimal.Decimal("2.5"),
+                  fractions.Fraction(5, 2)]
+        for prim, name in ((JByte, "Byte"), (JShort, "Short"),
+                           (JInt, "Integer"), (JLong, "Long")):
+            self.check(prim, JClass("java.lang." + name), values)
+
+    def testBoolean(self):
+        self.check(JBoolean, JClass("java.lang.Boolean"),
+                   [True, 1.5, 0.0, float("nan")])
+

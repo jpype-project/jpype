@@ -269,12 +269,21 @@ class JShortTestCase(common.JPypeTestCase):
         self.assertEqual(JShort(JChar("A")), 65)
         self.assertEqual(JShort(JChar("\uffff")), -1)
         self.assertEqual(JShort @ JChar("\uffff"), -1)
-        # Java has no (Short) c; like a float, cast to short first.
-        with self.assertRaises(TypeError):
-            JClass("java.lang.Short") @ JChar("A")
-        self.assertEqual(JObject(JShort(JChar("A"))), 65)
-        with self.assertRaises(TypeError):
-            JObject(JChar("A"), JShort)
+        # An explicit cast to the boxed type narrows, then boxes.
+        Short = JClass("java.lang.Short")
+        self.assertEqual(Short @ JChar("A"), 65)
+        self.assertEqual(Short @ JChar("\uffff"), -1)
+        self.assertIsInstance(JObject(JChar("A"), JShort), Short)
+        self.assertEqual(JObject(JChar("A"), JShort), 65)
+
+    def testFloatCastToBoxedShort(self):
+        # As JShort(1.5) and JShort @ 1.5 truncate, so do the boxed casts.
+        Short = JClass("java.lang.Short")
+        self.assertEqual(Short @ 1.5, 1)
+        self.assertIsInstance(JObject(1.5, JShort), Short)
+        self.assertEqual(JObject(-1.5, JShort), -1)
+        with self.assertRaises(OverflowError):
+            JObject(1e10, JShort)
 
     def testJCharShortArrayItem(self):
         a = JArray(JShort)(1)
