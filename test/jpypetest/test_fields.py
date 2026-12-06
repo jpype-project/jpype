@@ -297,7 +297,14 @@ class FieldInstanceTestCase(common.JPypeTestCase):
 
     def testSubclassInstance(self):
         # An instance of a subclass holds the field.
-        fx = JClass('java.awt.Point').__dict__['x']
-        p = JClass('java.awt.Point')(3, 4)
-        fx.__set__(p, 7)
-        self.assertEqual(fx.__get__(p), 7)
+        fx = JClass('java.awt.Rectangle').__dict__['x']
+        caret = JClass('javax.swing.text.DefaultCaret')()
+        fx.__set__(caret, 7)
+        self.assertEqual(fx.__get__(caret), 7)
+
+    def testUpcastInstance(self):
+        # Checked against the object, not the type it is viewed as.
+        Point = JClass('java.awt.Point')
+        fx = Point.__dict__['x']
+        p = JObject(Point(3, 4), JObject)
+        self.assertEqual(fx.__get__(p), 3)

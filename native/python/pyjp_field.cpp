@@ -45,7 +45,7 @@ static void PyJPField_dealloc(PyJPField *self)
 static void checkInstance(JPJavaFrame &frame, JPField *field, PyObject *obj)
 {
 	JPClass *oc = PyJPValue_getJPClass(obj);
-	if (oc == nullptr)
+	if (oc == nullptr || oc == field->getClass())
 		return;
 	if (oc->isPrimitive())
 		JP_RAISE(PyExc_TypeError, "Field requires an object, not a primitive value");
