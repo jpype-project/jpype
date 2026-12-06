@@ -216,19 +216,25 @@ void JPMethod::packArgs(JPJavaFrame &frame, JPMethodMatch &match,
 	JP_TRACE_OUT; // GCOVR_EXCL_LINE
 }
 
+// The receiver (arg[0]) of an instance method.  A Java object the match
+// found to be of the method's class (or a subclass) is used as it is.
+// Anything else goes through the conversion the match chose: a Python
+// object implementing an interface, a user conversion, or a JPype
+// primitive, which is boxed even when the match ranks it as derived (an
+// Integer method called with a JInt).  A primitive's raw value is the
+// number itself, not an object.
 jobject JPMethod::getReceiver(JPJavaFrame& frame, JPMethodMatch& match, JPPyObjectVector& arg)
 {
+	JPMatch& receiver = match.m_Arguments[0];
+	JPClass* cls = receiver.getJPClass();
 	jobject self;
-	if (PyJPValue_getJPClass(arg[0]) == nullptr)
-	{
-		// An instance method called through its class with a receiver
-		// that is not a Java object, such as a Python implementation of
-		// an interface.  The match already accepted the conversion.
-		self = match.m_Arguments[0].convert().l;
-	} else
-	{
+	if (receiver.type >= JPMatch::_derived && cls != nullptr && !cls->isPrimitive())
+		// The object itself, read from the wrapper.  An array slice's
+		// wrapper holds the whole array; a method called on the slice runs
+		// on that array.
 		self = PyJPValue_getJValue(frame, arg[0]).l;
-	}
+	else
+		self = receiver.convert().l;
 	if (self != nullptr)
 		return self;
 
