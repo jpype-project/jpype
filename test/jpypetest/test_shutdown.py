@@ -109,13 +109,15 @@ class ShutdownSignalWarningTest(unittest.TestCase):
 
 @unittest.skipIf(sys.platform == "win32", "POSIX signals")
 class ShutdownUserSignalTest(unittest.TestCase):
-    # After shutdownJVM() the process handles SIGTERM, SIGINT and SIGHUP as
-    # it did before startJVM(); the JVM's handlers would drop them.
+    # After shutdownJVM() the process handles these signals as it did before
+    # startJVM(); the JVM's handlers would drop them.  Each child sets the
+    # handler itself first, as the parent may have the signal ignored.
 
-    def _signal(self, name, setup=""):
+    def _signal(self, name, handler="signal.SIG_DFL"):
         script = (
-            "import jpype, os, signal, time\n"
-            + setup +
+            "import jpype, os, signal, time, resource\n"
+            "resource.setrlimit(resource.RLIMIT_CORE, (0, 0))\n"
+            "signal.signal(signal.%s, %s)\n" % (name, handler) +
             "jpype.startJVM(convertStrings=False)\n"
             "jpype.shutdownJVM()\n"
             "try:\n"
@@ -138,8 +140,14 @@ class ShutdownUserSignalTest(unittest.TestCase):
         result = self._signal("SIGHUP")
         self.assertEqual(result.returncode, -signal.SIGHUP, result.stdout)
 
+    def testQuit(self):
+        import signal
+        result = self._signal("SIGQUIT")
+        self.assertEqual(result.returncode, -signal.SIGQUIT, result.stdout)
+
     def testInterrupt(self):
-        result = self._signal("SIGINT")
+        # Python's own handler, which the JVM replaced, is back.
+        result = self._signal("SIGINT", "signal.default_int_handler")
         self.assertIn(b"interrupted", result.stdout, result.stderr)
 
     def testHandlerSetDuringJVMKept(self):
