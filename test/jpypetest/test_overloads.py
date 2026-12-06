@@ -815,21 +815,27 @@ class DispatchCacheStaleTestCase(common.JPypeTestCase):
 
             def __index__(self):
                 return -5
-        self.assertEqual(repr(Math.abs(A())), repr(Math.abs(B())))
+        self.assertEqual(repr(Math.abs(B())), '5')
+        self.assertEqual(repr(Math.abs(A())), '5')
 
     @common.requireInstrumentation
-    def testUserClassStillCached(self):
-        # An unchanged class keeps using the cache.
+    def testUnchangedClassesStillCached(self):
+        # A user class, and an instance call on a Java object, keep using
+        # the cache.
         class A:
             def __float__(self):
                 return -5.0
         Math = JClass('java.lang.Math')
-        Math.abs(A())
-        _jpype.fault("JPMethodDispatch::findOverload::resolve")
-        try:
-            self.assertEqual(Math.abs(A()), 5.0)
-        finally:
-            _jpype.fault(None)
+        sb = JClass('java.lang.StringBuilder')()
+        calls = [(Math.abs, A), (sb.append, lambda: "a"),
+                 (sb.append, lambda: JInt(1))]
+        for method, make in calls:
+            method(make())
+            _jpype.fault("JPMethodDispatch::findOverload::resolve")
+            try:
+                method(make())
+            finally:
+                _jpype.fault(None)
 
 
 class VarArgsHierarchyTestCase(common.JPypeTestCase):
