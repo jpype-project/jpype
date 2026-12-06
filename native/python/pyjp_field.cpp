@@ -39,6 +39,26 @@ static void PyJPField_dealloc(PyJPField *self)
 	Py_DECREF(type);
 }
 
+// JNI does not check that an object holds the field: it reads or writes
+// whatever is at the field's offset, and takes a primitive value for an
+// object reference.  So the object must be an instance of the field's class.
+static void checkInstance(JPJavaFrame &frame, JPField *field, PyObject *obj)
+{
+	JPClass *oc = PyJPValue_getJPClass(obj);
+	if (oc == nullptr)
+		return;
+	if (oc->isPrimitive())
+		JP_RAISE(PyExc_TypeError, "Field requires an object, not a primitive value");
+	jobject inst = PyJPValue_getJValue(frame, obj).l;
+	if (inst != nullptr && !frame.IsInstanceOf(inst, field->getClass()->getJavaClass()))
+	{
+		PyErr_Format(PyExc_TypeError, "Field '%s' requires an instance of '%s', not '%s'",
+				field->getName().c_str(), field->getClass()->getCanonicalName().c_str(),
+				oc->getCanonicalName().c_str());
+		JP_RAISE_PYTHON();
+	}
+}
+
 static PyObject *PyJPField_get(PyJPField *self, PyObject *obj, PyObject *type)
 {
 	JP_PY_TRY("PyJPField_get");
@@ -50,6 +70,7 @@ static PyObject *PyJPField_get(PyJPField *self, PyObject *obj, PyObject *type)
 		return self->m_Field->getStaticField().keep();
 	if (obj == nullptr)
 		JP_RAISE(PyExc_AttributeError, "Field is not static");
+	checkInstance(frame, self->m_Field, obj);
 	if (PyJPValue_getJPClass(obj) == nullptr)
 		JP_RAISE(PyExc_AttributeError, "Field requires instance value");
 
@@ -83,6 +104,7 @@ static int PyJPField_set(PyJPField *self, PyObject *obj, PyObject *pyvalue)
 		PyErr_SetString(PyExc_AttributeError, "Field is not static");
 		return -1;
 	}
+	checkInstance(frame, self->m_Field, obj);
 	if (PyJPValue_getJPClass(obj) == nullptr)
 	{
 		PyErr_Format(PyExc_AttributeError, "Field requires instance value, not '%s'", Py_TYPE(obj)->tp_name);

@@ -311,3 +311,27 @@ class JMethodTestCase(common.JPypeTestCase):
         self.assertTrue(js.substring._matches(1))
         self.assertTrue(js.substring._matches(1, 2))
         self.assertFalse(js.substring._matches(1, 2, 3))
+
+
+class JMethodCodeTestCase(common.JPypeTestCase):
+
+    def testCodeAtRecursionLimit(self):
+        # Building the code object can fail at the recursion limit; that
+        # error is raised, and a later access works.
+        s = JString('x')
+
+        def probe(d):
+            if d:
+                return probe(d - 1)
+            return s.length.__code__
+        old = sys.getrecursionlimit()
+        sys.setrecursionlimit(150)
+        try:
+            for d in range(150):
+                try:
+                    probe(d)
+                except RecursionError:
+                    pass
+        finally:
+            sys.setrecursionlimit(old)
+        self.assertIsNotNone(s.length.__code__)

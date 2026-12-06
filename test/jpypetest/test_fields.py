@@ -272,3 +272,32 @@ class FieldsTestCase(common.JPypeTestCase):
             with self.assertRaisesRegex(AttributeError, "can't be deleted"):
                 del cls.class_
             self.assertEqual(cls.class_.getName(), name)
+
+
+class FieldInstanceTestCase(common.JPypeTestCase):
+    # A field descriptor used directly is given any object; JNI would read
+    # or write through whatever it is given.
+
+    def testGetPrimitive(self):
+        fx = JClass('java.awt.Point').__dict__['x']
+        with self.assertRaises(TypeError):
+            fx.__get__(JInt(5))
+
+    def testGetOtherClass(self):
+        fx = JClass('java.awt.Point').__dict__['x']
+        with self.assertRaises(TypeError):
+            fx.__get__(JString("hello"))
+
+    def testSetOtherClass(self):
+        fx = JClass('java.awt.Point').__dict__['x']
+        s = JString("hello")
+        with self.assertRaises(TypeError):
+            fx.__set__(s, 5)
+        self.assertEqual(s, "hello")
+
+    def testSubclassInstance(self):
+        # An instance of a subclass holds the field.
+        fx = JClass('java.awt.Point').__dict__['x']
+        p = JClass('java.awt.Point')(3, 4)
+        fx.__set__(p, 7)
+        self.assertEqual(fx.__get__(p), 7)
