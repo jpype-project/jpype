@@ -413,3 +413,35 @@ class BufferTestCase(common.JPypeTestCase):
         for dtype in ("s", "p", "f", "d", "@f", "@d"):
             with self.assertRaises(Exception):
                 jtype(mv.cast(dtype))
+
+
+class BufferExportCurrentTestCase(common.JPypeTestCase):
+    """Each buffer export shows the array as it is when the export is made,
+    even while an earlier export is still open."""
+
+    @common.requireNumpy
+    def testPrimitive(self):
+        a = JArray(JInt)([1, 2, 3])
+        first = np.asarray(a)
+        a[0] = 99
+        self.assertEqual(np.asarray(a).tolist(), [99, 2, 3])
+        del first
+        a[1] = 98
+        self.assertEqual(np.asarray(a).tolist(), [99, 98, 3])
+
+    @common.requireNumpy
+    def testSlice(self):
+        a = JArray(JInt)([1, 2, 3, 4])
+        s = a[1:3]
+        first = np.asarray(s)
+        a[1] = 99
+        self.assertEqual(np.asarray(s).tolist(), [99, 3])
+        del first
+
+    @common.requireNumpy
+    def testMultiDimensional(self):
+        a = JArray(JInt, 2)([[1, 2], [3, 4]])
+        first = np.asarray(a)
+        a[0][0] = 99
+        self.assertEqual(np.asarray(a).tolist(), [[99, 2], [3, 4]])
+        del first
