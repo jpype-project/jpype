@@ -1,0 +1,3 @@
+Fixed a crash when a typed null of a boxed type, such as
+``JObject(None, JInt)``, is passed where Java expects a primitive.  It now
+raises ``java.lang.NullPointerException``, as Java does when unboxing null.
