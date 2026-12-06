@@ -1,0 +1,1 @@
+Fixed method calls reusing a cached overload after a ``@JConversion`` was added, a Python class was changed (for example given ``__index__``), or a Java class was given a special method such as ``__call__``.
