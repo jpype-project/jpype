@@ -15,6 +15,7 @@
  *****************************************************************************/
 #ifndef JP_CLASSHINTS_H
 #define JP_CLASSHINTS_H
+#include <atomic>
 
 class JPConversion
 {
@@ -99,6 +100,10 @@ public:
 	void getInfo(JPClass *cls, JPConversionInfo &info);
 
 	bool m_ConvertJava;
+
+	/** Changed whenever a conversion is added to any class, so an overload
+	 * chosen before can be chosen again. */
+	static std::atomic<long> s_Generation;
 private:
 	std::list<JPConversion*> conversions;
 } ;
