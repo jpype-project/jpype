@@ -44,3 +44,15 @@ class JExceptionIsInstanceTestCaseAfterJVM(common.JPypeTestCase):
         
         # This should return True
         assert isinstance(java_ex, jpype.JException)
+
+
+class JExceptionIsInstanceFaultTestCase(common.JPypeTestCase):
+
+    @common.requireInstrumentation
+    def testFaultRaises(self):
+        # An error in the frame is raised, not left to end the process.
+        import _jpype
+        s = jpype.JString("a")
+        _jpype.fault("PyJPModule_getContext")
+        with self.assertRaisesRegex(SystemError, "fault"):
+            isinstance(s, jpype.JException)
