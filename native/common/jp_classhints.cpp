@@ -82,15 +82,25 @@ static long functionDefaults(PyObject* func)
 std::atomic<long> JPClassHints::s_Generation{0};
 
 // The type's version tag, which CPython changes whenever the type is
-// modified and never reuses for another type; 0 when the type has none.
+// modified and does not give to another type; 0 when the type has none.
 static unsigned int typeVersionTag(PyTypeObject *type)
 {
+#if PY_VERSION_HEX >= 0x030D0000
+	// The tag is 0 when unassigned or invalidated (the valid-tag flag is no
+	// longer maintained).  Read without the type lock, which a free-threaded
+	// build takes in PyUnstable_Type_AssignVersionTag.
+	unsigned int tag = *(volatile unsigned int*) &type->tp_version_tag;
+	if (tag != 0 || !PyUnstable_Type_AssignVersionTag(type))
+		return tag;
+	return *(volatile unsigned int*) &type->tp_version_tag;
+#elif PY_VERSION_HEX >= 0x030C0000
+	if (!PyType_HasFeature(type, Py_TPFLAGS_VALID_VERSION_TAG)
+			&& !PyUnstable_Type_AssignVersionTag(type))
+		return 0;
+	return type->tp_version_tag;
+#else
 	if (!PyType_HasFeature(type, Py_TPFLAGS_VALID_VERSION_TAG))
 	{
-#if PY_VERSION_HEX >= 0x030C0000
-		if (!PyUnstable_Type_AssignVersionTag(type))
-			return 0;
-#else
 		// Before 3.12 a type is given a tag by a lookup through the
 		// method cache.
 		static PyObject *name = PyUnicode_InternFromString("__jpype_version_tag__");
@@ -98,9 +108,9 @@ static unsigned int typeVersionTag(PyTypeObject *type)
 			_PyType_Lookup(type, name);
 		if (!PyType_HasFeature(type, Py_TPFLAGS_VALID_VERSION_TAG))
 			return 0;
-#endif
 	}
 	return type->tp_version_tag;
+#endif
 }
 
 JPMethodMatch::JPMethodMatch(JPJavaFrame &frame, JPPyObjectVector& args, bool callInstance)
@@ -128,11 +138,17 @@ JPMethodMatch::JPMethodMatch(JPJavaFrame &frame, JPPyObjectVector& args, bool ca
 		m_Hash += (long)type;
 		// The version tag changes when the type is modified (a method such
 		// as __index__ added) and differs for a later type allocated at the
-		// same address.  A type without one is not cached.
-		unsigned int tag = typeVersionTag(type);
-		if (tag == 0)
-			cacheable = false;
-		m_Hash ^= (long) ((unsigned long) tag * 0x9E3779B1UL);
+		// same address.  A type without one is not cached.  JPype's own
+		// classes have none from 3.13 (their metaclass defines mro()) and
+		// are changed by JPype itself as they are set up, so they are keyed
+		// by address alone, on every version.
+		if (!PyJPClass_Check((PyObject*) type))
+		{
+			unsigned int tag = typeVersionTag(type);
+			if (tag == 0)
+				cacheable = false;
+			m_Hash ^= (long) ((unsigned long) tag * 0x9E3779B1UL);
+		}
 
 		// Specialized fast-check for functional types
 		if (type == &PyFunction_Type)
