@@ -1,0 +1,5 @@
+Fixed several interpreter crashes from misuse of the class API, which now
+raise Python exceptions: ``issubclass()`` with a Java ``Class`` object that
+is not a Python type; ``_jpype._collect()`` without arguments; and
+``_jpype.gcStats()`` before the JVM starts or after it is shut down. Part of
+#1526
