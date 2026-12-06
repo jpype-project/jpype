@@ -69,6 +69,13 @@ static PyObject *PyJPField_get(PyJPField *self, PyObject *obj, PyObject *type)
 static int PyJPField_set(PyJPField *self, PyObject *obj, PyObject *pyvalue)
 {
 	JP_PY_TRY("PyJPField_set");
+	// A delete arrives here with no value; a Java field can't be removed.
+	if (pyvalue == nullptr)
+	{
+		PyErr_Format(PyExc_AttributeError, "Java field '%s' can't be deleted",
+				self->m_Field->getName().c_str());
+		return -1;
+	}
 	JPJavaFrame frame = JPJavaFrame::outer();
 	if (self->m_Field->isFinal())
 	{
