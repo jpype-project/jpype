@@ -351,6 +351,7 @@ class JClassDeallocTestCase(common.JPypeTestCase):
             except TypeError:
                 pass
         gc.collect()
-        self.assertLess(sys.getrefcount(Obj) - b0, 20)
-        self.assertLess(sys.getrefcount(meta) - m0, 20)
+        # Neither leaked nor released too often.
+        self.assertLess(abs(sys.getrefcount(Obj) - b0), 20)
+        self.assertLess(abs(sys.getrefcount(meta) - m0), 20)
 
