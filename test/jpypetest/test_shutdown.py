@@ -331,7 +331,7 @@ class ShutdownTest(unittest.TestCase):
         with self.assertRaises(jpype.JVMNotRunning):
             type(type(self).jobjarray)(["x"])
 
-    # These already raised; kept with the rest.
+    # These already raised; kept so that later changes keep raising.
     def testObjectArrayGet(self):
         with self.assertRaises(jpype.JVMNotRunning):
             type(self).jobjarray[0]
