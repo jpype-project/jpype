@@ -54,10 +54,10 @@ static struct sigaction jvmSignalSnapshot[jvmSignalCount];
 static bool preJVMSignalsSaved = false;
 static bool jvmSignalsSaved = false;
 
-// The JVM also installs handlers for SIGINT, SIGTERM and SIGHUP where the
-// process had the default.  After DestroyJavaVM they hand the signal to a
-// dispatcher that is gone, so the signal is ignored.
-static const int userSignals[] = {SIGINT, SIGTERM, SIGHUP};
+// The JVM also replaces the handlers for SIGINT, SIGTERM, SIGHUP and SIGQUIT
+// unless the signal is ignored or -Xrs is given.  After DestroyJavaVM they
+// hand the signal to a dispatcher that is gone, so the signal is dropped.
+static const int userSignals[] = {SIGINT, SIGTERM, SIGHUP, SIGQUIT};
 static const size_t userSignalCount = sizeof (userSignals) / sizeof (userSignals[0]);
 static struct sigaction preJVMUserSignals[userSignalCount];
 static struct sigaction jvmUserSignals[userSignalCount];
