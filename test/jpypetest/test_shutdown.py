@@ -115,8 +115,7 @@ class ShutdownUserSignalTest(unittest.TestCase):
 
     def _signal(self, name, handler="signal.SIG_DFL"):
         script = (
-            "import jpype, os, signal, time, resource\n"
-            "resource.setrlimit(resource.RLIMIT_CORE, (0, 0))\n"
+            "import jpype, os, signal, time\n"
             "signal.signal(signal.%s, %s)\n" % (name, handler) +
             "jpype.startJVM(convertStrings=False)\n"
             "jpype.shutdownJVM()\n"
@@ -139,11 +138,6 @@ class ShutdownUserSignalTest(unittest.TestCase):
         import signal
         result = self._signal("SIGHUP")
         self.assertEqual(result.returncode, -signal.SIGHUP, result.stdout)
-
-    def testQuit(self):
-        import signal
-        result = self._signal("SIGQUIT")
-        self.assertEqual(result.returncode, -signal.SIGQUIT, result.stdout)
 
     def testInterrupt(self):
         # Python's own handler, which the JVM replaced, is back.
