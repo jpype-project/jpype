@@ -801,13 +801,9 @@ class DispatchCacheStaleTestCase(common.JPypeTestCase):
 
     def testTypeGainsIndex(self):
         # A class changed after a call resolves as a fresh class would.
+        # The two calls with A are back to back: the cache holds only the
+        # last overload chosen.
         Math = JClass('java.lang.Math')
-
-        class A:
-            def __float__(self):
-                return -5.0
-        self.assertEqual(repr(Math.abs(A())), '5.0')
-        A.__index__ = lambda self: -5
 
         class B:
             def __float__(self):
@@ -816,7 +812,26 @@ class DispatchCacheStaleTestCase(common.JPypeTestCase):
             def __index__(self):
                 return -5
         self.assertEqual(repr(Math.abs(B())), '5')
+
+        class A:
+            def __float__(self):
+                return -5.0
+        self.assertEqual(repr(Math.abs(A())), '5.0')
+        A.__index__ = lambda self: -5
         self.assertEqual(repr(Math.abs(A())), '5')
+
+    def testJavaClassMadeCallable(self):
+        # A Java class given __call__ after a call matches a functional
+        # interface, as a fresh call would find.
+        DC = JClass('jpype.overloads.DispatchCache')
+        Plain = JClass('jpype.overloads.DispatchCache$Plain')
+        self.assertEqual(DC.take(Plain()), "take(Object)")
+        Plain.__call__ = lambda self: 1
+        try:
+            self.assertEqual(DC.take(Plain()), "take(Supplier)")
+        finally:
+            del Plain.__call__
+        self.assertEqual(DC.take(Plain()), "take(Object)")
 
     @common.requireInstrumentation
     def testUnchangedClassesStillCached(self):
