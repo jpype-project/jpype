@@ -556,14 +556,44 @@ public class TypeManager
       throw new RuntimeException("Class not loaded");
     if (desc.fields != null)
       return;
+    boolean done = false;
     try
     {
       createMembers(desc);
+      done = true;
     } catch (Exception ex)
     {
       ex.printStackTrace(System.out);
       throw ex;
+    } finally
+    {
+      // Reflecting on members can fail part way, for example with
+      // NoClassDefFoundError when a signature names a class that can't be
+      // loaded.  Discard what was built and clear desc.fields; otherwise the
+      // next use returns above with no members.
+      if (!done)
+        discardMembers(desc);
     }
+  }
+
+  private void discardMembers(ClassDescriptor desc)
+  {
+    // The destroyer only queues these for deletion at shutdown, so anything
+    // still pointing at them stays valid.  In any case nothing should: other
+    // classes only borrow this class's overloads after it populates
+    // successfully.
+    destroyer.add(desc.constructorDispatch);
+    destroyer.add(desc.constructors);
+    destroyer.add(desc.methodDispatch);
+    destroyer.add(desc.methods);
+    destroyer.add(desc.fields);
+    desc.constructorDispatch = 0;
+    desc.constructors = null;
+    desc.methodDispatch = null;
+    desc.methods = null;
+    desc.methodIndex = null;
+    desc.methodCounter = 0;
+    desc.fields = null;
   }
 
   private void createMembers(ClassDescriptor desc)
@@ -591,7 +621,9 @@ public class TypeManager
     // members declared earlier
     LinkedList<Field> fields = filterPublic(desc.cls.getDeclaredFields());
 
+    // Record each field as it is defined so a failure part way can discard it.
     long[] fieldPtr = new long[fields.size()];
+    desc.fields = fieldPtr;
     int i = 0;
     for (Field field : fields)
     {
@@ -602,7 +634,6 @@ public class TypeManager
               getClass(field.getType()).classPtr,
               field.getModifiers() & 0xffff);
     }
-    desc.fields = fieldPtr;
   }
 //</editor-fold>
 //<editor-fold desc="ctor" defaultstate="collapsed">
@@ -652,6 +683,9 @@ public class TypeManager
   {
     int n = overloads.size();
     long[] overloadPtrs = new long[overloads.size()];
+    // Record each constructor as it is defined so a failure part way can
+    // discard it.
+    desc.constructors = overloadPtrs;
     for (MethodResolution ov : overloads)
     {
       Constructor constructor = (Constructor) ov.executable;
