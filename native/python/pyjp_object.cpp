@@ -259,7 +259,7 @@ static Py_hash_t PyJPObject_hash(PyObject *obj)
 	// must be mapped to -2, as CPython does for its own objects.
 	Py_hash_t h = frame.hashCode(o);
 	return h == -1 ? -2 : h;
-	JP_PY_CATCH(0);
+	JP_PY_CATCH(-1);  // -1 is the hash error value
 }
 
 static PyObject *PyJPObject_repr(PyObject *self)
