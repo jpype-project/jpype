@@ -15,6 +15,7 @@
  *****************************************************************************/
 #include <cstddef>
 #include <limits>
+#include <memory>
 #include "jpype.h"
 #include "pyjp.h"
 #include "jp_array.h"
@@ -65,6 +66,10 @@ static int PyJPArray_init(PyObject *self, PyObject *args, PyObject *kwargs)
 		return -1;
 	}
 
+	// Calling __init__ again would replace the array without releasing it.
+	if (((PyJPArray*) self)->m_Array != nullptr)
+		JP_RAISE(PyExc_TypeError, "Java array is already initialized");
+
 	JPClass *cls = PyJPClass_getJPClass((PyObject*) Py_TYPE(self));
 	auto* arrayClass = dynamic_cast<JPArrayClass*> (cls);
 	if (arrayClass == nullptr)
@@ -80,6 +85,9 @@ static int PyJPArray_init(PyObject *self, PyObject *args, PyObject *kwargs)
 			JP_RAISE(PyExc_TypeError, "Class must be array type");
 		if (arrayClass2 != arrayClass)
 			JP_RAISE(PyExc_TypeError, "Array class mismatch");
+		// A _JArray made with __new__ but never initialized has no array.
+		if (PyObject_IsInstance(v, (PyObject*) PyJPArray_Type) && ((PyJPArray*) v)->m_Array == nullptr)
+			JP_RAISE(PyExc_TypeError, "Java array is not initialized");
 
 		// Check if the input is a PyJPArray and if it's a slice
 		// If so, we need to clone it to get the actual sliced elements.
@@ -91,8 +99,9 @@ static int PyJPArray_init(PyObject *self, PyObject *args, PyObject *kwargs)
 			if (srcArray->isSlice())
 			{
 				JPValue newArray(arrayClass, srcArray->clone(frame, v));
-				((PyJPArray*) self)->m_Array = new JPArray(newArray);
+				std::unique_ptr<JPArray> array(new JPArray(newArray));
 				PyJPValue_assignJavaSlot(frame, self, newArray);
+				((PyJPArray*) self)->m_Array = array.release();
 				return 0;
 			}
 		}
@@ -110,9 +119,12 @@ static int PyJPArray_init(PyObject *self, PyObject *args, PyObject *kwargs)
 		if (length < 0 || length > 2147483647)
 			JP_RAISE(PyExc_ValueError, "Array size invalid");
 		JPValue newArray = arrayClass->newArray(frame, (int) length);
-		((PyJPArray*) self)->m_Array = new JPArray(newArray);
-		((PyJPArray*) self)->m_Array->setRange(0, (jsize) length, 1, v);
+		// Attach the array only once it is filled, so a failed copy leaves
+		// this object uninitialized rather than half-built.
+		std::unique_ptr<JPArray> array(new JPArray(newArray));
+		array->setRange(0, (jsize) length, 1, v);
 		PyJPValue_assignJavaSlot(frame, self, newArray);
+		((PyJPArray*) self)->m_Array = array.release();
 		return 0;
 	}
 
@@ -165,7 +177,10 @@ static Py_ssize_t PyJPArray_len(PyJPArray *self)
 
 static PyObject* PyJPArray_length(PyJPArray *self, PyObject *closure)
 {
-	return PyLong_FromSsize_t(PyJPArray_len(self));
+	Py_ssize_t len = PyJPArray_len(self);
+	if (len < 0)
+		return nullptr;
+	return PyLong_FromSsize_t(len);
 }
 
 static PyObject *PyJPArray_getItem(PyJPArray *self, PyObject *item)

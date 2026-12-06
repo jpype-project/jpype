@@ -1,0 +1,3 @@
+``jpype.JField()``, the ``__doc__`` descriptor applied to the wrong object, a
+Java package with no valid ``__name__``, and a ``_JArray`` built with
+``__new__`` but not initialized now raise instead of crashing.
