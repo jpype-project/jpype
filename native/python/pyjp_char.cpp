@@ -19,11 +19,10 @@
 #include <structmember.h>
 #include "jp_boxedtype.h"
 
-#ifdef __cplusplus
-extern "C"
-{
-#endif
-
+// No extern "C" block here: MSVC (/EHsc) assumes a function with C linkage
+// never throws, so a throwing helper inside one (charClass raises
+// JVMNotRunning) escaped the slot's catch and terminated the process.  The
+// exported names keep C linkage from their declarations in pyjp.h.
 PyTypeObject *PyJPChar_Type = nullptr;
 
 // m_Data is a fixed 4 bytes regardless of the boxed value (enough for one
@@ -720,10 +719,6 @@ static PyType_Slot charLeafSlots[] = {
 // instead of defaulting __module__). tp_name is fixed back up to the plain
 // name after creation, below.
 static PyType_Spec charLeafSpec = {"_jpype.JChar", 0, 0, Py_TPFLAGS_DEFAULT | Py_TPFLAGS_BASETYPE, charLeafSlots};
-
-#ifdef __cplusplus
-}
-#endif
 
 void PyJPChar_initType(PyObject* module)
 {
