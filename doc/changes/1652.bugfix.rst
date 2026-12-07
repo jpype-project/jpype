@@ -1,0 +1,3 @@
+If one frame of a Java stack trace could not be turned into a Python
+traceback entry, the frames inside it were dropped and leaked.  Only that
+frame is now left out.
