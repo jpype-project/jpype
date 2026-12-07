@@ -583,23 +583,37 @@ static PyObject *PyJPModule_arrayFromBuffer(PyObject *module, PyObject *args, Py
 	}
 
 	// NUMPy does a series of probes looking for the best supported format,
-	// we will do the same.
+	// we will do the same.  A refused request raises an error (BufferError,
+	// or ValueError from numpy), which must be cleared before the next
+	// request; an interrupt is not a refusal and goes straight back.
+	JPPyObject refusal;
+	for (int flags : {PyBUF_FULL_RO, PyBUF_RECORDS_RO, PyBUF_ND | PyBUF_FORMAT})
 	{
-		JPPyBuffer	buffer(source, PyBUF_FULL_RO);
+		JPPyBuffer	buffer(source, flags);
 		if (buffer.valid())
 			return PyJPModule_convertBuffer(buffer, dtype, source);
+		if (!PyErr_ExceptionMatches(PyExc_Exception))
+			return nullptr;
+		PyObject *type, *value, *traceback;
+		PyErr_Fetch(&type, &value, &traceback);
+		PyErr_NormalizeException(&type, &value, &traceback);
+		if (traceback != nullptr && value != nullptr)
+			PyException_SetTraceback(value, traceback);
+		Py_XDECREF(type);
+		Py_XDECREF(traceback);
+		refusal = JPPyObject::accept(value);
 	}
-	{
-		JPPyBuffer	buffer(source, PyBUF_RECORDS_RO);
-		if (buffer.valid())
-			return PyJPModule_convertBuffer(buffer, dtype, source);
-	}
-	{
-		JPPyBuffer	buffer(source, PyBUF_ND | PyBUF_FORMAT);
-		if (buffer.valid())
-			return PyJPModule_convertBuffer(buffer, dtype, source);
-	}
+
+	// Report the last refusal as the cause.
 	PyErr_Format(PyExc_TypeError, "buffer protocol for '%s' not supported", Py_TYPE(source)->tp_name);
+	if (!refusal.isNull())
+	{
+		PyObject *type, *value, *traceback;
+		PyErr_Fetch(&type, &value, &traceback);
+		PyErr_NormalizeException(&type, &value, &traceback);
+		PyException_SetCause(value, refusal.keep());  // steals
+		PyErr_Restore(type, value, traceback);
+	}
 	return nullptr;
 	JP_PY_CATCH(nullptr);
 }
