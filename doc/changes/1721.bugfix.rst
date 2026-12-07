@@ -1,0 +1,1 @@
+Fixed reference leaks: a freed Java wrapper type (for example after a failed ``class X(JavaClass)``) now releases its bases, dict and metaclass reference; re-creating a collected Java proxy no longer leaks a JNI weak reference; and the ``__module__`` strings of the primitive types are released.
