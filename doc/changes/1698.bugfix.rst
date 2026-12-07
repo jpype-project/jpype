@@ -1,0 +1,3 @@
+Fixed a crash when filling an ``int[]``, ``short[]``, ``long[]`` or ``byte[]``
+from a Python sequence whose items are created on demand (for example by
+``__getitem__``): each item was freed before it was converted.
