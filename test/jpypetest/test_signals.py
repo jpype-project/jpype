@@ -252,15 +252,25 @@ signal.signal(signal.SIGINT, signal.default_int_handler)
 jpype.startJVM(interrupt=False)
 Thread = jpype.JClass("java.lang.Thread")
 Math = jpype.JClass("java.lang.Math")
+
+
+def spin(seconds):
+    # Python 3.13 skips the except clause when KeyboardInterrupt is raised at
+    # the back edge of a while loop inside the try (python/cpython#130279).
+    # In a function of its own the loop has no handler to miss, and the
+    # exception reaches the caller's.
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        Math.abs(1)
+
+
 result = "OK"
 for i in range(trials):
     timer = threading.Timer(random.uniform(0.005, 0.02), os.kill,
                             (os.getpid(), signal.SIGINT))
     timer.start()
     try:
-        end = time.monotonic() + 5.0
-        while time.monotonic() < end:
-            Math.abs(1)
+        spin(5.0)
         result = "trial %d: the SIGINT was not delivered" % i
         break
     except KeyboardInterrupt:
