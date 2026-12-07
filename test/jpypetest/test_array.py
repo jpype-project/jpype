@@ -625,6 +625,39 @@ class ArrayTestCase(common.JPypeTestCase):
                     first = arr[0] if src.ndim == 1 else arr[0][0]
                     self.assertEqual(type(first).__name__, boxed)
 
+    @common.unittest.skipIf(sys.version_info < (3, 12), "__buffer__ needs Python 3.12")
+    def testArrayOfAfterRefusedBufferRequest(self):
+        # JArray.of asks for the most general buffer first; an exporter that
+        # refuses it must still be asked for the simpler ones.
+        import inspect
+
+        class NoIndirect:
+            def __init__(self):
+                self.data = bytearray(b"\x01\x00\x00\x00\x02\x00\x00\x00")
+
+            def __buffer__(self, flags):
+                if flags & inspect.BufferFlags.INDIRECT == inspect.BufferFlags.INDIRECT:
+                    raise BufferError("indirect buffers not supported")
+                return memoryview(self.data).cast("i")
+
+        self.assertEqual(list(JArray.of(NoIndirect())), [1, 2])
+
+    def testArrayOfReportsWhyBufferWasRefused(self):
+        m = memoryview(b"abc")
+        m.release()
+        with self.assertRaises(TypeError) as cm:
+            JArray.of(m)
+        self.assertIsInstance(cm.exception.__cause__, ValueError)
+
+    @common.unittest.skipIf(sys.version_info < (3, 12), "__buffer__ needs Python 3.12")
+    def testArrayOfInterruptedBufferRequest(self):
+        class Interrupted:
+            def __buffer__(self, flags):
+                raise KeyboardInterrupt
+
+        with self.assertRaises(KeyboardInterrupt):
+            JArray.of(Interrupted())
+
     @common.requireNumpy
     def testArrayOfBoolean(self):
         self.checkArrayOf(JBoolean, np.bool_, 0, 1)
