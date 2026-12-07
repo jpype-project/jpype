@@ -194,13 +194,28 @@ public class JPypeContext
       }
 
       // Execute any used defined shutdown hooks registered with JPype.
-      if (!this.shutdownHooks.isEmpty())
+      List<Thread> hooks;
+      synchronized (this.shutdownHooks)
       {
-        for (Thread thread : this.shutdownHooks)
+        hooks = new ArrayList<>(this.shutdownHooks);
+      }
+      if (!hooks.isEmpty())
+      {
+        // A hook that cannot start does not stop the others, nor the
+        // shutdown: the ones started are still joined.
+        List<Thread> started = new ArrayList<>(hooks.size());
+        for (Thread thread : hooks)
         {
-          thread.start();
+          try
+          {
+            thread.start();
+            started.add(thread);
+          } catch (RuntimeException ex)
+          {
+            System.err.println("JPype shutdown hook failed to start: " + ex);
+          }
         }
-        for (Thread thread : this.shutdownHooks)
+        for (Thread thread : started)
         {
           try
           {
@@ -272,17 +287,28 @@ public class JPypeContext
 
   public void addShutdownHook(Thread th)
   {
-    this.shutdownHooks.add(th);
+    // As Runtime.addShutdownHook: one registration per thread, and never a
+    // thread that has already started.
+    if (th == null)
+      throw new NullPointerException();
+    if (th.getState() != Thread.State.NEW)
+      throw new IllegalArgumentException("Hook already running");
+    synchronized (this.shutdownHooks)
+    {
+      if (this.shutdownHooks.contains(th))
+        throw new IllegalArgumentException("Hook previously registered");
+      this.shutdownHooks.add(th);
+    }
   }
 
   public boolean removeShutdownHook(Thread th)
   {
-    if (this.shutdownHooks.contains(th))
+    synchronized (this.shutdownHooks)
     {
-      this.shutdownHooks.remove(th);
-      return true;
-    } else
-      return Runtime.getRuntime().removeShutdownHook(th);
+      if (this.shutdownHooks.remove(th))
+        return true;
+    }
+    return Runtime.getRuntime().removeShutdownHook(th);
   }
 
   /**
