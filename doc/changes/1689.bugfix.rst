@@ -1,0 +1,3 @@
+On Android, a Java lambda is now wrapped as its functional interface, as on
+desktop JVMs, instead of as the synthetic class D8 generates for it
+(``Function$$ExternalSyntheticLambda1``).
