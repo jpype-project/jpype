@@ -81,6 +81,11 @@ bool JPMethodDispatch::findOverload(JPJavaFrame& frame, JPMethodMatch &bestMatch
 		}
 	}
 
+#ifdef JP_INSTRUMENTATION
+	// Lets a test tell whether a call was answered by the cache.
+	PyJPModuleFault_throw(compile_hash("JPMethodDispatch::findOverload::resolve"));
+#endif
+
 	// We need two copies of the match.  One to hold the best match we have
 	// found, and one to hold the test of the next overload.
 	JPMethodMatch match = bestMatch;
@@ -212,7 +217,9 @@ bool JPMethodDispatch::findOverload(JPJavaFrame& frame, JPMethodMatch &bestMatch
 		JP_RAISE(PyExc_TypeError, ss.str());
 	}
 
-	if (bestMatch.m_Type >= JPMatch::_implicit && bestMatch.m_Hash != -1)
+	// Cache only a result decided by the argument types: every conversion
+	// tried was recorded in match, the working copy used for each overload.
+	if (bestMatch.m_Type >= JPMatch::_implicit && match.isCacheable() && bestMatch.m_Hash != -1)
 	{
 		for (size_t i = 0; i < m_Overloads.size(); ++i)
 		{
