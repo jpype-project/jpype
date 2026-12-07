@@ -1,0 +1,1 @@
+Fixed ``dbapi2`` ``callproc()``, ``execute()`` and ``executemany()`` writing into the ``types=`` sequence given (a tuple raised ``TypeError``), and ``executemany()`` setting later rows with the first row's type where ``types=`` held ``None``.
