@@ -46,10 +46,6 @@ public class JPypeReferenceSet
    * This should be O(1).
    *
    * @param ref
-   */
-  /**
-   * Adds a reference.
-   *
    * @return false if the set was flushed, in which case the caller still
    * owns the reference and must release it.
    */
@@ -101,10 +97,6 @@ public class JPypeReferenceSet
    * Remove a reference from the set.
    *
    * @param ref
-   */
-  /**
-   * Removes a reference.
-   *
    * @return its cleanup function, which the caller now owns, or 0 if it was
    * already removed or released by flush().
    */

@@ -108,15 +108,26 @@ class ReferenceQueueExitTestCase(common.unittest.TestCase):
             "import jpype\n"
             "from jpype import JClass, JProxy\n"
             "jpype.startJVM()\n"
+            "import sys\n"
             "queue = JClass('org.jpype.ref.JPypeReferenceQueue').getInstance()\n"
+            "held = JClass('java.util.ArrayList')()\n"
+            "class Target:\n"
+            "    def run(self):\n"
+            "        pass\n"
+            "target = Target()\n"
+            "base = sys.getrefcount(target)\n"
+            "held.add(JProxy('java.lang.Runnable', inst=target))\n"
+            "print('held', sys.getrefcount(target) > base)\n"
             "queue.stop()\n"
-            "print('flushed', queue.getQueueSize())\n"
+            "print('flushed', queue.getQueueSize(), sys.getrefcount(target) - base)\n"
             "queue.start()\n"
             "calls = []\n"
             "proxy = JProxy('java.lang.Runnable', dict={'run': lambda: calls.append(1)})\n"
             "JClass('java.lang.Thread')(proxy).run()\n"
             "print('tracked', queue.getQueueSize() > 0, len(calls))\n")
-        self.assertIn("flushed 0", out)
+        self.assertIn("held True", out)
+        # The proxy's reference was released once, and the set is empty.
+        self.assertIn("flushed 0 0", out)
         self.assertIn("tracked True 1", out)
 
 
