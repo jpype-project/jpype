@@ -297,9 +297,17 @@ static PyObject * PyJPChar_new(PyTypeObject *type, PyObject *pyargs, PyObject * 
 	{
 		JPPyObjectVector args(pyargs);
 		jv = cls->newInstance(frame, args);
-	} else if (PyFloat_Check(in))
+	} else if (PyNumber_Check(in))
 	{
+		// A number that isn't an integer (a float, Decimal, ...) truncates
+		// as int() does, which raises for NaN and infinities, and must fit a
+		// char.
 		JPPyObject v = JPPyObject::call(PyNumber_Long(in));
+		long long c = PyLong_AsLongLong(v.get());
+		if (c == -1)
+			JP_PY_CHECK();
+		if (c < 0 || c > 65535)
+			JP_RAISE(PyExc_OverflowError, "Cannot convert value to Java char");
 		JPPyObject args0 = JPPyTuple_Pack(v.get());
 		JPPyObjectVector args(args0.get());
 		jv = cls->newInstance(frame, args);
