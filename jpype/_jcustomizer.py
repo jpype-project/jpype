@@ -222,10 +222,19 @@ def _applyCustomizerPost(cls, proto):
                 _applyStickyMethods(cls, sticky)
         cls._customize('__jclass_init__', init)
 
-    # Apply a customizer to all derived classes
+    # Apply a customizer to all derived classes, in the same order a class
+    # created later gets: the hooks, then the sticky methods.
     if '__jclass_init__' in proto.__dict__:
         method = proto.__dict__['__jclass_init__']
         _applyAll(cls, method)
+    if len(sticky) > 0:
+        def stick(c):
+            # Only Java classes, like a class created later: a class defined
+            # in Python inherits the sticky method unless it defines the
+            # method itself.
+            if getattr(c, 'class_', None) is not None:
+                _applyStickyMethods(c, sticky)
+        _applyAll(cls, stick)
 
 
 class JClassHints(_jpype._JClassHints):
