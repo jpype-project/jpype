@@ -80,6 +80,8 @@ public class JPypeContext
   private JPypeClassLoader classLoader;
   private final AtomicInteger shutdownFlag = new AtomicInteger();
   private final List<Thread> shutdownHooks = new ArrayList<>();
+  // Set, under the shutdownHooks lock, once the hooks are taken to run.
+  private boolean hooksRunning = false;
   private final List<Runnable> postHooks = new ArrayList<>();
   public static boolean freeResources = true;
   public JPypeReflector reflector = null;
@@ -198,6 +200,7 @@ public class JPypeContext
       synchronized (this.shutdownHooks)
       {
         hooks = new ArrayList<>(this.shutdownHooks);
+        this.hooksRunning = true;
       }
       if (!hooks.isEmpty())
       {
@@ -210,7 +213,7 @@ public class JPypeContext
           {
             thread.start();
             started.add(thread);
-          } catch (RuntimeException ex)
+          } catch (Throwable ex)
           {
             System.err.println("JPype shutdown hook failed to start: " + ex);
           }
@@ -287,14 +290,16 @@ public class JPypeContext
 
   public void addShutdownHook(Thread th)
   {
-    // As Runtime.addShutdownHook: one registration per thread, and never a
-    // thread that has already started.
+    // As Runtime.addShutdownHook: one registration per thread, never a
+    // thread that has already started, and none once shutdown has begun.
     if (th == null)
       throw new NullPointerException();
     if (th.getState() != Thread.State.NEW)
-      throw new IllegalArgumentException("Hook already running");
+      throw new IllegalArgumentException("Hook already started");
     synchronized (this.shutdownHooks)
     {
+      if (this.hooksRunning)
+        throw new IllegalStateException("Shutdown in progress");
       if (this.shutdownHooks.contains(th))
         throw new IllegalArgumentException("Hook previously registered");
       this.shutdownHooks.add(th);
@@ -305,6 +310,8 @@ public class JPypeContext
   {
     synchronized (this.shutdownHooks)
     {
+      if (this.hooksRunning)
+        throw new IllegalStateException("Shutdown in progress");
       if (this.shutdownHooks.remove(th))
         return true;
     }
