@@ -938,10 +938,10 @@ static PyObject *PyJPModule_convertBuffer(JPPyBuffer& buffer, PyObject *dtype, P
 		format = "B";
 	// The byte order (ctypes gives '<i', a big-endian numpy array '>i') is
 	// handled by the converter; the type is the code after it.
-	if (format[0] != 0 && strchr("@=<>!", format[0]) != nullptr)
+	if (memchr("@=<>!", format[0], 5) != nullptr)
 		format++;
 	// Only a single type code names a Java type ('<li' is two fields).
-	bool single = format[0] != 0 && format[1] == 0;
+	bool single = strlen(format) == 1;
 	const char *code = format;
 	// Standard size for 'l' is 4 in docs, but numpy uses format 'l' for long long
 	if (itemsize == 8 && format[0] == 'l')

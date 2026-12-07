@@ -566,6 +566,13 @@ class ArrayTestCase(common.JPypeTestCase):
                 self.assertIsInstance(ja, JArray(jtype, 2))
                 self.assertEqual([list(r) for r in ja], [[1, 0], [0, 1]])
 
+    def testArrayOfChar(self):
+        # A char buffer names no Java type without a dtype; the error gives
+        # the type code without its byte order.
+        import ctypes
+        with self.assertRaisesRegex(TypeError, "^'c' type code"):
+            JArray.of((ctypes.c_char * 2)(b"a", b"b"))
+
     def testArrayOfManyFields(self):
         # A format of more than one field names no Java type; without a
         # dtype it is refused rather than read as one value.
