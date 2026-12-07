@@ -570,7 +570,7 @@ class ArrayTestCase(common.JPypeTestCase):
         # A format of more than one field names no Java type; without a
         # dtype it is refused rather than read as one value.
         try:
-            from _testbuffer import ndarray
+            from _testbuffer import ndarray  # type: ignore[import-not-found]
         except ImportError:
             raise common.unittest.SkipTest("_testbuffer not available")
         for fmt in ("<li", "<ii", "ii"):
