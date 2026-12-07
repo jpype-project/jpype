@@ -242,6 +242,25 @@ class PickleTestCase(common.JPypeTestCase):
                 self.assertEqual(list(unpickler.load()), ["a"])
                 self.assertEqual([list(x) for x in unpickler.load()], [["a"]])
 
+    def testDecoderDefaultLookup(self):
+        # Without a class loader (as on Android) the decoder uses
+        # ObjectInputStream's own lookup.
+        Encoder = jpype.JClass("org.jpype.pickle.Encoder")
+        Decoder = jpype.JClass("org.jpype.pickle.Decoder")
+        Item = jpype.JClass("jpype.serial.SerializationTest")
+        for decoder in (Decoder(), Decoder(None)):
+            # A test class: the boot class loader would not find it.
+            data = Encoder().pack(Item())
+            self.assertIsInstance(decoder.unpack(data), Item)
+
+    def testPrimitiveClass(self):
+        # Class.forName() does not take primitive type names, so the class
+        # loader cannot find int.class; the default lookup does.
+        lst = java.util.ArrayList()
+        lst.add(java.lang.Integer.TYPE)
+        unpickler = self._roundTrip(lambda pickler: pickler.dump(lst))
+        self.assertEqual(unpickler.load().get(0), java.lang.Integer.TYPE)
+
     def testClassAddedAfterStart(self):
         # A class from a path added with addClassPath() after the JVM
         # started is found when loading.
