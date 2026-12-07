@@ -777,6 +777,85 @@ class DispatchCacheContentsTestCase(common.JPypeTestCase):
             self.assertEqual(self.Contents.h(JL([1, 2])), "h(long[])")
 
 
+class DispatchCacheStaleTestCase(common.JPypeTestCase):
+    """A cached overload is not reused after something that changes the
+    resolution: a conversion added later, or a change to the argument's
+    class."""
+
+    def testConversionAddedAfterUse(self):
+        # A conversion added later can make another overload the better
+        # match.
+        from jpype import JConversion
+
+        class Foo:
+            pass
+
+        @JConversion('java.lang.Object', instanceof=Foo)
+        def _o(jcls, obj):
+            return JString('O')
+        sb = JClass('java.lang.StringBuilder')()
+        sb.append(Foo())
+
+        @JConversion('java.lang.String', instanceof=Foo)
+        def _s(jcls, obj):
+            return JString('S')
+        sb.append(Foo())
+        self.assertEqual(sb.toString(), 'OS')
+
+    def testTypeGainsIndex(self):
+        # A class changed after a call resolves as a fresh class would.
+        # The two calls with A are back to back: the cache holds only the
+        # last overload chosen.
+        Math = JClass('java.lang.Math')
+
+        class B:
+            def __float__(self):
+                return -5.0
+
+            def __index__(self):
+                return -5
+        self.assertEqual(repr(Math.abs(B())), '5')
+
+        class A:
+            def __float__(self):
+                return -5.0
+        self.assertEqual(repr(Math.abs(A())), '5.0')
+        A.__index__ = lambda self: -5
+        self.assertEqual(repr(Math.abs(A())), '5')
+
+    def testJavaClassMadeCallable(self):
+        # A Java class given __call__ after a call matches a functional
+        # interface, as a fresh call would find.
+        DC = JClass('jpype.overloads.DispatchCache')
+        Plain = JClass('jpype.overloads.DispatchCache$Plain')
+        self.assertEqual(DC.take(Plain()), "take(Object)")
+        Plain.__call__ = lambda self: 1
+        try:
+            self.assertEqual(DC.take(Plain()), "take(Supplier)")
+        finally:
+            del Plain.__call__
+        self.assertEqual(DC.take(Plain()), "take(Object)")
+
+    @common.requireInstrumentation
+    def testUnchangedClassesStillCached(self):
+        # A user class, and an instance call on a Java object, keep using
+        # the cache.
+        class A:
+            def __float__(self):
+                return -5.0
+        Math = JClass('java.lang.Math')
+        sb = JClass('java.lang.StringBuilder')()
+        calls = [(Math.abs, A), (sb.append, lambda: "a"),
+                 (sb.append, lambda: JInt(1))]
+        for method, make in calls:
+            method(make())
+            _jpype.fault("JPMethodDispatch::findOverload::resolve")
+            try:
+                method(make())
+            finally:
+                _jpype.fault(None)
+
+
 class VarArgsHierarchyTestCase(common.JPypeTestCase):
     """Fixed-arity vs varargs overload specificity across primitives,
     Object, a Parent/Child hierarchy, and an unrelated type.
