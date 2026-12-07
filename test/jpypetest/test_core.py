@@ -56,6 +56,7 @@ class JCharTestCase(common.JPypeTestCase):
         started = Thread()
         started.start()
         started.join()
+        self.addCleanup(Runtime.getRuntime().removeShutdownHook, started)
         with self.assertRaises(IllegalArgumentException):
             Runtime.getRuntime().addShutdownHook(started)
         with self.assertRaises(JClass("java.lang.NullPointerException")):
@@ -76,9 +77,17 @@ class JCharTestCase(common.JPypeTestCase):
                 @jpype.JOverride
                 def run(self):
                     print(self.word, flush=True)
+            @jpype.JImplements("java.lang.Runnable")
+            class AddLate:
+                @jpype.JOverride
+                def run(self):
+                    try:
+                        Runtime.getRuntime().addShutdownHook(Thread(Say("late")))
+                    except JClass("java.lang.IllegalStateException"):
+                        print("late refused", flush=True)
             first = Thread(Say("first"))
             broken = Thread(Say("broken"))
-            last = Thread(Say("last"))
+            last = Thread(AddLate())
             for th in (first, broken, last):
                 Runtime.getRuntime().addShutdownHook(th)
             broken.start()
@@ -89,9 +98,12 @@ class JCharTestCase(common.JPypeTestCase):
         out = subprocess.run([sys.executable, "-c", script], capture_output=True,
                              text=True, timeout=120)
         self.assertEqual(out.returncode, 0, out.stderr)
-        lines = out.stdout.split()
+        lines = out.stdout.splitlines()
         self.assertIn("first", lines)
-        self.assertIn("last", lines)
+        # The last hook runs, and a hook added while shutting down is
+        # refused, as Runtime does.
+        self.assertIn("late refused", lines)
+        self.assertNotIn("late", lines)
         self.assertIn("done", lines)
 
     def testShutdownWrongThread(self):
