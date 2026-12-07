@@ -972,6 +972,13 @@ static PyObject *PyJPModule_convertBuffer(JPPyBuffer& buffer, PyObject *dtype, P
 	const char *format = view.format;
 	if (format == nullptr)
 		format = "B";
+	// The byte order (ctypes gives '<i', a big-endian numpy array '>i') is
+	// handled by the converter; the type is the code after it.
+	if (format[0] != 0 && strchr("@=<>!", format[0]) != nullptr)
+		format++;
+	// Only a single type code names a Java type ('<li' is two fields).
+	bool single = format[0] != 0 && format[1] == 0;
+	const char *code = format;
 	// Standard size for 'l' is 4 in docs, but numpy uses format 'l' for long long
 	if (itemsize == 8 && format[0] == 'l')
 		format = "q";
@@ -992,7 +999,7 @@ static PyObject *PyJPModule_convertBuffer(JPPyBuffer& buffer, PyObject *dtype, P
 			return PyJPModule_convertBufferFallback(source, dtype, view);
 	} else
 	{
-		switch (format[0])
+		switch (single ? format[0] : 0)
 		{
 			case '?': cls = context->_boolean;
 			case 'c': break;
@@ -1022,7 +1029,7 @@ static PyObject *PyJPModule_convertBuffer(JPPyBuffer& buffer, PyObject *dtype, P
 		if (cls == nullptr)
 		{
 			// Unrecognized buffer format - use fallback path
-			PyErr_Format(PyExc_TypeError, "'%s' type code not supported without dtype specified", format);
+			PyErr_Format(PyExc_TypeError, "'%s' type code not supported without dtype specified", code);
 			return nullptr;
 		}
 	}
