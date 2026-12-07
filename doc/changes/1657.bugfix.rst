@@ -1,0 +1,4 @@
+Passing a dead ``weakref.proxy``, or an object whose ``__class__`` claims to
+be a JPype proxy, where a Java interface is expected (including a value
+returned by a ``@JConversion``) no longer crashes.  JPype now checks the
+object's real type before reading it as one of its own objects.
