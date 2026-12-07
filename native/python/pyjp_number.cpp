@@ -202,7 +202,12 @@ static PyObject *PyJPNumber_new(PyTypeObject *type, PyObject *args, PyObject *kw
 		JPPyObject self = JPPyObject::call(PyLong_Type.tp_new(&PyLong_Type, args, kwargs));
 		JPMatch match(&frame, self.get());
 		cls->findJavaConversion(match);
-		match.type = JPMatch::_exact;
+		// An integer wraps as a Java cast does.  A number that isn't one (a
+		// float, Decimal, ...) was truncated by int() above, which raises for
+		// NaN and infinities, and must fit the type.
+		PyObject *arg = PyTuple_Size(args) == 1 ? PyTuple_GetItem(args, 0) : nullptr;
+		if (arg == nullptr || !PyNumber_Check(arg) || PyIndex_Check(arg))
+			match.type = JPMatch::_exact;
 		val = match.convert();
 		return cls->convertToPythonObject(frame, val, true).keep();
 	} else if (PyObject_IsSubclass((PyObject*) type, (PyObject*) & PyFloat_Type))
