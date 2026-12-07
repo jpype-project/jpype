@@ -19,6 +19,7 @@ import sys
 import _jpype
 import jpype
 from jpype.types import *
+from jpype import JProxy
 from jpype import JPackage, java
 import common
 try:
@@ -726,3 +727,102 @@ class ArrayTestCase(common.JPypeTestCase):
         np_array = np.array([[True, False], [False, True]])
         bool_2d = JArray(JBoolean, dims=2)(np_array)
         np.testing.assert_array_equal(np_array, bool_2d)
+
+
+class ArraySliceToJavaTestCase(common.JPypeTestCase):
+    """A slice of a Java array is a view in Python.  Passed to Java it
+    becomes a copy of the slice, not the whole array (#1643)."""
+
+    def setUp(self):
+        common.JPypeTestCase.setUp(self)
+        self.Arrays = JClass("java.util.Arrays")
+        self.ja = JArray(JInt)([1, 2, 3, 4, 5, 6])
+
+    def testPrimitiveSlices(self):
+        for key, expected in ((slice(1, 3), "[2, 3]"),
+                              (slice(None, None, 2), "[1, 3, 5]"),
+                              (slice(None, None, -2), "[6, 4, 2]"),
+                              (slice(4, 1), "[]")):
+            with self.subTest(slice=key):
+                self.assertEqual(self.Arrays.toString(self.ja[key]), expected)
+
+    def testObjectSlice(self):
+        ja = JArray(JString)(["a", "b", "c", "d"])
+        self.assertEqual(self.Arrays.toString(ja[1:3]), "[b, c]")
+
+    def testMultiDimensionalSlice(self):
+        ja = JArray(JInt, 2)([[1, 2], [3, 4], [5, 6]])
+        self.assertEqual(self.Arrays.deepToString(ja[1:]), "[[3, 4], [5, 6]]")
+
+    def testObjectParameter(self):
+        lst = JClass("java.util.ArrayList")()
+        lst.add(self.ja[1:3])
+        self.assertEqual(self.Arrays.toString(lst.get(0)), "[2, 3]")
+
+    def testField(self):
+        Fixture = JClass("jpype.common.Fixture")
+        Fixture.static_object_field = self.ja[1:3]
+        self.assertEqual(self.Arrays.toString(Fixture.static_object_field), "[2, 3]")
+
+    def testVarArgs(self):
+        ja = JArray(JString)(["a", "b", "c", "d"])
+        self.assertEqual(list(self.Arrays.asList(ja[1:3])), ["b", "c"])
+
+    def testClone(self):
+        self.assertEqual(list(self.ja[1:3].clone()), [2, 3])
+
+    def testJavaGetsCopy(self):
+        # Java writes to its copy; the original is unchanged.  Writes
+        # through the view itself still reach the original.
+        view = self.ja[1:3]
+        self.Arrays.fill(view, 0)
+        self.assertEqual(list(self.ja), [1, 2, 3, 4, 5, 6])
+        view[0] = 9
+        self.assertEqual(list(self.ja), [1, 9, 3, 4, 5, 6])
+
+    def testWholeArrayNotCopied(self):
+        # Only slices are copied; a full array is passed as itself.
+        self.Arrays.fill(self.ja, 7)
+        self.assertEqual(list(self.ja), [7] * 6)
+
+    def testSteppedObjectSlice(self):
+        ja = JArray(JString)(["a", "b", "c", "d"])
+        self.assertEqual(self.Arrays.toString(ja[::2]), "[a, c]")
+        self.assertEqual(self.Arrays.toString(ja[::-2]), "[d, b]")
+
+    def testSliceOfSlice(self):
+        self.assertEqual(self.Arrays.toString(self.ja[1:5][1:3]), "[3, 4]")
+        self.assertEqual(self.Arrays.toString(self.ja[::2][1:]), "[3, 5]")
+
+    def testStoredInArray(self):
+        ja2 = JArray(JInt, 2)(2)
+        ja2[0] = self.ja[1:3]
+        ja2[1] = self.ja[::3]
+        self.assertEqual(self.Arrays.deepToString(ja2), "[[2, 3], [1, 4]]")
+        built = JArray(JInt, 2)([self.ja[:2], self.ja[4:]])
+        self.assertEqual(self.Arrays.deepToString(built), "[[1, 2], [5, 6]]")
+
+    def testReturnedFromProxy(self):
+        supplier = JProxy("java.util.function.Supplier",
+                          dict={"get": lambda: self.ja[1:3]})
+        Stream = JClass("java.util.stream.Stream")
+        value = Stream.generate(supplier).findFirst().get()
+        self.assertEqual(self.Arrays.toString(value), "[2, 3]")
+
+    def testConversionReturnsSlice(self):
+        class Holder:
+            def __init__(self, array):
+                self.array = array
+
+        @jpype.JConversion(JArray(JInt), instanceof=Holder)
+        def _toInts(jcls, obj):
+            return obj.array[1:3]
+
+        self.assertEqual(self.Arrays.toString(Holder(self.ja)), "[2, 3]")
+
+    def testReceiver(self):
+        # A method called on a slice is called on the array it views, as
+        # in earlier releases; the slice is not copied for it.
+        view = self.ja[1:3]
+        self.assertEqual(view.hashCode(), self.ja.hashCode())
+        self.assertTrue(view.equals(self.ja))
