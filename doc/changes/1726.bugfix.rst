@@ -1,0 +1,1 @@
+Fixed slice assignment on a Java ``List`` losing the slice when the replacement could not be added (a generator, an unconvertible item, or a list refusing the items), and assigning a list to a slice of itself; the replacement is now converted first, as for a Python list.
