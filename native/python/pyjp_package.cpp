@@ -97,18 +97,24 @@ static jobject getPackage(JPJavaFrame &frame, PyObject *self)
 		// the capsule, so dtor releases the reference with the capsule.
 		jo = frame.NewGlobalRef(jo);
 		PyObject *made = PyCapsule_New(jo, nullptr, dtor);
+		// GCOVR_EXCL_START
+		// Only when out of memory.
 		if (made == nullptr)
 		{
 			frame.DeleteGlobalRef(jo);
 			return nullptr;
 		}
+		// GCOVR_EXCL_STOP
 		JPPyObject owner = JPPyObject::call(made);
 		JPPyObject key = JPPyObject::call(PyUnicode_FromString("_jpackage"));
 		// If another thread stored a capsule first, use that one; ours is
 		// released with owner.
 		PyObject *stored = PyDict_SetDefault(dict, key.get(), owner.get()); // borrowed
+		// GCOVR_EXCL_START
+		// Only when out of memory.
 		if (stored == nullptr)
 			return nullptr;
+		// GCOVR_EXCL_STOP
 		return (jobject) PyCapsule_GetPointer(stored, nullptr);
 	}
 

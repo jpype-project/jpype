@@ -41,6 +41,15 @@ class JPackageTestCase(common.JPypeTestCase):
         holder = {"x": other}
         self.assertEqual(sys.getrefcount(capsule), sys.getrefcount(other))
 
+    def testPackageReferenceReleased(self):
+        # Dropping the capsule releases the package's Java object while the
+        # JVM runs; dir() looks the package up again and makes a new one.
+        pkg = JPackage("java.util.concurrent")
+        self.assertIn("ConcurrentHashMap", dir(pkg))
+        del pkg.__dict__["_jpackage"]
+        self.assertIn("ConcurrentHashMap", dir(pkg))
+        self.assertIn("_jpackage", pkg.__dict__)
+
     def testCreate(self):
         self.assertEqual(self.jl.String, JClass('java.lang.String'))
 
