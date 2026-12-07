@@ -49,6 +49,17 @@ Example:
 
 Proxies and other JPype specific module resources cannot be pickled currently.
 
+.. warning::
+
+  Only unpickle data from a trusted source.  As with Python's own
+  :mod:`pickle`, loading data with :class:`JUnpickler` can run arbitrary
+  code: the Java objects are read with ``ObjectInputStream``, which creates
+  any serializable class on the class path.
+
+All the Java objects in one pickle file share a single Java serialization
+stream.  A pickle written with several :meth:`~pickle.Pickler.dump` calls
+must therefore be read back in order by a single :class:`JUnpickler`.
+
 """
 from __future__ import absolute_import
 import _jpype
@@ -123,6 +134,17 @@ class JPickler(pickle.Pickler):
 
         # In Python3 we need to hook into the dispatch table for extensions
         self.dispatch_table = _JDispatch(dispatch_table)
+
+    def clear_memo(self):
+        """Clear the pickler's memo, including the Java objects.
+
+        The Java objects in a pickle share one Java serialization stream, so
+        an object pickled again is normally stored as a reference to its
+        first copy.  After this call it is stored again in full, with its
+        current state, as Python objects are.
+        """
+        pickle.Pickler.clear_memo(self)
+        self.dispatch_table._encoder.reset()
 
 
 class JUnpickler(pickle.Unpickler):
