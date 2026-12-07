@@ -42,6 +42,19 @@ class StartJVMCase(unittest.TestCase):
             jpype.startJVM(convertStrings=False)
             jpype.startJVM(convertStrings=False)
 
+    def testInitializeFalseBeforeStart(self):
+        with self.assertRaises(jpype.JVMNotRunning):
+            jpype.JClass("java.lang.String", initialize=False)
+
+    def testInitializeFalseInOnJVMStart(self):
+        found = []
+
+        @jpype.onJVMStart
+        def lookup():
+            found.append(jpype.JClass("java.lang.String", initialize=False))
+        jpype.startJVM(convertStrings=False)
+        self.assertEqual(found, [jpype.JClass("java.lang.String")])
+
     def testRestart(self):
         """restarts are forbidden."""
         with self.assertRaises(OSError):
