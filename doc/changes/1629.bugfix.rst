@@ -1,0 +1,1 @@
+Adding a URL that is not a local file, such as an ``http:`` URL, to JPype's class loader no longer raises ``FileSystemNotFoundException``.
