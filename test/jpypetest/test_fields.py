@@ -324,3 +324,40 @@ class FieldsTestCase(common.JPypeTestCase):
         finally:
             del self.cls._underscore_test
         self.assertFalse(hasattr(self.cls, "_underscore_test"))
+
+
+
+class FieldInstanceTestCase(common.JPypeTestCase):
+    # A field descriptor used directly is given any object; JNI would read
+    # or write through whatever it is given.
+
+    def testGetPrimitive(self):
+        fx = JClass('java.awt.Point').__dict__['x']
+        with self.assertRaises(TypeError):
+            fx.__get__(JInt(5))
+
+    def testGetOtherClass(self):
+        fx = JClass('java.awt.Point').__dict__['x']
+        with self.assertRaises(TypeError):
+            fx.__get__(JString("hello"))
+
+    def testSetOtherClass(self):
+        fx = JClass('java.awt.Point').__dict__['x']
+        s = JString("hello")
+        with self.assertRaises(TypeError):
+            fx.__set__(s, 5)
+        self.assertEqual(s, "hello")
+
+    def testSubclassInstance(self):
+        # An instance of a subclass holds the field.
+        fx = JClass('java.awt.Rectangle').__dict__['x']
+        caret = JClass('javax.swing.text.DefaultCaret')()
+        fx.__set__(caret, 7)
+        self.assertEqual(fx.__get__(caret), 7)
+
+    def testUpcastInstance(self):
+        # Checked against the object, not the type it is viewed as.
+        Point = JClass('java.awt.Point')
+        fx = Point.__dict__['x']
+        p = JObject(Point(3, 4), JObject)
+        self.assertEqual(fx.__get__(p), 3)
