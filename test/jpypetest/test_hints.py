@@ -130,7 +130,9 @@ class HintsTestCase(common.JPypeTestCase):
         self.assertTrue(cls in hints.returns)
         self.assertTrue(cls in hints.exact)
         self.assertTrue(JByte in hints.implicit)
-        self.assertTrue(JChar in hints.implicit)
+        # char to short narrows (JLS 5.1.3): a cast only
+        self.assertFalse(JChar in hints.implicit)
+        self.assertTrue(JChar in hints.explicit)
         self.assertTrue(JClass("java.lang.Short") in hints.implicit)
         self.assertTrue(proto.SupportsIndex in hints.implicit)
         self.assertTrue(proto.SupportsFloat in hints.explicit)
