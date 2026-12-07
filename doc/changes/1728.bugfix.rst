@@ -1,0 +1,1 @@
+Fixed a Python object held by Java being released twice when the reference queue stopped while its worker thread was still running, and a reference registered while stopping never being released.
