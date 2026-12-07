@@ -1,0 +1,1 @@
+Fixed a buffer export of a Java array (for example ``np.asarray``) showing the array as it was when an earlier, still open export was made; each export now has its own copy.
