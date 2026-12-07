@@ -459,8 +459,18 @@ void PyJPException_normalize(JPJavaFrame frame, JPPyObject exc, jthrowable th, j
 {
 	JP_TRACE_IN("PyJPException_normalize");
 	JPContext *context = PyJPModule_getContext();
+	// Java allows causes to form a cycle (a caused by b caused by a), so
+	// stop at an exception already in the chain rather than loop forever.
+	// The depth limit also stops a getCause() that makes a new exception
+	// on every call, and keeps the check below cheap.
+	const size_t maxDepth = 1000;
+	std::vector<jthrowable> seen;
+	if (enclosing != nullptr)
+		seen.push_back(enclosing);
 	while (th != nullptr)
 	{
+		seen.push_back(th);
+
 		// Attach the frame to first
 		JPPyObject trace = PyTrace_FromJavaException(frame, th, enclosing);
 		if (trace.get() != nullptr)
@@ -469,8 +479,13 @@ void PyJPException_normalize(JPJavaFrame frame, JPPyObject exc, jthrowable th, j
 		// Check for the next in the cause list
 		enclosing = th;
 		th = frame.getCause(th);
-		if (th == nullptr)
+		if (th == nullptr || seen.size() >= maxDepth)
 			return;
+		for (jthrowable prior : seen)
+		{
+			if (frame.IsSameObject(prior, th))
+				return;
+		}
 		jvalue v;
 		v.l = (jobject) th;
 		JPPyObject next = context->_java_lang_Object->convertToPythonObject(frame, v, false);
