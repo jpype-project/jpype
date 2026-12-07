@@ -1,0 +1,6 @@
+``__subclasses__()`` of a Java class no longer lists the hidden types JPype
+uses internally to create instances.  These types had the name of a real
+class but no Java class, so a customizer with ``__jclass_init__`` registered
+after the JVM started failed on them with ``AttributeError: Java slot is
+null``, and several class methods crashed when called on them.  A hidden
+type reached another way now acts as the class it belongs to.
