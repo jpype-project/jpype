@@ -16,7 +16,6 @@
 package org.jpype.html;
 
 import java.util.LinkedList;
-import java.util.ListIterator;
 import javax.xml.parsers.DocumentBuilder;
 import javax.xml.parsers.DocumentBuilderFactory;
 import javax.xml.parsers.ParserConfigurationException;
@@ -128,44 +127,56 @@ public class HtmlTreeHandler implements HtmlHandler
     name = name.toLowerCase().trim();
     if (elementStack.isEmpty())
       throw new RuntimeException("Empty stack");
-    Element last = elementStack.getLast();
-    // Handle auto class tags
-    while (!last.getNodeName().equals(name) && Html.OPTIONAL_ELEMENTS.contains(last.getNodeName()))
+    // Find the element being closed.
+    int open = -1;
+    for (int k = elementStack.size() - 1; k >= 0; --k)
     {
-//      System.out.print("AUTO2 ");
+      if (elementStack.get(k).getNodeName().equals(name))
+      {
+        open = k;
+        break;
+      }
+    }
+    if (open < 0)
+    {
+      // Not open at all: ignore the close tag.
+      errors++;
+      if (errors > 3)
+        throw new RuntimeException("mismatch element " + name
+                + " " + elementStack.getLast().getNodeName() + " at " + getPath());
+      System.err.println("Ignoring mismatched element " + name
+              + " " + elementStack.getLast().getNodeName() + " at " + getPath());
+      return;
+    }
+
+    // Elements whose close tag is optional end here.
+    Element last = elementStack.getLast();
+    while (elementStack.size() - 1 > open && Html.OPTIONAL_ELEMENTS.contains(last.getNodeName()))
+    {
       endElement(last.getNodeName());
       last = elementStack.getLast();
     }
-//    System.out.println(this.elementStack.size() - 1 + " ~" + name);
-    if (!last.getNodeName().equals(name))
+
+    if (elementStack.size() - 1 > open)
     {
       errors++;
-
-      // Try to deal with unclosed tags gracefully.
-      ListIterator<Element> iter = this.elementStack.listIterator(this.elementStack.size() - 1);
-      int i = 0;
-      while (iter.hasNext())
+      if (open == 0)
       {
-        Element prev = iter.previous();
-        if (prev.getNodeName().equals(name))
-          break;
-        i++;
-      }
-      if (iter.hasPrevious())
-      {
-        for (int j = 0; j < i; j++)
-        {
-          System.err.println("Ignoring missing close tag " + last.getNodeName() + ", got " + name + " at " + getPath());
-          this.endElement(last.getNodeName());
-        }
-      } else if (errors > 3)
-        throw new RuntimeException("mismatch element " + name
-                + " " + last.getNodeName() + " at " + getPath());
-      else
-      {
+        // Closing the outermost element would end the document with others
+        // still open; ignore the close tag instead.
+        if (errors > 3)
+          throw new RuntimeException("mismatch element " + name
+                  + " " + last.getNodeName() + " at " + getPath());
         System.err.println("Ignoring mismatched element " + name
                 + " " + last.getNodeName() + " at " + getPath());
         return;
+      }
+      // Close the ones left open above it.
+      while (elementStack.size() - 1 > open)
+      {
+        System.err.println("Ignoring missing close tag " + elementStack.getLast().getNodeName()
+                + ", got " + name + " at " + getPath());
+        elementStack.removeLast();
       }
     }
     elementStack.removeLast();
