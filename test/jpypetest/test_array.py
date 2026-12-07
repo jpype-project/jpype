@@ -337,6 +337,26 @@ class ArrayTestCase(common.JPypeTestCase):
         with self.assertRaises(TypeError):
             ja[1:3] = dict()
 
+    @common.unittest.skipIf(sys.version_info < (3, 12), "__buffer__ needs Python 3.12")
+    def testBufferRefused(self):
+        # An object that offers a buffer but then refuses it converts as a
+        # sequence.
+        class Refused:
+            def __buffer__(self, flags):
+                raise BufferError("refused")
+
+            def __len__(self):
+                return 3
+
+            def __getitem__(self, i):
+                return [1, 0, 1][i]
+
+        for tp in (JBoolean, JByte, JShort, JInt, JLong, JFloat, JDouble):
+            with self.subTest(tp=tp):
+                a = JArray(tp)(3)
+                a[:] = Refused()
+                self.assertEqual(list(a), list(JArray(tp)([1, 0, 1])))
+
     def testJArrayIncorrectSliceLen(self):
         a = JArray(JObject)(10)
         b = JArray(JObject)(10)
