@@ -79,6 +79,12 @@ class HtmlTestCase(common.JPypeTestCase):
         self.assertTrue(out.startswith(word), out[:20])
         self.assertIn("tail", out)
 
+    def testParseErrorMessage(self):
+        # A parse error reports what was wrong, not a fixed placeholder.
+        parser = JClass("org.jpype.html.Html").newParser()
+        with self.assertRaisesRegex(java.lang.RuntimeException, "Expected -"):
+            parser.parse("<!-x>")
+
     def testClass(self):
         JC = jpype.JClass("jpype.doc.Test")
         jd = JC.__doc__
