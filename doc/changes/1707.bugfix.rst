@@ -1,0 +1,4 @@
+Fixed a class whose members failed to load (for example a method signature
+naming a missing class) being returned without constructors or methods on the
+next ``JClass()``.  Each use now retries, so the error is raised again, or the
+class loads once the missing class is available.
