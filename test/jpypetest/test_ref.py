@@ -101,6 +101,24 @@ class ReferenceQueueExitTestCase(common.unittest.TestCase):
         self.assertIn("running True", out)
         self.assertIn("kept True 1", out)
 
+    def testStopThenStart(self):
+        # stop() releases every reference it holds and refuses new ones
+        # until the queue is started again.
+        out = self.run_child(
+            "import jpype\n"
+            "from jpype import JClass, JProxy\n"
+            "jpype.startJVM()\n"
+            "queue = JClass('org.jpype.ref.JPypeReferenceQueue').getInstance()\n"
+            "queue.stop()\n"
+            "print('flushed', queue.getQueueSize())\n"
+            "queue.start()\n"
+            "calls = []\n"
+            "proxy = JProxy('java.lang.Runnable', dict={'run': lambda: calls.append(1)})\n"
+            "JClass('java.lang.Thread')(proxy).run()\n"
+            "print('tracked', queue.getQueueSize() > 0, len(calls))\n")
+        self.assertIn("flushed 0", out)
+        self.assertIn("tracked True 1", out)
+
 
 class ReferenceQueueStopWorkerTestCase(common.JPypeTestCase):
     """ The parts of the Android exit hook that can run inside the test
