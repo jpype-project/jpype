@@ -430,6 +430,19 @@ class BufferExportCurrentTestCase(common.JPypeTestCase):
         self.assertEqual(np.asarray(a).tolist(), [99, 98, 3])
 
     @common.requireNumpy
+    def testReleasedOutOfOrder(self):
+        a = JArray(JInt)([1, 2, 3])
+        first = np.asarray(a)
+        a[0] = 99
+        second = np.asarray(a)
+        del first
+        self.assertEqual(second.tolist(), [99, 2, 3])
+        a[1] = 98
+        third = np.asarray(a)
+        del second
+        self.assertEqual(third.tolist(), [99, 98, 3])
+
+    @common.requireNumpy
     def testSlice(self):
         a = JArray(JInt)([1, 2, 3, 4])
         s = a[1:3]
