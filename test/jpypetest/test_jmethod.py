@@ -118,9 +118,26 @@ class JMethodTestCase(common.JPypeTestCase):
         self.assertEqual(inspect.signature(
             self.obj.substring).return_annotation, self.cls)
 
-    def testMethodInspectFunction(self):
-        self.assertTrue(inspect.isfunction(self.cls.substring))
-        self.assertTrue(inspect.isfunction(self.obj.substring))
+    def testMethodNotFunctionType(self):
+        # A Java method provides the function attributes, but is not a
+        # Python function: FunctionType is final.
+        self.assertFalse(isinstance(self.cls.substring, types.FunctionType))
+        self.assertFalse(inspect.isfunction(self.obj.substring))
+
+    def testMethodNotConstructed(self):
+        # Only JPype makes methods; one made from Python had no Java method
+        # behind it.
+        with self.assertRaises(TypeError):
+            _jpype._JMethod()
+        with self.assertRaises(TypeError):
+            _jpype._JMethod.__new__(_jpype._JMethod)
+
+    def testMethodAttributes(self):
+        # Attributes can be set on a method, as on a function.
+        m = self.obj.substring
+        m.tag = 1
+        self.assertEqual(m.tag, 1)
+        self.assertEqual(vars(m), {"tag": 1})
 
     def testMethodInspectRoutine(self):
         self.assertTrue(inspect.isroutine(self.cls.substring))
