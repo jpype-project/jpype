@@ -821,7 +821,11 @@ class Cursor(object):
         if len(param_tuple) != count:
             raise ProgrammingError(
                 "incorrect number of parameters (%d!=%d)" % (count, len(param_tuple)))
-        types = self._parameterTypes or [None] * count
+        # Filled in below for this row only; the types given are left alone.
+        if self._parameterTypes:
+            types = list(self._parameterTypes)
+        else:
+            types = [None] * count
 
         for i, p in enumerate(param_tuple):
             # Find and apply the adapter
@@ -1089,6 +1093,8 @@ class Cursor(object):
                     if len(types) != count:
                         raise ProgrammingError(
                             "expected '%d' types, got '%d'" % (count, len(types)))
+                    # Filled in below; the caller's sequence is left alone.
+                    types = list(types)
             for i in range(count):
                 # Lookup the JDBC Type
                 p = parameters[i]
