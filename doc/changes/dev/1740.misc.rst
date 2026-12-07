@@ -1,0 +1,2 @@
+Java code that only a test's child process runs, such as JPype's shutdown, is now measured
+when the tests run with ``--jacoco``.
