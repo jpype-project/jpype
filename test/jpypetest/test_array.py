@@ -729,6 +729,44 @@ class ArrayTestCase(common.JPypeTestCase):
         with self.assertRaises(TypeError):
             JArray.of(a)
 
+    @common.requireNumpy
+    def testArrayOfByteOrder(self):
+        # A format with a byte order picks the type after it, and the
+        # values are read in that order.
+        for jtype, dtype in ((JShort, "i2"), (JInt, "i4"), (JLong, "i8"),
+                             (JFloat, "f4"), (JDouble, "f8")):
+            for order in "<>":
+                with self.subTest(jtype=jtype, order=order):
+                    a = np.array([[1, -2], [300, 4]], dtype=order + dtype)
+                    ja = JArray.of(a)
+                    self.assertIsInstance(ja, JArray(jtype, 2))
+                    self.assertEqual([list(r) for r in ja], [[1, -2], [300, 4]])
+
+    def testArrayOfCtypes(self):
+        # ctypes gives its formats with a byte order ('<i').
+        import ctypes
+        for jtype, ctype in ((JByte, ctypes.c_int8), (JShort, ctypes.c_int16),
+                             (JInt, ctypes.c_int32), (JLong, ctypes.c_int64),
+                             (JFloat, ctypes.c_float), (JDouble, ctypes.c_double),
+                             (JBoolean, ctypes.c_bool)):
+            with self.subTest(jtype=jtype):
+                ja = JArray.of(((ctype * 2) * 2)((1, 0), (0, 1)))
+                self.assertIsInstance(ja, JArray(jtype, 2))
+                self.assertEqual([list(r) for r in ja], [[1, 0], [0, 1]])
+
+    def testArrayOfManyFields(self):
+        # A format of more than one field names no Java type; without a
+        # dtype it is refused rather than read as one value.
+        try:
+            from _testbuffer import ndarray
+        except ImportError:
+            raise common.unittest.SkipTest("_testbuffer not available")
+        for fmt in ("<li", "<ii", "ii"):
+            with self.subTest(fmt=fmt):
+                buf = ndarray([(1, 2), (3, 4)], shape=[2], format=fmt)
+                with self.assertRaises(TypeError):
+                    JArray.of(buf)
+
     @common.requireInstrumentation
     def testArrayOfFaults(self):
         b = bytes([1, 2, 3])
