@@ -83,7 +83,7 @@ class JPJavaError : public JPBaseError
 {
 public:
 	JPJavaError(JPJavaFrame& frame, jthrowable th, const JPStackInfo& stackInfo)
-	: JPBaseError(frame.toString(th), stackInfo), m_Throwable(frame, th)
+	: JPBaseError(frame.describeThrowable(th), stackInfo), m_Throwable(frame, th)
 	{
 	}
 
