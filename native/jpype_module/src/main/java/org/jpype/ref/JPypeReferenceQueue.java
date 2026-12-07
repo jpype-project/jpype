@@ -74,13 +74,13 @@ final public class JPypeReferenceQueue extends ReferenceQueue
   {
     if (cleanup == 0)
       return;
-    if (isStopped)
+    // The set refuses the reference once stop() has flushed it, so one
+    // registered while stopping is released here, not left in a set nobody
+    // drains.
+    if (isStopped
+            || !hostReferences.add(new JPypeReference(this, javaObject, host, cleanup)))
     {
       JPypeReferenceNative.removeHostReference(host, cleanup);
-    } else
-    {
-      JPypeReference ref = new JPypeReference(this, javaObject, host, cleanup);
-      hostReferences.add(ref);
     }
   }
 
@@ -89,6 +89,7 @@ final public class JPypeReferenceQueue extends ReferenceQueue
    */
   public void start()
   {
+    hostReferences.open();
     isStopped = false;
     workerRunning = true;
     queueThread = new Thread(new Worker(), "Python Reference Queue");
@@ -189,9 +190,12 @@ final public class JPypeReferenceQueue extends ReferenceQueue
           if (ref != null)
           {
             long hostRef = ref.hostReference;
-            long cleanup = ref.cleanup;
-            hostReferences.remove(ref);
-            JPypeReferenceNative.removeHostReference(hostRef, cleanup);
+            // Taken under the set's lock: a flush() running meanwhile
+            // releases each reference once, and this one only if it has
+            // not.
+            long cleanup = hostReferences.remove(ref);
+            if (cleanup != 0)
+              JPypeReferenceNative.removeHostReference(hostRef, cleanup);
           }
         } catch (InterruptedException ex)
         {
