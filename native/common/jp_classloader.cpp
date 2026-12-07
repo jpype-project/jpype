@@ -89,7 +89,7 @@ JPClassLoader::JPClassLoader(JPJavaFrame& frame)
 	frame.ExceptionClear();
 	if (th != nullptr)
 	{
-		string detail = frame.toString((jobject) th);
+		string detail = frame.describeThrowable(th);
 		JP_RAISE(PyExc_RuntimeError, "Can't find org.jpype.jar support library: " + detail);
 	}
 	JP_RAISE(PyExc_RuntimeError, "Can't find org.jpype.jar support library");
