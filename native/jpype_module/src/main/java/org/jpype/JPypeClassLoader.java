@@ -207,7 +207,9 @@ public class JPypeClassLoader extends URLClassLoader
 
         buffer.flush();
         byte[] data = buffer.toByteArray();
-        return defineClass(null, data, 0, data.length);
+        // Pass the name: agents that hook class loading (JaCoCo) skip a
+        // class defined without one.
+        return defineClass(name, data, 0, data.length);
       }
     } catch (IOException ex)
     {
