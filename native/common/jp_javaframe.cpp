@@ -1110,6 +1110,87 @@ string JPJavaFrame::toString(jobject o)
 	return toStringUTF8(str);
 }
 
+// Convert a Java string without check().  On failure the pending exception
+// is cleared and false returned.
+static bool rawStringUTF8(JNIEnv* env, jstring str, string& out)
+{
+	jboolean isCopy;
+	const char* cstr = env->GetStringUTFChars(str, &isCopy);
+	if (cstr == nullptr)
+	{
+		env->ExceptionClear();
+		return false;
+	}
+	jsize length = env->GetStringUTFLength(str);
+#ifdef ANDROID
+	out = string(cstr, length);
+#else
+	out = transcribe(cstr, length, JPEncodingJavaUTF8(), JPEncodingUTF8());
+#endif
+	env->ReleaseStringUTFChars(str, cstr);
+	return true;
+}
+
+string JPJavaFrame::describeThrowable(jthrowable th)
+{
+	// Raw JNI calls: a checked call would report a failure through check(),
+	// which builds a JPJavaError, which describes the throwable again.  The
+	// method ids are unset if this runs during early startup.
+	JPContext* context = getContext();
+	string out;
+	if (context->m_Object_ToStringID != nullptr)
+	{
+		auto str = (jstring) m_Env->CallObjectMethodA(th, context->m_Object_ToStringID, nullptr);
+		if (m_Env->ExceptionCheck())
+			m_Env->ExceptionClear();
+		else if (str == nullptr)
+			return "null";
+		else
+		{
+			bool ok = rawStringUTF8(m_Env, str, out);
+			m_Env->DeleteLocalRef(str);
+			if (ok)
+				return out;
+		}
+	}
+	if (context->m_Class_GetNameID != nullptr)
+	{
+		jclass cls = m_Env->GetObjectClass(th);
+		auto name = (jstring) m_Env->CallObjectMethodA(cls, context->m_Class_GetNameID, nullptr);
+		bool ok = false;
+		if (m_Env->ExceptionCheck())
+			m_Env->ExceptionClear();
+		else if (name != nullptr)
+			ok = rawStringUTF8(m_Env, name, out);
+		m_Env->DeleteLocalRef(name);
+		m_Env->DeleteLocalRef(cls);
+		if (ok)
+			return out;
+	}
+	return "Java exception";
+}
+
+string JPJavaFrame::describeMessage(jthrowable th)
+{
+	// getMessage() is user code too, and the default toString() calls it.
+	JPContext* context = getContext();
+	if (context->m_Throwable_GetMessageID != nullptr)
+	{
+		auto msg = (jstring) m_Env->CallObjectMethodA(th, context->m_Throwable_GetMessageID, nullptr);
+		if (m_Env->ExceptionCheck())
+			m_Env->ExceptionClear();
+		else if (msg != nullptr)
+		{
+			string out;
+			bool ok = rawStringUTF8(m_Env, msg, out);
+			m_Env->DeleteLocalRef(msg);
+			if (ok)
+				return out;
+		}
+	}
+	return describeThrowable(th);
+}
+
 string JPJavaFrame::toStringUTF8(jstring str)
 {
 	JPStringAccessor contents(*this, str);
