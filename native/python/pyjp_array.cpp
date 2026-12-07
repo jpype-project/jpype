@@ -59,6 +59,11 @@ static int PyJPArray_init(PyObject *self, PyObject *args, PyObject *kwargs)
 	PyObject* v;
 	if (!PyArg_ParseTuple(args, "O", &v))
 		return -1;
+	if (kwargs != nullptr && PyDict_Size(kwargs) > 0)
+	{
+		PyErr_Format(PyExc_TypeError, "%s() takes no keyword arguments", Py_TYPE(self)->tp_name);
+		return -1;
+	}
 
 	JPClass *cls = PyJPClass_getJPClass((PyObject*) Py_TYPE(self));
 	auto* arrayClass = dynamic_cast<JPArrayClass*> (cls);
