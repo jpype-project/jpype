@@ -31,6 +31,21 @@ public class Fixture
   public final static int final_static_int_field = 12345;
   public final int final_int_field = 67890;
 
+  // Java names may start with "_" too.
+  public static int _underscore_static_field = 5;
+  public final static int _underscore_final_field = 7;
+  public int _underscore_int_field = 3;
+
+  public static int getUnderscoreStatic()
+  {
+    return _underscore_static_field;
+  }
+
+  public int getUnderscoreInt()
+  {
+    return _underscore_int_field;
+  }
+
   public static boolean static_bool_field;
   public static char static_char_field;
   public static byte static_byte_field;
