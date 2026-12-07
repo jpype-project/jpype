@@ -135,4 +135,14 @@ public class Boxed
   {
     return 2;
   }
+
+  public interface IntegerSource
+  {
+    Integer get();
+  }
+
+  static public Integer callSource(IntegerSource s)
+  {
+    return s.get();
+  }
 }
