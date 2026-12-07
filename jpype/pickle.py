@@ -166,7 +166,9 @@ class JUnpickler(pickle.Unpickler):
     """
 
     def __init__(self, file, *args, **kwargs):
-        self._decoder = _jpype.JClass('org.jpype.pickle.Decoder')()
+        # JPype's class loader also finds classes added by addClassPath()
+        # after the JVM started.
+        self._decoder = _jpype.JClass('org.jpype.pickle.Decoder')(_jpype.JPypeClassLoader)
         pickle.Unpickler.__init__(self, file, *args, **kwargs)
 
     def find_class(self, module, cls):

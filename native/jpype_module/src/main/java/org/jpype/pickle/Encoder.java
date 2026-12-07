@@ -18,6 +18,7 @@ package org.jpype.pickle;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.ObjectOutputStream;
+import java.util.Arrays;
 
 /**
  *
@@ -37,7 +38,38 @@ public class Encoder
 
   public byte[] pack(Object obj) throws IOException
   {
-    oos.writeObject(obj);
+    // Bytes not yet packed (the stream header, a reset marker) stay.
+    oos.flush();
+    int start = baos.size();
+    try
+    {
+      oos.writeObject(obj);
+    } catch (IOException | RuntimeException | Error ex)
+    {
+      // An IOException leaves a record of the failure, which the reader
+      // would raise for every later object; any failure leaves part of an
+      // object, and handles the reader never saw.  Drop what this call
+      // wrote, and send a reset marker with the next object so both sides
+      // forget the handles.
+      try
+      {
+        oos.flush();
+      } catch (IOException | RuntimeException flushFailed)
+      {
+        ex.addSuppressed(flushFailed);
+      }
+      byte[] kept = Arrays.copyOf(baos.toByteArray(), start);
+      baos.reset();
+      baos.write(kept);
+      try
+      {
+        oos.reset();
+      } catch (IOException | RuntimeException resetFailed)
+      {
+        ex.addSuppressed(resetFailed);
+      }
+      throw ex;
+    }
     oos.flush();
     byte[] out = baos.toByteArray().clone();
     baos.reset();

@@ -198,3 +198,47 @@ class PickleTestCase(common.JPypeTestCase):
         unpickler = self._roundTrip(write)
         self.assertEqual(unpickler.load(), "x")
         self.assertEqual(unpickler.load(), "y")
+
+    def testDumpAfterFailure(self):
+        # A dump that fails leaves nothing behind: what was dumped before and
+        # after it still loads, including a reference back to an earlier
+        # object.
+        lst = java.util.ArrayList()
+        lst.add("a")
+
+        def write(pickler):
+            pickler.dump(lst)
+            with self.assertRaises(java.io.NotSerializableException):
+                pickler.dump(java.lang.Thread())
+            pickler.dump(java.lang.String("after"))
+            pickler.dump(lst)
+        unpickler = self._roundTrip(write)
+        self.assertEqual(list(unpickler.load()), ["a"])
+        self.assertEqual(unpickler.load(), "after")
+        self.assertEqual(list(unpickler.load()), ["a"])
+
+    def testClassAddedAfterStart(self):
+        # A class from a path added with addClassPath() after the JVM
+        # started is found when loading.
+        import pathlib
+        import tempfile
+        compiler = jpype.JClass("javax.tools.ToolProvider").getSystemJavaCompiler()
+        if compiler is None:
+            self.skipTest("no system Java compiler")
+        with tempfile.TemporaryDirectory() as d:
+            src = pathlib.Path(d) / "latepickle" / "Item.java"
+            src.parent.mkdir()
+            src.write_text("package latepickle;\n"
+                           "public class Item implements java.io.Serializable {\n"
+                           "  public int value = 7;\n"
+                           "}\n")
+            out = pathlib.Path(d) / "classes"
+            out.mkdir()
+            rc = compiler.run(None, None, None, jpype.JArray(jpype.JString)(
+                [str(src), "-d", str(out)]))
+            self.assertEqual(rc, 0)
+            jpype.addClassPath(out.absolute())
+            item = jpype.JClass("latepickle.Item")()
+            item.value = 9
+            unpickler = self._roundTrip(lambda pickler: pickler.dump(item))
+            self.assertEqual(unpickler.load().value, 9)
