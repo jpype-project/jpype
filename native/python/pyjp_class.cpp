@@ -140,6 +140,18 @@ PyTypeObject* PyJPClass_getAbstract(PyTypeObject* type)
 	return ((PyJPClass*) type)->tp_abstract;
 }
 
+/**
+ * The class a hidden concrete companion stands in for, or the type itself.
+ *
+ * Only the real class carries m_Class and the Java slot, so every _JClass
+ * method resolves its receiver through this before touching either.
+ */
+static inline PyJPClass* PyJPClass_real(PyObject *self)
+{
+	PyTypeObject *abstractType = ((PyJPClass*) self)->tp_abstract;
+	return (PyJPClass*) (abstractType != nullptr ? abstractType : (PyTypeObject*) self);
+}
+
 JPClass* PyJPClass_GetClass(PyTypeObject* type)
 {
 	if (type == nullptr || Py_TYPE(type) != (PyTypeObject*) PyJPClass_Type)
@@ -908,6 +920,7 @@ static PyObject *PyJPClass_class(PyObject *self, PyObject *closure)
 {
 	JP_PY_TRY("PyJPClass_class");
 	JPJavaFrame frame = JPJavaFrame::outer();
+	self = (PyObject*) PyJPClass_real(self);
 	JPClass* cls = PyJPValue_getJPClass(self);
 	if (cls == nullptr)
 	{
@@ -921,6 +934,7 @@ static PyObject *PyJPClass_class(PyObject *self, PyObject *closure)
 static int PyJPClass_setClass(PyObject *self, PyObject *type, PyObject *closure)
 {
 	JP_PY_TRY("PyJPClass_setClass", self);
+	self = (PyObject*) PyJPClass_real(self);
 	JPJavaFrame frame = JPJavaFrame::outer();
 	JPContext *context = frame.getContext();
 	JPClass* typeCls = PyJPValue_getJPClass(type);
@@ -949,6 +963,7 @@ static int PyJPClass_setClass(PyObject *self, PyObject *type, PyObject *closure)
 static PyObject *PyJPClass_hints(PyJPClass *self, PyObject *closure)
 {
 	JP_PY_TRY("PyJPClass_hints");
+	self = PyJPClass_real((PyObject*) self);
 	PyJPModule_getContext();
 	JPPyObject hints = JPPyObject::use(self->m_Class->getHints());
 	if (hints.get() == nullptr)
@@ -985,6 +1000,7 @@ static PyObject *PyJPClass_hints(PyJPClass *self, PyObject *closure)
 static int PyJPClass_setHints(PyObject *self, PyObject *value, PyObject *closure)
 {
 	JP_PY_TRY("PyJPClass_setHints", self);
+	self = (PyObject*) PyJPClass_real(self);
 	PyJPModule_getContext();
 	auto *cls = (PyJPClass*) self;
 	PyObject *hints = cls->m_Class->getHints();
@@ -1029,6 +1045,7 @@ PyObject* PyJPClass_instancecheck(PyTypeObject *self, PyObject *test)
 static PyObject *PyJPClass_canCast(PyJPClass *self, PyObject *other)
 {
 	JP_PY_TRY("PyJPClass_canCast");
+	self = PyJPClass_real((PyObject*) self);
 	JPJavaFrame frame = JPJavaFrame::outer();
 
 	JPClass *cls = self->m_Class;
@@ -1046,6 +1063,7 @@ static PyObject *PyJPClass_canCast(PyJPClass *self, PyObject *other)
 static PyObject *PyJPClass_canConvertToJava(PyJPClass *self, PyObject *other)
 {
 	JP_PY_TRY("PyJPClass_canConvertToJava");
+	self = PyJPClass_real((PyObject*) self);
 	JPJavaFrame frame = JPJavaFrame::outer();
 
 	JPClass *cls = self->m_Class;
@@ -1085,6 +1103,7 @@ static bool PySlice_CheckFull(PyObject *item)
 static PyObject *PyJPClass_array(PyJPClass *self, PyObject *item)
 {
 	JP_PY_TRY("PyJPClass_array");
+	self = PyJPClass_real((PyObject*) self);
 	JPJavaFrame frame = JPJavaFrame::outer();
 	JPContext *context = frame.getContext();
 
@@ -1180,6 +1199,7 @@ static PyObject *PyJPClass_array(PyJPClass *self, PyObject *item)
 static PyObject *PyJPClass_cast(PyJPClass *self, PyObject *other)
 {
 	JP_PY_TRY("PyJPClass_cast");
+	self = PyJPClass_real((PyObject*) self);
 	JPJavaFrame frame = JPJavaFrame::outer();
 	JPClass *type = self->m_Class;
 	JPClass *valCls = PyJPValue_getJPClass(other);
@@ -1259,6 +1279,7 @@ static PyObject *PyJPClass_castEq(PyJPClass *self, PyObject *other)
 static PyObject *PyJPClass_convertToJava(PyJPClass *self, PyObject *other)
 {
 	JP_PY_TRY("PyJPClass_convertToJava");
+	self = PyJPClass_real((PyObject*) self);
 	JPJavaFrame frame = JPJavaFrame::outer();
 
 	JPClass *cls = self->m_Class;
@@ -1291,6 +1312,7 @@ static PyObject *PyJPClass_repr(PyJPClass *self)
 static PyObject *PyJPClass_getDoc(PyJPClass *self, void *ctxt)
 {
 	JP_PY_TRY("PyJPMethod_getDoc");
+	self = PyJPClass_real((PyObject*) self);
 	JPJavaFrame frame = JPJavaFrame::outer();
 	if (self->m_Doc)
 	{
@@ -1313,6 +1335,7 @@ static PyObject *PyJPClass_getDoc(PyJPClass *self, void *ctxt)
 int PyJPClass_setDoc(PyJPClass *self, PyObject *obj, void *ctxt)
 {
 	JP_PY_TRY("PyJPClass_setDoc");
+	self = PyJPClass_real((PyObject*) self);
 	Py_CLEAR(self->m_Doc);
 	self->m_Doc = obj;
 	Py_XINCREF(self->m_Doc);
@@ -1323,6 +1346,7 @@ int PyJPClass_setDoc(PyJPClass *self, PyObject *obj, void *ctxt)
 PyObject* PyJPClass_customize(PyJPClass *self, PyObject *args, PyObject *kwargs)
 {
 	JP_PY_TRY("PyJPClass_customize");
+	self = PyJPClass_real((PyObject*) self);
 	PyObject *name = nullptr;
 	PyObject *value = nullptr;
 	if (!PyArg_ParseTuple(args, "OO", &name, &value))
@@ -1333,7 +1357,34 @@ PyObject* PyJPClass_customize(PyJPClass *self, PyObject *args, PyObject *kwargs)
 	JP_PY_CATCH(nullptr);
 }
 
+/**
+ * type.__subclasses__ without the hidden concrete companions.
+ *
+ * A companion is an implementation detail with the same name as the class it
+ * belongs to, so code that walks the class tree (customizers applied after
+ * the JVM starts, user tools) must never see it.
+ */
+static PyObject *PyJPClass_subclasses(PyObject *self, PyObject *Py_UNUSED(ignored))
+{
+	JP_PY_TRY("PyJPClass_subclasses");
+	JPPyObject method = JPPyObject::call(PyObject_GetAttrString((PyObject*) &PyType_Type, "__subclasses__"));
+	JPPyObject all = JPPyObject::call(PyObject_CallFunctionObjArgs(method.get(), self, nullptr));
+	JPPyObject out = JPPyObject::call(PyList_New(0));
+	Py_ssize_t n = PyList_Size(all.get());
+	for (Py_ssize_t i = 0; i < n; ++i)
+	{
+		PyObject *sub = PyList_GetItem(all.get(), i);
+		if (PyJPClass_getAbstract((PyTypeObject*) sub) != nullptr)
+			continue;
+		if (PyList_Append(out.get(), sub) == -1)
+			return nullptr;
+	}
+	return out.keep();
+	JP_PY_CATCH(nullptr);
+}
+
 static PyMethodDef classMethods[] = {
+	{"__subclasses__", (PyCFunction) PyJPClass_subclasses, METH_NOARGS, ""},
 	{"__instancecheck__", (PyCFunction) PyJPClass_instancecheck, METH_O, ""},
 	{"__subclasscheck__", (PyCFunction) PyJPClass_subclasscheck, METH_O, ""},
 	{"mro", (PyCFunction) PyJPClass_mro, METH_NOARGS, ""},
