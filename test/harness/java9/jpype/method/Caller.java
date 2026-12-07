@@ -79,6 +79,68 @@ public class Caller
     return b;
   }
 
+  // One member per primitive type, for argument boxing and return
+  // unboxing through the reflective call.
+  @CallerSensitive
+  public boolean callBoolean(boolean v)
+  {
+    return !v;
+  }
+
+  @CallerSensitive
+  public byte callByte(byte v)
+  {
+    return (byte) (v + 1);
+  }
+
+  @CallerSensitive
+  public char callChar(char v)
+  {
+    return (char) (v + 1);
+  }
+
+  @CallerSensitive
+  public short callShort(short v)
+  {
+    return (short) (v + 1);
+  }
+
+  @CallerSensitive
+  public long callLong(long v)
+  {
+    return v + 1;
+  }
+
+  @CallerSensitive
+  public float callFloat(float v)
+  {
+    return v * 2;
+  }
+
+  @CallerSensitive
+  public double callDouble(double v)
+  {
+    return v * 2;
+  }
+
+  @CallerSensitive
+  public static long callLongStatic(long v)
+  {
+    return v + 1;
+  }
+
+  @CallerSensitive
+  public int[] callArray(int[] v)
+  {
+    return v;
+  }
+
+  @CallerSensitive
+  public void callThrows(String message)
+  {
+    throw new IllegalStateException(message);
+  }
+
   public Class callStackWalker1()
   {
     return StackWalker.getInstance(StackWalker.Option.RETAIN_CLASS_REFERENCE).getCallerClass();
