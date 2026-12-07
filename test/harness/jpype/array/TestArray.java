@@ -67,4 +67,14 @@ public class TestArray
   {
     return obj;
   }
+
+  public static String intOrDouble(int[] obj)
+  {
+    return "int[]";
+  }
+
+  public static String intOrDouble(double[] obj)
+  {
+    return "double[]";
+  }
 }
