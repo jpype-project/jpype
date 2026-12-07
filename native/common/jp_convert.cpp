@@ -442,14 +442,14 @@ jconverter getConverter(const char* from, int itemsize, const char* to)
 		case 'e':
 			if (reverse) switch (to[0])
 			{
-				case 'z': return &Reverse<Half<Convert<float>::toZ>::convert>::call4;
-				case 'b': return &Reverse<Half<Convert<float>::toB>::convert>::call4;
-				case 'c': return &Reverse<Half<Convert<float>::toC>::convert>::call4;
-				case 's': return &Reverse<Half<Convert<float>::toS>::convert>::call4;
-				case 'i': return &Reverse<Half<Convert<float>::toI>::convert>::call4;
-				case 'j': return &Reverse<Half<Convert<float>::toJ>::convert>::call4;
-				case 'f': return &Reverse<Half<Convert<float>::toF>::convert>::call4;
-				case 'd': return &Reverse<Half<Convert<float>::toD>::convert>::call4;
+				case 'z': return &Reverse<Half<Convert<float>::toZ>::convert>::call2;
+				case 'b': return &Reverse<Half<Convert<float>::toB>::convert>::call2;
+				case 'c': return &Reverse<Half<Convert<float>::toC>::convert>::call2;
+				case 's': return &Reverse<Half<Convert<float>::toS>::convert>::call2;
+				case 'i': return &Reverse<Half<Convert<float>::toI>::convert>::call2;
+				case 'j': return &Reverse<Half<Convert<float>::toJ>::convert>::call2;
+				case 'f': return &Reverse<Half<Convert<float>::toF>::convert>::call2;
+				case 'd': return &Reverse<Half<Convert<float>::toD>::convert>::call2;
 			}
 			else switch (to[0])
 			{
@@ -516,4 +516,125 @@ jconverter getConverter(const char* from, int itemsize, const char* to)
 	}
 	PyErr_Format(PyExc_ValueError, "Unable to handle buffer type '%s'", from);
 	JP_RAISE_PYTHON();
+}
+
+namespace
+{
+
+// Read one floating-point item of a buffer as a double.
+double readFloatItem(const char *ptr, int itemsize, bool reverse)
+{
+	char raw[8];
+	for (int i = 0; i < itemsize; ++i)
+		raw[i] = ptr[reverse ? itemsize - 1 - i : i];
+	if (itemsize == 2)
+		return Half<Convert<float>::toD>::convert(raw).d;
+	if (itemsize == 4)
+	{
+		float f;
+		memcpy(&f, raw, 4);
+		return f;
+	}
+	double d;
+	memcpy(&d, raw, 8);
+	return d;
+}
+
+struct NarrowingCheck
+{
+	Py_buffer *view;
+	bool reverse;
+	double minimum;
+	double limit;  // the first value above the range (exact in a double)
+	const char *name;
+
+	void item(const char *ptr) const
+	{
+		double d = readFloatItem(ptr, (int) view->itemsize, reverse);
+		if (d != d)
+			JP_RAISE(PyExc_ValueError, "cannot convert float NaN to integer");
+		double t = trunc(d);  // +-inf stays infinite and fails the range test
+		if (t < minimum || t >= limit)
+		{
+			PyErr_Format(PyExc_OverflowError, "Cannot convert value to Java %s", name);
+			JP_RAISE_PYTHON();
+		}
+	}
+
+	void walk(const char *ptr, int dim) const
+	{
+		if (dim == view->ndim)
+		{
+			item(ptr);
+			return;
+		}
+		// Without strides the buffer is C-contiguous.
+		Py_ssize_t stride = view->itemsize;
+		if (view->strides != nullptr)
+			stride = view->strides[dim];
+		else
+			for (int d = dim + 1; d < view->ndim; ++d)
+				stride *= view->shape[d];
+		for (Py_ssize_t i = 0; i < view->shape[dim]; ++i)
+		{
+			const char *p = ptr + i * stride;
+			if (view->suboffsets != nullptr && view->suboffsets[dim] >= 0)
+				p = *((char**) p) + view->suboffsets[dim];
+			walk(p, dim + 1);
+		}
+	}
+} ;
+
+} // namespace
+
+void checkNarrowing(Py_buffer& view, const char* to)
+{
+	// Only a floating-point source narrowing to an integral type is checked.
+	// An integer source keeps the bit-level wrap of a Java cast, which is
+	// how unsigned data (uint8 pixels and so on) reaches Java's signed types.
+	NarrowingCheck check;
+	switch (to[0])
+	{
+		case 'b': check.minimum = -128.0; check.limit = 128.0; check.name = "byte"; break;
+		case 'c': check.minimum = 0.0; check.limit = 65536.0; check.name = "char"; break;
+		case 's': check.minimum = -32768.0; check.limit = 32768.0; check.name = "short"; break;
+		case 'i': check.minimum = -2147483648.0; check.limit = 2147483648.0; check.name = "int"; break;
+		case 'j': check.minimum = -9223372036854775808.0; check.limit = 9223372036854775808.0; check.name = "long"; break;
+		default: return;
+	}
+	// As in getConverter: byte order prefix, then the item code.
+	const char *from = view.format != nullptr ? view.format : "B";
+	unsigned int x = 1;
+	bool little = *((char*)&x) == 1;
+	check.reverse = false;
+	switch (from[0])
+	{
+		case '!':
+		case '>':
+			check.reverse = little;
+			from++;
+			break;
+		case '<':
+			check.reverse = !little;
+			from++;
+			break;
+		case '@':
+		case '=':
+			from++;
+			break;
+		default:
+			break;
+	}
+	if (!((from[0] == 'e' && view.itemsize == 2) || (from[0] == 'f' && view.itemsize == 4)
+			|| (from[0] == 'd' && view.itemsize == 8)))
+		return;
+	check.view = &view;
+	if (view.ndim == 0 || view.shape == nullptr)
+	{
+		Py_ssize_t n = view.ndim == 0 ? 1 : view.len / view.itemsize;
+		for (Py_ssize_t i = 0; i < n; ++i)
+			check.item((const char*) view.buf + i * view.itemsize);
+		return;
+	}
+	check.walk((const char*) view.buf, 0);
 }
