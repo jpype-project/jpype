@@ -1,0 +1,1 @@
+Fixed javadoc attribute values longer than 1024 bytes being split into a bogus second attribute, which for a long URL lost the class's docstring.
