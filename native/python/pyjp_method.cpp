@@ -33,8 +33,42 @@ struct PyJPMethod
 	PyObject* m_CodeRep;
 } ;
 
+// _JMethod derives from Python's function type, so each instance also has
+// the function's fields.  JPype doesn't fill most of them, but Python code
+// can (m.x = 1 fills func_dict, m.__type_params__ = ... fills
+// func_typeparams, FunctionType.__module__.__set__(m, ...) fills
+// func_module), so
+// they are visited and released here as function's own dealloc would.
+// That dealloc can't be used, as it expects func_code and func_globals.
+#if PY_VERSION_HEX >= 0x030E0000
+#define PYJP_FUNC_EXTRA_3_14(X) X(func_annotate)
+#else
+#define PYJP_FUNC_EXTRA_3_14(X)
+#endif
+#if PY_VERSION_HEX >= 0x030C0000
+#define PYJP_FUNC_EXTRA_3_12(X) X(func_typeparams)
+#else
+#define PYJP_FUNC_EXTRA_3_12(X)
+#endif
+#if PY_VERSION_HEX >= 0x030A0000
+#define PYJP_FUNC_EXTRA_3_10(X) X(func_builtins)
+#else
+#define PYJP_FUNC_EXTRA_3_10(X)
+#endif
+#define PYJP_FUNC_FIELDS(X) \
+	X(func_code) X(func_globals) X(func_defaults) X(func_kwdefaults) \
+	X(func_closure) X(func_doc) X(func_name) X(func_dict) X(func_module) \
+	X(func_annotations) X(func_qualname) \
+	PYJP_FUNC_EXTRA_3_10(X) PYJP_FUNC_EXTRA_3_12(X) PYJP_FUNC_EXTRA_3_14(X)
+
 static int PyJPMethod_traverse(PyJPMethod *self, visitproc visit, void *arg)
 {
+#if PY_VERSION_HEX >= 0x03090000
+	Py_VISIT(Py_TYPE(self));
+#endif
+#define PYJP_VISIT_FUNC(f) Py_VISIT(self->func.f);
+	PYJP_FUNC_FIELDS(PYJP_VISIT_FUNC)
+#undef PYJP_VISIT_FUNC
 	Py_VISIT(self->m_Instance);
 	Py_VISIT(self->m_Doc);
 	Py_VISIT(self->m_Annotations);
@@ -44,6 +78,9 @@ static int PyJPMethod_traverse(PyJPMethod *self, visitproc visit, void *arg)
 
 static int PyJPMethod_clear(PyJPMethod *self)
 {
+#define PYJP_CLEAR_FUNC(f) Py_CLEAR(self->func.f);
+	PYJP_FUNC_FIELDS(PYJP_CLEAR_FUNC)
+#undef PYJP_CLEAR_FUNC
 	Py_CLEAR(self->m_Instance);
 	Py_CLEAR(self->m_Doc);
 	Py_CLEAR(self->m_Annotations);
@@ -54,10 +91,16 @@ static int PyJPMethod_clear(PyJPMethod *self)
 static void PyJPMethod_dealloc(PyJPMethod *self)
 {
 	JP_PY_TRY("PyJPMethod_dealloc");
+	PyTypeObject *type = Py_TYPE(self);
 	PyObject_GC_UnTrack(self);
 	Py_TRASHCAN_BEGIN(self, PyJPMethod_dealloc)
+	// The type supports weak references (inherited from function), so
+	// they must be cleared before the memory is freed.
+	PyObject_ClearWeakRefs((PyObject*) self);
 	PyJPMethod_clear(self);
-	Py_TYPE(self)->tp_free(self);
+	type->tp_free(self);
+	// Instances of a heap type hold a reference to it.
+	Py_DECREF(type);
 	Py_TRASHCAN_END
 	JP_PY_CATCH_NONE(); // GCOVR_EXCL_LINE
 }
