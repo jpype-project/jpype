@@ -16,6 +16,7 @@
 #
 # *****************************************************************************
 import jpype
+import _jpype
 from jpype.types import *
 from jpype import JPackage, java
 import common
@@ -272,3 +273,54 @@ class FieldsTestCase(common.JPypeTestCase):
             with self.assertRaisesRegex(AttributeError, "can't be deleted"):
                 del cls.class_
             self.assertEqual(cls.class_.getName(), name)
+
+    def testUnderscoreStaticField(self):
+        # A Java field whose name starts with "_" is still the Java field.
+        old = self.cls._underscore_static_field
+        try:
+            self.cls._underscore_static_field = 9
+            self.assertEqual(self.cls.getUnderscoreStatic(), 9)
+            self.assertEqual(self.cls._underscore_static_field, 9)
+            self.assertIsInstance(self.cls.__dict__["_underscore_static_field"],
+                                  _jpype._JField)
+        finally:
+            self.cls._underscore_static_field = old
+
+    def testUnderscoreInstanceFieldOnClass(self):
+        with self.assertRaisesRegex(AttributeError, "not static"):
+            self.cls._underscore_int_field = 1
+        self.assertIsInstance(self.cls.__dict__["_underscore_int_field"],
+                              _jpype._JField)
+
+    def testUnderscoreMetaclassAttribute(self):
+        # A Java field named like a JPype class attribute (_hints) must not
+        # stop the class from loading.
+        cls = JClass("jpype.common.HintsField")
+        self.assertIsNotNone(cls._hints)
+        self.assertEqual(cls.getValue(), "java")
+
+    def testUnderscoreFieldDelete(self):
+        with self.assertRaisesRegex(AttributeError, "can't be deleted"):
+            del self.cls._underscore_static_field
+        self.assertIsInstance(self.cls.__dict__["_underscore_static_field"],
+                              _jpype._JField)
+
+    def testUnderscoreFinalField(self):
+        with self.assertRaisesRegex(AttributeError, "final"):
+            self.cls._underscore_final_field = 1
+        self.assertEqual(self.cls._underscore_final_field, 7)
+
+    def testUnderscoreInstanceField(self):
+        # Instances already set the Java field; classes now match them.
+        self.obj._underscore_int_field = 11
+        self.assertEqual(self.obj.getUnderscoreInt(), 11)
+
+    def testUnderscorePythonAttribute(self):
+        # Other "_" names are ordinary Python attributes of the class.
+        try:
+            self.cls._underscore_test = 1
+            self.cls._underscore_test = 2
+            self.assertEqual(self.cls._underscore_test, 2)
+        finally:
+            del self.cls._underscore_test
+        self.assertFalse(hasattr(self.cls, "_underscore_test"))
