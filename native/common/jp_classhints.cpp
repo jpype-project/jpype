@@ -18,6 +18,7 @@
 #include <Python.h>
 #include "jpype.h"
 #include "jp_array.h"
+#include "jp_boxedtype.h"
 #include "jp_arrayclass.h"
 #include "jp_classhints.h"
 #include "jp_proxy.h"
@@ -933,8 +934,24 @@ public:
 	jvalue convert(JPMatch &match) override
 	{
 		jvalue res;
-		JPPyObjectVector args(match.object, nullptr);
 		auto *cls = (JPClass*) match.closure;
+		// Box with valueOf, as Java's autoboxing does (Boolean.TRUE/FALSE,
+		// Java's cached small integers), rather than the boxed constructors,
+		// which are deprecated for removal.
+		auto *boxed = dynamic_cast<JPBoxedType*>(cls);
+		if (boxed != nullptr)
+		{
+			JPMatch prim(match.frame, match.object);
+			boxed->getPrimitive()->findJavaConversion(prim);
+			// Implicit or better only, as the constructor overload resolution
+			// it replaces would accept: JObject(1.5, Integer) must still fail.
+			if (prim.type >= JPMatch::_implicit)
+			{
+				res.l = boxed->box(*match.frame, prim.convert());
+				return res;
+			}
+		}
+		JPPyObjectVector args(match.object, nullptr);
 		JPValue pobj = cls->newInstance(*match.frame, args);
 		res.l = pobj.getJavaObject();
 		return res;
