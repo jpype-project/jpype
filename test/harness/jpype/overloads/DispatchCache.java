@@ -197,4 +197,19 @@ public class DispatchCache
   public static class Excluded
   {
   }
+
+  /** A plain Java class that a test makes callable from Python. */
+  public static class Plain
+  {
+  }
+
+  public static String take(Object o)
+  {
+    return "take(Object)";
+  }
+
+  public static String take(java.util.function.Supplier<?> s)
+  {
+    return "take(Supplier)";
+  }
 }

@@ -15,6 +15,7 @@
  *****************************************************************************/
 #include <algorithm>
 #include <cstddef>
+#include <cstring>
 #include <Python.h>
 #include <frameobject.h>
 #include <structmember.h>
@@ -845,6 +846,26 @@ PyObject *PyJPClass_getattro(PyObject *obj, PyObject *name)
 	JP_PY_CATCH(nullptr);
 }
 
+// A special method (__call__, __index__, ...) added to or removed from a
+// Java class can change which overload its instances match, so the cached
+// overloads are dropped.  JPype's own setup (_hints, inner classes,
+// __javadoc__) does not.
+static void dropCachedOverloads(PyObject *name)
+{
+	if (!PyUnicode_Check(name) || PyUnicode_GetLength(name) < 5)
+		return;
+	const char *s = PyUnicode_AsUTF8(name);
+	if (s == nullptr)
+	{
+		PyErr_Clear();
+		return;
+	}
+	size_t n = strlen(s);
+	if (strncmp(s, "__", 2) == 0 && strcmp(s + n - 2, "__") == 0
+			&& strcmp(s, "__javadoc__") != 0)
+		JPClassHints::s_Generation++;
+}
+
 int PyJPClass_setattro(PyObject *self, PyObject *attr_name, PyObject *v)
 {
 	JP_PY_TRY("PyJPClass_setattro");
@@ -867,7 +888,11 @@ int PyJPClass_setattro(PyObject *self, PyObject *attr_name, PyObject *v)
 	if (PyUnicode_GetLength(attr_name) && PyUnicode_ReadChar(attr_name, 0) == '_'
 			&& (f.isNull() || Py_TYPE(f.get()) != PyJPField_Type
 			|| PyJPClass_hasMetaDataDescriptor(Py_TYPE(self), attr_name)))
-		return PyType_Type.tp_setattro(self, attr_name, v);
+	{
+		int ret = PyType_Type.tp_setattro(self, attr_name, v);
+		dropCachedOverloads(attr_name);
+		return ret;
+	}
 
 	if (f.isNull())
 	{
@@ -1446,6 +1471,7 @@ PyObject* PyJPClass_customize(PyJPClass *self, PyObject *args, PyObject *kwargs)
 		return nullptr;
 	if (PyType_Type.tp_setattro((PyObject*) self, name, value) == -1)
 		return nullptr;
+	dropCachedOverloads(name);
 	Py_RETURN_NONE;
 	JP_PY_CATCH(nullptr);
 }
