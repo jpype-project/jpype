@@ -43,4 +43,20 @@ public class Encoder
     baos.reset();
     return out;
   }
+
+  /**
+   * Forget the objects written so far.
+   *
+   * All the Java objects in one pickle stream share a single
+   * ObjectOutputStream, so an object written again is stored as a reference
+   * to its first copy. After a reset it is written in full, with its current
+   * state. The reset marker goes out with the next packed object, and the
+   * Decoder's ObjectInputStream forgets its references when it reads it.
+   *
+   * @throws IOException if the stream fails.
+   */
+  public void reset() throws IOException
+  {
+    oos.reset();
+  }
 }
