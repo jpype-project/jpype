@@ -951,7 +951,8 @@ static PyObject *PyJPModule_convertBuffer(JPPyBuffer& buffer, PyObject *dtype, P
 			return PyJPModule_convertBufferFallback(source, dtype);
 		}
 		// A buffer of Python objects is converted item by item, as a list is.
-		if (isObjectFormat(view.format))
+		// A 0-d buffer is reported below.
+		if (isObjectFormat(view.format) && view.ndim >= 1)
 			return PyJPModule_convertBufferFallback(source, dtype);
 	} else
 	{

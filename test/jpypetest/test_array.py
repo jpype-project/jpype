@@ -786,6 +786,8 @@ class ArrayFromObjectBufferTestCase(common.JPypeTestCase):
         self.assertEqual(list(JArray.of(np.array([1, 2], dtype=object), JInt)), [1, 2])
         a = JArray.of(np.array([[1, 2], [3, 4]], dtype=object), JInt)
         self.assertEqual([list(r) for r in a], [[1, 2], [3, 4]])
+        with self.assertRaisesRegex(TypeError, "0-dimensional"):
+            JArray.of(np.array(5, dtype=object), JInt)
 
     def testBufferFormatPrefix(self):
         # ctypes gives a byte order prefix: '<O'.
