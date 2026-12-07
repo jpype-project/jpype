@@ -1,0 +1,7 @@
+A Java field whose name starts with ``_`` is now set through the class as
+the Java field, as it already was through an instance.  Assigning to it on the
+class used to store a Python attribute that hid the field, which Java never
+saw.  Such an assignment now raises ``AttributeError`` where the field is
+final or not static, and ``del`` on it raises ``AttributeError``.  Other ``_``
+names are still Python attributes, and JPype's own metaclass attributes such as
+``_hints`` still take precedence over a Java field of the same name.
