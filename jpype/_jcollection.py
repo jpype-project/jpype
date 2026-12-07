@@ -92,8 +92,11 @@ class _JList(object):
     def __setitem__(self, ndx, v):
         if isinstance(ndx, slice):
             ndx = _sliceAdjust(ndx, self.size())
+            # As Python does: take the new items (any iterable, or this list
+            # itself) and convert them before anything is removed.
+            items = _jpype.JClass("java.util.ArrayList")(list(v))
             self[ndx.start:ndx.stop].clear()
-            self.addAll(ndx.start, v)
+            self.addAll(ndx.start, items)
         else:
             if ndx < 0:
                 ndx += self.size()

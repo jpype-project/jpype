@@ -80,6 +80,25 @@ class CollectionListCase(common.JPypeTestCase):
         self.assertEqual(jlist[1], 5)
         self.assertEqual(jlist[2], 6)
 
+    def testListSliceFromIterable(self):
+        jlist = JClass("java.util.ArrayList")([1, 2, 3, 4])
+        jlist[1:3] = (i for i in (5, 6, 7))
+        self.assertEqual(list(jlist), [1, 5, 6, 7, 4])
+
+    def testListSliceFromItself(self):
+        jlist = JClass("java.util.ArrayList")([1, 2, 3])
+        jlist[0:2] = jlist
+        self.assertEqual(list(jlist), [1, 2, 3, 3])
+
+    def testListSliceFailureKeepsList(self):
+        # A replacement that cannot be converted leaves the list as it was.
+        jlist = JClass("java.util.ArrayList")([1, 2, 3])
+        with self.assertRaises(TypeError):
+            jlist[0:2] = [object()]
+        with self.assertRaises(TypeError):
+            jlist[0:2] = 5
+        self.assertEqual(list(jlist), [1, 2, 3])
+
     def testListDel(self):
         jlist = JClass("java.util.ArrayList")()
         jlist.addAll([1, 2, 3, 4])
