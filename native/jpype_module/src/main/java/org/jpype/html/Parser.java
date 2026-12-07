@@ -15,6 +15,7 @@
 **************************************************************************** */
 package org.jpype.html;
 
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.ByteBuffer;
@@ -37,6 +38,9 @@ public class Parser<T>
   public Token last = null;
   public Rule lookahead = null;
   public LinkedList<Entity> stack = new LinkedList<>();
+  // The start of a run longer than the buffer, kept until the run ends so
+  // that the grammar gets it as one token.
+  private final ByteArrayOutputStream run = new ByteArrayOutputStream();
 
   Parser(Grammar grammar)
   {
@@ -49,6 +53,7 @@ public class Parser<T>
     ByteBuffer outgoing = ByteBuffer.allocate(1024);
     ReadableByteChannel channel = Channels.newChannel(is);
     stack.clear();
+    run.reset();
     grammar.start(this);
     try
     {
@@ -75,6 +80,7 @@ public class Parser<T>
     ByteBuffer incoming = ByteBuffer.wrap(b);
     ByteBuffer outgoing = ByteBuffer.allocate(1024);
     stack.clear();
+    run.reset();
     grammar.start(this);
     process(incoming, outgoing, b.length);
     flushTokens(outgoing);
@@ -119,6 +125,15 @@ public class Parser<T>
    */
   private void flushTokens(ByteBuffer outgoing)
   {
+    if (run.size() > 0)
+    {
+      run.write(outgoing.array(), 0, outgoing.position());
+      outgoing.rewind();
+      byte[] text = run.toByteArray();
+      run.reset();
+      processToken(last, new String(text, StandardCharsets.UTF_8));
+      return;
+    }
     if (outgoing.position() == 0)
       return;
     processToken(last, new String(outgoing.array(), 0, outgoing.position(),
@@ -127,23 +142,14 @@ public class Parser<T>
   }
 
   /**
-   * Sends part of a run too long for the buffer.  The bytes of a UTF-8
-   * character it would cut in two stay for the next part, which completes
-   * them.
+   * Keeps the buffered part of a run too long for the buffer.  The run is
+   * decoded whole, so a grammar never sees it split, even inside a UTF-8
+   * character.
    */
   private void flushFull(ByteBuffer outgoing)
   {
-    byte[] a = outgoing.array();
-    int end = outgoing.position();
-    int start = end - 1;
-    while (start > 0 && end - start < 4 && (a[start] & 0xC0) == 0x80)
-      start--;
-    int lead = a[start] & 0xFF;
-    int need = lead >= 0xF0 ? 4 : lead >= 0xE0 ? 3 : lead >= 0xC0 ? 2 : 1;
-    int cut = (end - start < need) ? start : end;
-    processToken(last, new String(a, 0, cut, StandardCharsets.UTF_8));
-    System.arraycopy(a, cut, a, 0, end - cut);
-    outgoing.position(end - cut);
+    run.write(outgoing.array(), 0, outgoing.position());
+    outgoing.rewind();
   }
 
   /**
