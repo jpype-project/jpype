@@ -92,8 +92,17 @@ class _JList(object):
     def __setitem__(self, ndx, v):
         if isinstance(ndx, slice):
             ndx = _sliceAdjust(ndx, self.size())
+            # As Python does: take the new items (any iterable, or this list
+            # itself) and convert them before anything is removed.  A Java
+            # collection is copied in Java.  The new items go in before the
+            # old ones are removed, so a list that refuses them is unchanged.
+            ArrayList = _jpype.JClass("java.util.ArrayList")
+            if isinstance(v, _jpype.JClass("java.util.Collection")):
+                items = ArrayList(v)
+            else:
+                items = ArrayList(list(v))
+            self.addAll(ndx.stop, items)
             self[ndx.start:ndx.stop].clear()
-            self.addAll(ndx.start, v)
         else:
             if ndx < 0:
                 ndx += self.size()
