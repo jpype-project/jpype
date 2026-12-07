@@ -1,0 +1,1 @@
+A Java method (``_jpype._JMethod``) is no longer a subclass of ``types.FunctionType``, which is final in CPython.  It keeps the function attributes, so ``inspect.signature()``, ``help()`` and tab completion work as before, but ``inspect.isfunction()`` now returns ``False`` for it.
