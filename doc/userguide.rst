@@ -1883,9 +1883,13 @@ the constructor for the desired boxed type directly.  For example:
 
 JPype boxed classes have some additional functionality.  As they inherit from
 a mathematical type in Python they can be used in mathematical operations.
-But unlike Python numerical types they can take an addition state corresponding
-to being equal to a null pointer.  The Python methods are not aware of this
-new state and will treat the boxed type as a zero if the value is a null.
+But unlike Python numerical types they can take an additional state
+corresponding to being equal to a null pointer.  A null boxed value such as
+``JObject(None, java.lang.Integer)`` is intended for selecting an overload or
+passing a typed null to Java; Java methods, fields and arrays that hold null
+return ``None`` instead.  The Python methods are not aware of this state and
+treat a null boxed value as zero in arithmetic, indexing, formatting and
+``math`` functions.
 
 To test for null, cast the boxed type to a Python type explicitly and the
 result will be checked.  Casting null pointer will raise a ``TypeError``.
@@ -1900,8 +1904,7 @@ Boxed objects have the following additional functionality over a normal object.
 
 Convert to index
   Integer boxed types can be used as Python indices for arrays and other
-  indexing tasks. This method checks that the value of the boxed
-  type is not null.
+  indexing tasks.  A null is not detected here and indexes as zero.
 
 Convert to int
   Integer and floating point boxed types can be cast into a Python integer
