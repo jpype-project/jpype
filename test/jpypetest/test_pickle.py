@@ -201,8 +201,8 @@ class PickleTestCase(common.JPypeTestCase):
 
     def testDumpAfterFailure(self):
         # A dump that fails leaves nothing behind: what was dumped before and
-        # after it still loads, including a reference back to an earlier
-        # object.
+        # after it still loads, including a Java object referring to one
+        # dumped before the failure.
         lst = java.util.ArrayList()
         lst.add("a")
 
@@ -211,18 +211,46 @@ class PickleTestCase(common.JPypeTestCase):
             with self.assertRaises(java.io.NotSerializableException):
                 pickler.dump(java.lang.Thread())
             pickler.dump(java.lang.String("after"))
-            pickler.dump(lst)
+            pickler.dump(java.util.Collections.singletonList(lst))
         unpickler = self._roundTrip(write)
         self.assertEqual(list(unpickler.load()), ["a"])
         self.assertEqual(unpickler.load(), "after")
-        self.assertEqual(list(unpickler.load()), ["a"])
+        self.assertEqual([list(x) for x in unpickler.load()], [["a"]])
+
+    def testDumpAfterPartlyPackedFailure(self):
+        # A dump that fails after packing other Java objects: Python drops
+        # them, and later dumps still load, whether or not a dump had
+        # succeeded before.
+        Thread = java.lang.Thread
+        for first in (False, True):
+            with self.subTest(first=first):
+                lst = java.util.ArrayList()
+                lst.add("a")
+
+                def write(pickler):
+                    if not first:
+                        pickler.dump(java.lang.String("before"))
+                    with self.assertRaises(java.io.NotSerializableException):
+                        pickler.dump([lst, Thread()])
+                    with self.assertRaises(Exception):
+                        pickler.dump([java.util.HashMap(), lambda: 0])
+                    pickler.dump(lst)
+                    pickler.dump(java.util.Collections.singletonList(lst))
+                unpickler = self._roundTrip(write)
+                if not first:
+                    self.assertEqual(unpickler.load(), "before")
+                self.assertEqual(list(unpickler.load()), ["a"])
+                self.assertEqual([list(x) for x in unpickler.load()], [["a"]])
 
     def testClassAddedAfterStart(self):
         # A class from a path added with addClassPath() after the JVM
         # started is found when loading.
         import pathlib
         import tempfile
-        compiler = jpype.JClass("javax.tools.ToolProvider").getSystemJavaCompiler()
+        try:
+            compiler = jpype.JClass("javax.tools.ToolProvider").getSystemJavaCompiler()
+        except Exception:
+            compiler = None
         if compiler is None:
             self.skipTest("no system Java compiler")
         with tempfile.TemporaryDirectory() as d:

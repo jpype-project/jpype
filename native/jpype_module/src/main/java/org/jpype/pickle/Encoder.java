@@ -18,7 +18,6 @@ package org.jpype.pickle;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.ObjectOutputStream;
-import java.util.Arrays;
 
 /**
  *
@@ -40,7 +39,9 @@ public class Encoder
   {
     // Bytes not yet packed (the stream header, a reset marker) stay.
     oos.flush();
-    int start = baos.size();
+    // Kept aside now: copying after a failure (an OutOfMemoryError) could
+    // fail again.
+    byte[] kept = baos.toByteArray();
     try
     {
       oos.writeObject(obj);
@@ -54,17 +55,16 @@ public class Encoder
       try
       {
         oos.flush();
-      } catch (IOException | RuntimeException flushFailed)
+      } catch (Throwable flushFailed)
       {
         ex.addSuppressed(flushFailed);
       }
-      byte[] kept = Arrays.copyOf(baos.toByteArray(), start);
       baos.reset();
-      baos.write(kept);
+      baos.write(kept, 0, kept.length);
       try
       {
         oos.reset();
-      } catch (IOException | RuntimeException resetFailed)
+      } catch (Throwable resetFailed)
       {
         ex.addSuppressed(resetFailed);
       }
