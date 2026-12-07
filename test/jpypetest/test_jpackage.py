@@ -16,6 +16,7 @@
 #
 # *****************************************************************************
 import _jpype
+import sys
 import jpype
 from jpype.types import *
 from jpype import JPackage
@@ -27,6 +28,18 @@ class JPackageTestCase(common.JPypeTestCase):
     def setUp(self):
         common.JPypeTestCase.setUp(self)
         self.jl = JPackage('java.lang')
+
+    def testPackageCapsuleOwnedByModule(self):
+        # The capsule holding the Java package's global reference is owned by
+        # the module's dict alone, so it is released when the dict lets go of
+        # it.  (This checks the ownership only; packages themselves are
+        # cached for the life of the process.)
+        pkg = JPackage("java.util")
+        pkg.ArrayList
+        capsule = pkg.__dict__["_jpackage"]
+        other = object()
+        holder = {"x": other}
+        self.assertEqual(sys.getrefcount(capsule), sys.getrefcount(other))
 
     def testCreate(self):
         self.assertEqual(self.jl.String, JClass('java.lang.String'))
