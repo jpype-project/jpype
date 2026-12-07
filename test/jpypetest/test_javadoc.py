@@ -100,3 +100,22 @@ class HtmlParserTestCase(common.JPypeTestCase):
         # ignored, rather than ending the document.
         doc = self.parse("<div><b>x</div><p>y</p>")
         self.assertIn("y", str(doc.getDocumentElement().getTextContent()))
+
+    def testLongAttribute(self):
+        # An attribute value longer than the parser's 1024-byte buffer is
+        # kept whole, including a '/' or a multi-byte character where the
+        # buffer fills, and the attributes around it are still read.
+        for pad in range(1000, 1040, 3):
+            for tail in ("/a/b/c", "\u00e9\u20ac\U0001F600"):
+                value = "x" * pad + tail + "y" * 1500
+                html = '<a checked href="%s" title="z">t</a>' % value
+                stream = java.io.ByteArrayInputStream(html.encode("utf-8"))
+                for how, doc in (("string", self.parse(html)), ("stream", self.parse(stream))):
+                    where = "pad %d, tail %r, %s" % (pad, tail, how)
+                    a = doc.getElementsByTagName("a").item(0)
+                    attrs = a.getAttributes()
+                    names = sorted(str(attrs.item(i).getName())
+                                   for i in range(attrs.getLength()))
+                    self.assertEqual(names, ["checked", "href", "title"], where)
+                    self.assertEqual(str(a.getAttribute("href")), value, where)
+                    self.assertEqual(str(a.getAttribute("title")), "z", where)
