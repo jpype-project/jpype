@@ -152,6 +152,7 @@ extern PyTypeObject *PyJPMethod_Type;
 extern PyTypeObject *PyJPObject_Type;
 extern PyTypeObject *PyJPProxy_Type;
 extern PyTypeObject *PyJPException_Type;
+extern PyTypeObject *PyJPField_Type;
 extern PyTypeObject *PyJPNumberLong_Type;
 extern PyTypeObject *PyJPNumberFloat_Type;
 extern PyTypeObject *PyJPNumberBool_Type;
