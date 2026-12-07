@@ -947,6 +947,11 @@ jboolean JPJavaFrame::IsInstanceOf(jobject a0, jclass a1)
 			m_Env->IsInstanceOf(a0, a1));
 }
 
+jboolean JPJavaFrame::IsSameObject(jobject a0, jobject a1)
+{
+	return m_Env->IsSameObject(a0, a1);
+}
+
 jboolean JPJavaFrame::IsAssignableFrom(jclass a0, jclass a1)
 {
 	JAVA_RETURN(jboolean, "JPJavaFrame::IsAssignableFrom",
