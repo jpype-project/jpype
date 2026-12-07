@@ -90,6 +90,23 @@ class CollectionListCase(common.JPypeTestCase):
         jlist[0:2] = jlist
         self.assertEqual(list(jlist), [1, 2, 3, 3])
 
+    def testListSliceFromJava(self):
+        jlist = JClass("java.util.ArrayList")([1, 2, 3])
+        src = JClass("java.util.LinkedList")([JString("a"), JString("b")])
+        jlist[0:1] = src
+        self.assertEqual(list(jlist), ["a", "b", 2, 3])
+        jlist[3:] = JArray(JInt)([7, 8])
+        self.assertEqual(list(jlist), ["a", "b", 2, 7, 8])
+
+    def testListSliceRefusedKeepsList(self):
+        # A list that refuses the new items is left as it was.
+        Collections = JClass("java.util.Collections")
+        jlist = Collections.checkedList(JClass("java.util.ArrayList")([JLong(1), JLong(2), JLong(3)]),
+                                        JClass("java.lang.Long"))
+        with self.assertRaises(JClass("java.lang.ClassCastException")):
+            jlist[0:2] = ["a"]
+        self.assertEqual(list(jlist), [1, 2, 3])
+
     def testListSliceFailureKeepsList(self):
         # A replacement that cannot be converted leaves the list as it was.
         jlist = JClass("java.util.ArrayList")([1, 2, 3])
