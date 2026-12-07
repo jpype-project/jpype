@@ -147,6 +147,17 @@ class ClassLoaderTestCase(common.JPypeTestCase):
         test_obj.setRole(role)
         self.assertEqual(test_obj.getRoleAsString(), "Slave")
 
+    @common.skipOnAndroid("URLClassLoader can't define JVM bytecode on Android")
+    def testMissingMemberDependency(self):
+        # A class whose members fail to load must fail every time, not be
+        # cached without members after the first failure (#1705).
+        MissingDependency = jpype.JClass('jpype.classloader.MissingDependency')
+        needs = MissingDependency.load()
+        for attempt in range(2):
+            with self.subTest(attempt=attempt):
+                with self.assertRaises(jpype.JClass('java.lang.NoClassDefFoundError')):
+                    jpype.JClass(needs)
+
 
 class JPypeClassLoaderAddURLTestCase(common.JPypeTestCase):
     """addURL accepts URLs that are not local files (#1627)."""
