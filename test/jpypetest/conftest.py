@@ -89,8 +89,11 @@ def jvm_session(request):
         assert lib_dir.exists()
         jar = (lib_dir / "org.jacoco.agent-0.8.5-runtime.jar").absolute()
         assert jar.exists()
+        # inclnolocationclasses: JPypeClassLoader defines Reflector0 from
+        # bytes, so it has no code source location and would not be measured.
         args.append(
-            f"-javaagent:{jar}=destfile=build/coverage/jacoco.exec,includes=org.jpype.*")
+            f"-javaagent:{jar}=destfile=build/coverage/jacoco.exec,"
+            "includes=org.jpype.*,inclnolocationclasses=true")
         warnings.warn("using JaCoCo")
 
     jpype.addClassPath(root / "../../lib/*")  # jars downloaded by ivy to root lib directory.
