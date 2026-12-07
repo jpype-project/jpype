@@ -184,7 +184,7 @@ public class Parser<T>
 
   public void error(String bad_token)
   {
-    throw new RuntimeException("bad_token");
+    throw new RuntimeException(bad_token);
   }
 
   public interface State
