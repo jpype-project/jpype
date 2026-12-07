@@ -15,6 +15,7 @@
 #   See NOTICE file for details.
 #
 # *****************************************************************************
+import io
 import os
 import pickle
 import sys
@@ -134,3 +135,66 @@ class PickleTestCase(common.JPypeTestCase):
         with self.assertRaises(java.io.NotSerializableException):
             with open(self.filename, "wb") as fd:
                 JPickler(fd).dump(s)
+
+    def _roundTrip(self, write):
+        buf = io.BytesIO()
+        pickler = JPickler(buf)
+        write(pickler)
+        buf.seek(0)
+        return JUnpickler(buf)
+
+    def testRedumpAfterClearMemo(self):
+        # Without clear_memo, Java stores the second dump as a reference to
+        # the first copy; after it, the object is written with its new state.
+        lst = java.util.ArrayList()
+        lst.add("a")
+
+        def write(pickler):
+            pickler.dump(lst)
+            lst.add("b")
+            pickler.clear_memo()
+            pickler.dump(lst)
+        unpickler = self._roundTrip(write)
+        self.assertEqual(list(unpickler.load()), ["a"])
+        self.assertEqual(list(unpickler.load()), ["a", "b"])
+
+    def testRedumpKeepsSharingWithoutClearMemo(self):
+        # Without clear_memo the second dump refers back to the first copy,
+        # so both loads give the same object.
+        lst = java.util.ArrayList()
+        lst.add("a")
+
+        def write(pickler):
+            pickler.dump(lst)
+            pickler.dump(lst)
+        unpickler = self._roundTrip(write)
+        first = unpickler.load()
+        second = unpickler.load()
+        identity = java.lang.System.identityHashCode
+        self.assertEqual(identity(first), identity(second))
+
+    def testSharedReferenceWithinOneDump(self):
+        # Two Java objects in one pickle that share a third still share it
+        # after loading.
+        inner = java.util.ArrayList()
+        a = java.util.ArrayList()
+        b = java.util.ArrayList()
+        a.add(inner)
+        b.add(inner)
+
+        def write(pickler):
+            pickler.dump([a, b])
+        a2, b2 = self._roundTrip(write).load()
+        a2.get(0).add("x")
+        self.assertEqual(list(b2.get(0)), ["x"])
+
+    def testClearMemoBeforeAnyJavaObject(self):
+        def write(pickler):
+            pickler.clear_memo()
+            pickler.dump(java.lang.String("x"))
+            pickler.clear_memo()
+            pickler.clear_memo()
+            pickler.dump(java.lang.String("y"))
+        unpickler = self._roundTrip(write)
+        self.assertEqual(unpickler.load(), "x")
+        self.assertEqual(unpickler.load(), "y")
