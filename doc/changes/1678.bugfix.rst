@@ -1,0 +1,4 @@
+Keyword arguments to a Java method or constructor (``s.substring(1, x=2)``,
+``JString("a", x=1)``, ``JArray(JInt)([1], x=1)``) now raise ``TypeError``
+instead of being silently ignored.  A customizer ``__init__`` can still take
+them, and ``JInt("12", base=8)`` still works.
