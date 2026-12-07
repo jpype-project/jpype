@@ -515,7 +515,6 @@ class BoxedTestCase(common.JPypeTestCase):
         self.assertIsInstance(java.lang.Double(1), java.lang.Number)
 
 
-
 class HashErrorTestCase(common.JPypeTestCase):
 
     def testHashError(self):
