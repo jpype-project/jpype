@@ -1150,3 +1150,44 @@ class ArrayFromObjectBufferTestCase(common.JPypeTestCase):
             JArray(JInt)([[1, 2], [3, 4]])
         with self.assertRaises(TypeError):
             JArray(JInt)(np.array([[1, 2], [3, 4]], dtype=object))
+
+
+class ArrayFromCtypesTestCase(common.JPypeTestCase):
+    # A ctypes array exports a buffer without strides, which means C
+    # contiguous.
+
+    def cases(self):
+        import ctypes
+        return [
+            (JBoolean, ctypes.c_bool, [True, False, True]),
+            (JByte, ctypes.c_int8, [1, -2, 3]),
+            (JShort, ctypes.c_int16, [1, -2, 3]),
+            (JInt, ctypes.c_int32, [1, -2, 3]),
+            (JLong, ctypes.c_int64, [1, -2, 3]),
+            (JFloat, ctypes.c_float, [1.5, -2.5, 3.5]),
+            (JDouble, ctypes.c_double, [1.5, -2.5, 3.5]),
+        ]
+
+    def testConstruct(self):
+        for jtype, ctype, values in self.cases():
+            with self.subTest(jtype=jtype):
+                a = JArray(jtype)((ctype * 3)(*values))
+                self.assertEqual(list(a), values)
+
+    def testSliceAssign(self):
+        for jtype, ctype, values in self.cases():
+            with self.subTest(jtype=jtype):
+                a = JArray(jtype)(5)
+                a[1:4] = (ctype * 3)(*values)
+                self.assertEqual(list(a[1:4]), values)
+
+    def testMultiDimensional(self):
+        import ctypes
+        c = ((ctypes.c_int32 * 2) * 3)((1, 2), (3, 4), (5, 6))
+        a = JArray(JInt, 2)(c)
+        self.assertEqual([list(r) for r in a], [[1, 2], [3, 4], [5, 6]])
+
+    def testCallArgument(self):
+        import ctypes
+        buf = JClass("java.nio.IntBuffer").wrap((ctypes.c_int32 * 3)(1, 2, 3))
+        self.assertEqual(list(buf.array()), [1, 2, 3])
