@@ -1,0 +1,1 @@
+``SignalStaleInterruptTest`` no longer fails at random on Python 3.13, whose ``try`` statement can miss a ``KeyboardInterrupt`` raised at the end of a ``while`` loop (python/cpython#130279).
