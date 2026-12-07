@@ -103,3 +103,8 @@ def jvm_session(request):
     _jpype.enableStacktraces(True)
     jpype.startJVM(jvm_path, *args,
                    convertStrings=convertStrings)
+    if jacoco:
+        # Write the coverage data again after JPype's shutdown, which runs
+        # concurrently with the agent's own exit hook.
+        jpype.JClass("org.jpype.JPypeContext").getInstance()._addPost(
+            jpype.JClass("jpype.coverage.JacocoDump")())
