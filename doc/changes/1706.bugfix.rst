@@ -1,0 +1,4 @@
+Fixed a Java exception whose ``toString()`` or ``getMessage()`` throws being
+reported as that second exception, or crashing the process when every
+``toString()`` throws.  The original exception is now raised, with its class
+name as the message.
