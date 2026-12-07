@@ -24,8 +24,23 @@ public class Decoder
   ByteBufferInputStream bb;
   ObjectInputStream ois = null;
 
+  private final ClassLoader loader;
+
   public Decoder() throws IOException
   {
+    this(null);
+  }
+
+  /**
+   * Creates a decoder that finds classes with the given loader, so classes
+   * added to JPype's class loader after the JVM started can be read.
+   *
+   * @param loader the loader, or null for ObjectInputStream's own choice.
+   * @throws IOException never.
+   */
+  public Decoder(ClassLoader loader) throws IOException
+  {
+    this.loader = loader;
     bb = new ByteBufferInputStream();
   }
 
@@ -33,7 +48,32 @@ public class Decoder
   {
     bb.put(data);
     if (ois == null)
-      ois = new ObjectInputStream(bb);
+      ois = loader == null ? new ObjectInputStream(bb) : new LoaderInputStream(bb, loader);
     return ois.readObject();
+  }
+
+  private static final class LoaderInputStream extends ObjectInputStream
+  {
+
+    private final ClassLoader loader;
+
+    LoaderInputStream(java.io.InputStream in, ClassLoader loader) throws IOException
+    {
+      super(in);
+      this.loader = loader;
+    }
+
+    @Override
+    protected Class<?> resolveClass(java.io.ObjectStreamClass desc) throws IOException, ClassNotFoundException
+    {
+      try
+      {
+        return Class.forName(desc.getName(), false, loader);
+      } catch (ClassNotFoundException ex)
+      {
+        // Primitive types, and anything only the default lookup finds.
+        return super.resolveClass(desc);
+      }
+    }
   }
 }
