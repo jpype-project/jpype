@@ -25,6 +25,7 @@ import java.lang.reflect.Member;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.lang.reflect.Proxy;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.nio.Buffer;
 import java.util.HashMap;
@@ -699,6 +700,42 @@ public class TypeManager
     }
   }
 
+  /**
+   * Find the method a proxy class method implements: java.lang.Object's for
+   * equals, hashCode and toString (as Proxy does), otherwise an interface
+   * method with the same name, parameters and return type.
+   *
+   * A proxy class declares one method for each distinct return type when its
+   * interfaces declare a method with different (covariant) return types. The
+   * return type selects which of them a call reaches, and that method chooses
+   * the Method its InvocationHandler receives.
+   */
+  static Method proxyTarget(Class<?> cls, Method method)
+  {
+    Method target = findPublicMethod(Object.class, method);
+    if (target != null)
+      return target;
+    for (Class<?> intf : cls.getInterfaces())
+    {
+      target = findPublicMethod(intf, method);
+      if (target != null)
+        return target;
+    }
+    return method;
+  }
+
+  private static Method findPublicMethod(Class<?> cls, Method method)
+  {
+    for (Method m : cls.getMethods())
+    {
+      if (m.getName().equals(method.getName())
+              && m.getReturnType() == method.getReturnType()
+              && Arrays.equals(m.getParameterTypes(), method.getParameterTypes()))
+        return m;
+    }
+    return null;
+  }
+
   private long createMethodDispatch(
           ClassDescriptor desc,
           String key,
@@ -786,13 +823,22 @@ public class TypeManager
         modifiers |= ModifierCode.BEAN_MUTATOR.value;
       if (isBeanAccessor(method))
         modifiers |= ModifierCode.BEAN_ACCESSOR.value;
-      if (isCallerSensitive(method))
+      // A method generated on a proxy class is called through the id of
+      // the method it implements; ART rejects JNI calls through the ids of
+      // proxy methods.
+      Method target = method;
+      if (Proxy.isProxyClass(desc.cls))
+      {
+        target = proxyTarget(desc.cls, method);
+        modifiers |= ModifierCode.PROXY.value;
+      }
+      if (isCallerSensitive(target))
         modifiers |= ModifierCode.CALLER_SENSITIVE.value;
 
       ov.ptr = typeFactory.defineMethod(context,
               desc.classPtr,
               method.toString(),
-              method,
+              target,
               precedencePtrs,
               modifiers);
       overloadPtrs[--n] = ov.ptr;
@@ -891,10 +937,16 @@ public class TypeManager
    */
   public static LinkedList<Method> filterOverridden(Class<?> cls, Method[] methods)
   {
+    HashMap<String, List<Method>> byName = new HashMap<>();
+    for (Method m : cls.getMethods())
+    {
+      byName.computeIfAbsent(m.getName(), k -> new ArrayList<>()).add(m);
+    }
     LinkedList<Method> out = new LinkedList<>();
     for (Method method : methods)
     {
-      if (!Modifier.isPublic(method.getModifiers()) || isOverridden(cls, method))
+      if (!Modifier.isPublic(method.getModifiers())
+              || isOverridden(cls, method, byName.get(method.getName())))
         continue;
       out.add(method);
     }
@@ -912,13 +964,44 @@ public class TypeManager
    */
   public static boolean isOverridden(Class<?> cls, Method method)
   {
+    return isOverridden(cls, method, Arrays.asList(cls.getMethods()));
+  }
+
+  static boolean isOverridden(Class<?> cls, Method method, List<Method> sameName)
+  {
     try
     {
-      return !method.equals(cls.getMethod(method.getName(), method.getParameterTypes()));
+      Method chosen = cls.getMethod(method.getName(), method.getParameterTypes());
+      return !method.equals(narrowestReturn(chosen, sameName));
     } catch (NoSuchMethodException | SecurityException ex)
     {
       return false;
     }
+  }
+
+  /**
+   * A class can declare several public methods with the same name and
+   * parameters but different return types, such as a proxy whose interfaces
+   * declare a method with covariant return types, or a covariant override
+   * and its bridge. Of these, choose the one with the most specific return
+   * type, as Java does. HotSpot's Class.getMethod makes this choice, but not
+   * every JVM's does (Android's runtime can return another). Methods
+   * declared by other classes are left to Class.getMethod.
+   */
+  static Method narrowestReturn(Method chosen, List<Method> candidates)
+  {
+    if (candidates == null)
+      return chosen;
+    for (Method m : candidates)
+    {
+      if (m.getDeclaringClass() == chosen.getDeclaringClass()
+              && m.getName().equals(chosen.getName())
+              && m.getReturnType() != chosen.getReturnType()
+              && chosen.getReturnType().isAssignableFrom(m.getReturnType())
+              && Arrays.equals(m.getParameterTypes(), chosen.getParameterTypes()))
+        chosen = m;
+    }
+    return chosen;
   }
 
   /**
