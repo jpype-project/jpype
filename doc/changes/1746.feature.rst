@@ -1,0 +1,3 @@
+Java methods, fields and arrays whose declared type is a final class, such as
+``String`` or ``Integer``, return their values faster, as JPype no longer asks
+Java for the class of each one.
