@@ -1,1 +1,1 @@
-After ``shutdownJVM()``, SIGINT, SIGTERM and SIGHUP are handled as they were before ``startJVM()`` (Ctrl-C raises ``KeyboardInterrupt``, SIGTERM and SIGHUP end the process) instead of being dropped by the destroyed JVM's handlers.
+After ``shutdownJVM()``, SIGINT, SIGTERM, SIGHUP and SIGQUIT are handled as they were before ``startJVM()`` (Ctrl-C raises ``KeyboardInterrupt``, SIGTERM and SIGHUP end the process, SIGQUIT quits) instead of being dropped by the destroyed JVM's handlers.
