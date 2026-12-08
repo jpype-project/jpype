@@ -1,0 +1,1 @@
+Fixed non-ASCII characters in javadoc docstrings becoming U+FFFD at 1024-byte boundaries, and a stray HTML close tag in javadoc throwing or misplacing the text after it.
