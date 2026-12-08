@@ -111,12 +111,15 @@ class ShutdownSignalWarningTest(unittest.TestCase):
 class ShutdownUserSignalTest(unittest.TestCase):
     # After shutdownJVM() the process handles these signals as it did before
     # startJVM(); the JVM's handlers would drop them.  Each child sets the
-    # handler itself first, as the parent may have the signal ignored.
+    # handler and unblocks the signal itself first, as the parent may have
+    # it ignored, or blocked (a child started while a JVM runs inherits a
+    # blocked SIGQUIT).
 
     def _signal(self, name, handler="signal.SIG_DFL"):
         script = (
             "import jpype, os, signal, time\n"
             "signal.signal(signal.%s, %s)\n" % (name, handler) +
+            "signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.%s})\n" % name +
             "jpype.startJVM(convertStrings=False)\n"
             "jpype.shutdownJVM()\n"
             "try:\n"
@@ -142,6 +145,11 @@ class ShutdownUserSignalTest(unittest.TestCase):
     def testInterrupt(self):
         # Python's own handler, which the JVM replaced, is back.
         result = self._signal("SIGINT", "signal.default_int_handler")
+        self.assertIn(b"interrupted", result.stdout, result.stderr)
+
+    def testQuit(self):
+        # A handler rather than SIGQUIT's default action, which dumps core.
+        result = self._signal("SIGQUIT", "signal.default_int_handler")
         self.assertIn(b"interrupted", result.stdout, result.stderr)
 
     def testHandlerSetDuringJVMKept(self):
