@@ -1,0 +1,3 @@
+On Android, stop the reference queue's worker thread when Python exits.  The
+JVM outlives Python there, and the worker could release a Python object while
+the interpreter was finalizing, crashing the app at exit.
