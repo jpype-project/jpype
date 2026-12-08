@@ -748,6 +748,13 @@ class ArrayTestCase(common.JPypeTestCase):
         with self.assertRaises(TypeError):
             b = a * 3
 
+    def testCovariantArrayReturn(self):
+        # Array classes are final, yet an Object[] may hold a String[].
+        Arrays = JClass("java.util.Arrays")
+        a = Arrays.copyOf(JString[:](["a", "b"]), 2)
+        self.assertIsInstance(a, JString[:])
+        self.assertEqual(list(a), ["a", "b"])
+
     @common.requireNumpy
     def testNumpyBool2dArray(self):
         """Regression test for numpy 2.3"""

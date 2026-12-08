@@ -166,7 +166,8 @@ inline bool isBuffer(jlong modifier)
 	return (modifier & 0x01000000) == 0x01000000;
 }
 
-// A method of a proxy class, called through the id of the method it implements
+// A proxy class, or a method of one (called through the id of the method it
+// implements)
 inline bool isProxy(jlong modifier)
 {
 	return (modifier & 0x02000000) == 0x02000000;
