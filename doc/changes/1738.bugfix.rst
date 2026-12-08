@@ -1,0 +1,1 @@
+Fixed ``JArray.of()`` without a dtype raising :obj:`TypeError` for a buffer whose format has a byte order, such as a ctypes array (``'<i'``) or a numpy array in non-native byte order (``'>i'``).  A format with more than one field, such as ``'ii'``, now raises :obj:`TypeError` instead of being read as its first field.
