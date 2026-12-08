@@ -1,0 +1,1 @@
+Fixed memory growth never running a Java collection on free-threaded Python on Linux (glibc), where the memory measure could not see Python's allocations.
