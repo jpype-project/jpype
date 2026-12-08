@@ -97,6 +97,22 @@ class ProxyTestCase(common.JPypeTestCase):
         al.add(runner)
         self.assertIs(al.get(0), runner)
 
+    def testProxyFromProxyClassArray(self):
+        # Proxy classes are final, but a JPype proxy taken back out of an
+        # array of its own proxy class is still the Python object.
+        @JImplements("java.lang.Runnable")
+        class MyImpl:
+            @JOverride
+            def run(self):
+                pass
+
+        impl = MyImpl()
+        obj = JObject(impl, "java.lang.Runnable")
+        Array = JClass("java.lang.reflect.Array")
+        arr = Array.newInstance(obj.getClass(), 1)
+        Array.set(arr, 0, obj)
+        self.assertIs(arr[0], impl)
+
     def testJImplementsPreservesMetadata(self):
         @JImplements(java.lang.Runnable)
         class MyRun(object):

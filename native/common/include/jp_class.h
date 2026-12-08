@@ -140,6 +140,16 @@ public:
 	virtual JPPyObject convertToPythonObject(JPJavaFrame& frame, jvalue val, bool cast);
 
 	/**
+	 * Get the class of an object held as this type.
+	 *
+	 * A final class has no subclasses, so its objects are known to be of
+	 * this class without asking Java.  An array class is reported final but
+	 * is still covariant, and Java reports a JPype proxy as JPypeProxy
+	 * rather than its final proxy class, so both are always asked.
+	 */
+	JPClass* getRuntimeClass(JPJavaFrame& frame, jobject obj);
+
+	/**
 	 * Get the Java value representing as an object.
 	 *
 	 * This will unbox if the type is a primitive.
