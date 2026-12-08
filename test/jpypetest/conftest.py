@@ -16,6 +16,7 @@
 #
 # *****************************************************************************
 
+import os
 import pytest
 
 import common
@@ -33,6 +34,31 @@ def pytest_addoption(parser):
                      default=False, help="Enable JNI checking")
     parser.addoption('--fast', action="store_true",
                      default=False, help="Skip subrun tests")
+
+
+def jacocoAgent():
+    """ The -javaagent option that puts a JVM under the JaCoCo coverage agent. """
+    from pathlib import Path
+    root = Path(__file__).parent.resolve()
+    jar = (root / "../../lib/org.jacoco.agent-0.8.5-runtime.jar").resolve()
+    assert jar.exists()
+    destfile = Path("build/coverage/jacoco.exec").resolve()
+    # inclnolocationclasses: JPypeClassLoader defines Reflector0 from
+    # bytes, so it has no code source location and would not be measured.
+    return (f"-javaagent:{jar}=destfile={destfile},"
+            "includes=org.jpype.*,inclnolocationclasses=true")
+
+
+def pytest_configure(config):
+    if config.getoption("--jacoco"):
+        # For tests that start a JVM in a child process, see
+        # common.childStartJVM().
+        os.environ["JPYPE_TEST_JACOCO"] = jacocoAgent()
+        classpath = config.getoption("--classpath")
+        if classpath:
+            # The child must load the classes the report is made from.
+            from pathlib import Path
+            os.environ["JPYPE_TEST_CLASSPATH"] = str(Path(classpath).resolve())
 
 
 def pytest_collection_modifyitems(config, items):
@@ -85,15 +111,7 @@ def jvm_session(request):
     if convertStrings:
         warnings.warn("using deprecated convertStrings")
     if jacoco:
-        lib_dir = (root / '../../lib')
-        assert lib_dir.exists()
-        jar = (lib_dir / "org.jacoco.agent-0.8.5-runtime.jar").absolute()
-        assert jar.exists()
-        # inclnolocationclasses: JPypeClassLoader defines Reflector0 from
-        # bytes, so it has no code source location and would not be measured.
-        args.append(
-            f"-javaagent:{jar}=destfile=build/coverage/jacoco.exec,"
-            "includes=org.jpype.*,inclnolocationclasses=true")
+        args.append(jacocoAgent())
         warnings.warn("using JaCoCo")
 
     jpype.addClassPath(root / "../../lib/*")  # jars downloaded by ivy to root lib directory.
