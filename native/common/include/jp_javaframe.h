@@ -160,6 +160,17 @@ public:
 	}
 
 	string toString(jobject o);
+
+	/** Describe a throwable for an error message without throwing.  Its
+	 * toString() may itself throw; that exception is discarded and the class
+	 * name used instead (or "Java exception" if even that fails).
+	 */
+	string describeThrowable(jthrowable th);
+
+	/** The throwable's getMessage(), or describeThrowable() if that is null
+	 * or throws.  Does not throw.
+	 */
+	string describeMessage(jthrowable th);
 	string toStringUTF8(jstring str);
 
 	bool equals(jobject o1, jobject o2);
