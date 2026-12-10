@@ -63,9 +63,13 @@ public:
 
 	~JPViewWrapper()
 	{
+		// Still owned: the Java buffer was not made, so release the export.
+		if (view != nullptr && acquired)
+			PyBuffer_Release(view);
 		delete view;
 	}
 	Py_buffer *view;
+	bool acquired = false;
 } ;
 
 
@@ -449,17 +453,24 @@ static PyObject* PyJPModule_convertToDirectByteBuffer(PyObject* self, PyObject* 
 		JPViewWrapper vw;
 		if (PyObject_GetBuffer(src, vw.view, ro ? 0 : PyBUF_WRITABLE) == -1)
 			return nullptr;
+		vw.acquired = true;
 
 		// Create a byte buffer
 		jvalue v;
 		v.l = frame.NewDirectByteBuffer(vw.view->buf, vw.view->len);
+		if (v.l == nullptr)
+			JP_RAISE(PyExc_BufferError, "Unable to create a direct buffer");
+		bool readonly = vw.view->readonly;
 
-		if (vw.view->readonly)
-			v.l = frame.asReadOnlyBuffer(v.l);
-
-		// Bind lifespan of the view to the java object.
+		// Bind lifespan of the view to the java object.  Every buffer
+		// derived from this one (read-only, duplicate, slice) keeps it
+		// reachable; on current JDKs they do not keep each other, so this
+		// is the one watched.
 		frame.registerRef(v.l, vw.view, &releaseView);
 		vw.view = nullptr;
+
+		if (readonly)
+			v.l = frame.asReadOnlyBuffer(v.l);
 		JPClass *type = frame.findClassForObject(v.l);
 		return type->convertToPythonObject(frame, v, false).keep();
 	}
