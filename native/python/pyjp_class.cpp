@@ -851,6 +851,12 @@ PyObject* PyJPClass_subclasscheck(PyTypeObject *type, PyTypeObject *test)
 	// JVM is shutdown. It should not happen in normal operations.
 	if (!JPContext_global->isRunning())
 	{
+		// A Class instance is resolved through the JVM, which is gone.
+		if (!PyType_Check((PyObject*) test))
+		{
+			PyErr_SetString(PyExc_TypeError, "issubclass() arg 1 must be a class");
+			return nullptr;
+		}
 		if ((PyObject*) type == _JObject)
 			return PyBool_FromLong(PyJP_IsSubClassSingle(PyJPObject_Type, test));
 		return PyBool_FromLong(PyJP_IsSubClassSingle(type, test));
@@ -884,6 +890,11 @@ PyObject* PyJPClass_subclasscheck(PyTypeObject *type, PyTypeObject *test)
 	if ((PyObject*) type == _JException)
 		return PyBool_FromLong(testClass->isThrowable());
 
+	if (!PyType_Check((PyObject*) test))
+	{
+		PyErr_SetString(PyExc_TypeError, "issubclass() arg 1 must be a class");
+		return nullptr;
+	}
 	PyObject* mro1 = test->tp_mro;
 	Py_ssize_t n1 = PyTuple_Size(mro1);
 	for (int i = 0; i < n1; ++i)
