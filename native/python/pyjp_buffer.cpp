@@ -63,7 +63,7 @@ int PyJPBuffer_getBuffer(PyJPBuffer *self, Py_buffer *view, int flags)
 	JP_PY_TRY("PyJPBufferPrimitive_getBuffer");
 	JPJavaFrame frame = JPJavaFrame::outer();
 	if (self->m_Buffer == nullptr)
-		JP_RAISE(PyExc_ValueError, "Null buffer"); // GCOVR_EXCL_LINE
+		JP_RAISE(PyExc_ValueError, "Null buffer");
 	try
 	{
 		JPBuffer *buffer = self->m_Buffer;
@@ -163,7 +163,10 @@ void PyJPBuffer_initType(PyObject * module)
 JPPyObject PyJPBuffer_create(JPJavaFrame &frame, PyTypeObject *type, const JPValue& value)
 {
 	JPPyObject obj = JPPyObject::call(type->tp_alloc(type, 0));
-	((PyJPBuffer*) obj.get())->m_Buffer = new JPBuffer(value);
+	// A typed null, such as JObject(None, ByteBuffer), has no buffer to
+	// describe; getBuffer reports it as a null buffer.
+	if (value.getValue().l != nullptr)
+		((PyJPBuffer*) obj.get())->m_Buffer = new JPBuffer(value);
 	PyJPValue_assignJavaSlot(frame, obj.get(), value);
 	return obj;
 }
