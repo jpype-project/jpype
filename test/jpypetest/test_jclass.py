@@ -331,3 +331,66 @@ class JClassFinalTestCase(common.JPypeTestCase):
         class Sub(Base, internal=True):
             pass
         self.assertIn(Base, Sub.__mro__)
+
+
+class JClassGenericWrapperTestCase(common.JPypeTestCase):
+    # JInterface, JArray and JException stand for a group of Java classes
+    # and have no single Java class behind them.  The class methods
+    # used to dereference that missing class and crash the process.
+
+    def testNoJavaClass(self):
+        for cls in (jpype.JInterface, jpype.JArray, jpype.JException):
+            with self.subTest(cls=cls.__name__):
+                with self.assertRaisesRegex(AttributeError, "not a specific Java class"):
+                    cls._hints
+                self.assertFalse(hasattr(cls, "_hints"))
+                for method in (cls._cast, cls._canCast,
+                               cls._canConvertToJava, cls._convertToJava):
+                    with self.assertRaisesRegex(TypeError, "not a specific Java class"):
+                        method(1)
+                with self.assertRaisesRegex(TypeError, "not a specific Java class"):
+                    cls @ 1
+
+    def testSetHints(self):
+        # AttributeError, as for a class whose hints are already set.
+        for cls in (jpype.JInterface, jpype.JArray, jpype.JException):
+            with self.subTest(cls=cls.__name__):
+                with self.assertRaisesRegex(AttributeError, "not a specific Java class"):
+                    cls._hints = None
+
+    def testValueBeforeClass(self):
+        # "value @ cls" reaches the cast slot with the value first.
+        for cls in (jpype.JObject, JClass("java.lang.String"), jpype.JInterface):
+            with self.subTest(cls=cls.__name__):
+                with self.assertRaisesRegex(TypeError, "unsupported operand"):
+                    1 @ cls
+                with self.assertRaisesRegex(TypeError, "unsupported operand"):
+                    "a" @ cls
+
+    def testValueBeforePackage(self):
+        # The package "@" slot had the same reversed-operand crash.
+        java = jpype.JPackage("java")
+        for value in (1, "a", []):
+            with self.assertRaisesRegex(TypeError, "unsupported operand"):
+                value @ java
+
+    def testCastStillWorks(self):
+        self.assertEqual(JClass("java.lang.Object") @ JString("a"), "a")
+        self.assertIsInstance(jpype.JObject @ JString("a"), jpype.JObject)
+        self.assertIsNotNone(jpype.JObject._hints)
+
+    def testIndexKeepsReference(self):
+        # Indexing a wrapper with no Java class released the index object,
+        # so repeating JArray[JInt] eventually freed JInt.
+        import sys
+        item = JClass("java.lang.String")
+        before = sys.getrefcount(item)
+        for _ in range(100):
+            jpype.JArray[item]
+        for cls in (jpype.JInterface, jpype.JException):
+            for _ in range(100):
+                try:
+                    cls[item]
+                except (AttributeError, TypeError):
+                    pass
+        self.assertEqual(sys.getrefcount(item), before)
