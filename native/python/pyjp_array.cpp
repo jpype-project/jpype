@@ -59,12 +59,12 @@ static int PyJPArray_init(PyObject *self, PyObject *args, PyObject *kwargs)
 	if (!PyArg_ParseTuple(args, "O", &v))
 		return -1;
 
+	// The frame first: it raises after shutdownJVM(), which frees the class.
+	JPJavaFrame frame = JPJavaFrame::outer();
 	JPClass *cls = PyJPClass_getJPClass((PyObject*) Py_TYPE(self));
 	auto* arrayClass = dynamic_cast<JPArrayClass*> (cls);
 	if (arrayClass == nullptr)
 		JP_RAISE(PyExc_TypeError, "Class must be array type");
-
-	JPJavaFrame frame = JPJavaFrame::outer();
 
 	JPClass *valueCls = PyJPValue_getJPClass(v);
 	if (valueCls != nullptr)
@@ -76,8 +76,10 @@ static int PyJPArray_init(PyObject *self, PyObject *args, PyObject *kwargs)
 			JP_RAISE(PyExc_TypeError, "Array class mismatch");
 
 		// Check if the input is a PyJPArray and if it's a slice
-		// If so, we need to clone it to get the actual sliced elements
-		if (PyObject_IsInstance(v, (PyObject*) PyJPArray_Type))
+		// If so, we need to clone it to get the actual sliced elements.
+		// A Java array value is always wrapped as a PyJPArray, so the false
+		// branch is unreachable.
+		if (PyObject_TypeCheck(v, PyJPArray_Type)) // GCOVR_EXCL_BR_LINE
 		{
 			JPArray* srcArray = ((PyJPArray*) v)->m_Array;
 			if (srcArray->isSlice())
@@ -131,8 +133,13 @@ static int PyJPArray_init(PyObject *self, PyObject *args, PyObject *kwargs)
 static void PyJPArray_dealloc(PyJPArray *self)
 {
 	JP_PY_TRY("PyJPArray_dealloc");
+	PyTypeObject *type = Py_TYPE(self);
 	delete self->m_Array;
-	Py_TYPE(self)->tp_free(self);
+	type->tp_free(self);
+	// Instances of a heap type hold a reference to it, which a custom
+	// dealloc must release.  Every JPype type is created from a spec,
+	// so it is a heap type.
+	Py_DECREF(type);
 	JP_PY_CATCH(); // GCOVR_EXCL_LINE
 }
 
@@ -222,7 +229,7 @@ static int PyJPArray_assignSubscript(PyJPArray *self, PyObject *item, PyObject *
 		JP_RAISE(PyExc_ValueError, "Null array");
 
 	// Watch out for self assignment
-	if (PyObject_IsInstance(value, (PyObject*) PyJPArray_Type))
+	if (PyObject_TypeCheck(value, PyJPArray_Type))
 	{
 		jobject v1 = PyJPValue_getJValue(frame, (PyObject *)self).l;
 		jobject v2 = PyJPValue_getJValue(frame, value).l;

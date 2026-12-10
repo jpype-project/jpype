@@ -42,6 +42,19 @@ class ExceptionTestCase(common.JPypeTestCase):
             self.assertTrue(str(trace).startswith(
                 'java.lang.RuntimeException: Foo'))
 
+    def testThrowingToString(self):
+        # The exception Java threw is reported even when its toString() or
+        # getMessage() throws, and even when every toString() throws again
+        # (#1704).  Its text falls back to the class name.
+        for name in ("jpype.exc.BadToStringException",
+                     "jpype.exc.BadToStringException$BadMessage",
+                     "jpype.exc.BadToStringException$Always"):
+            with self.subTest(name=name):
+                cls = JClass(name)
+                with self.assertRaises(cls) as cm:
+                    cls.raise_()
+                self.assertEqual(cm.exception.args, (name,))
+
     def testExceptionByJavaClass(self):
         ext = JClass('jpype.exc.ExceptionTest')
         try:
@@ -209,6 +222,83 @@ class ExceptionTestCase(common.JPypeTestCase):
                 next(iter([]))
         with self.assertRaises(StopIteration):
             JInt(Number())
+
+class CauseCycleTestCase(common.JPypeTestCase):
+    # Java lets causes form a cycle (initCause only refuses the exception
+    # itself).  Following such a chain used to loop forever, growing memory.
+
+    def cycle(self, n):
+        excs = [java.lang.Exception(str(i)) for i in range(n)]
+        for i, ex in enumerate(excs):
+            ex.initCause(excs[(i + 1) % n])
+        return excs
+
+    def causes(self, ex):
+        out = []
+        while ex is not None and len(out) < 20:
+            out.append(str(ex.getMessage()) if hasattr(ex, "getMessage") else None)
+            ex = ex.__cause__
+        return out
+
+    def testExpandTwoCycle(self):
+        a, b = self.cycle(2)
+        a._expandStacktrace()
+        self.assertEqual(self.causes(a), ["0", "1"])
+
+    def testExpandThreeCycle(self):
+        a, b, c = self.cycle(3)
+        a._expandStacktrace()
+        self.assertEqual(self.causes(a), ["0", "1", "2"])
+
+    def testCycleNotIncludingFirst(self):
+        a, b, c = (java.lang.Exception(str(i)) for i in range(3))
+        a.initCause(b)
+        b.initCause(c)
+        c.initCause(b)
+        a._expandStacktrace()
+        self.assertEqual(self.causes(a), ["0", "1", "2"])
+
+    def testLongChain(self):
+        excs = [java.lang.Exception(str(i)) for i in range(1200)]
+        for i in range(len(excs) - 1):
+            excs[i].initCause(excs[i + 1])
+        excs[0]._expandStacktrace()
+        depth, ex = 0, excs[0]
+        while ex is not None:
+            depth, ex = depth + 1, ex.__cause__
+        self.assertEqual(depth, 1000)
+
+    def testCycleFailsCleanly(self):
+        # Run one cycle in a child process, so a regression is reported as
+        # a failure rather than taking the whole test run down.
+        import subprocess
+        import sys
+        script = (
+            "import jpype; jpype.startJVM();"
+            "E = jpype.java.lang.Exception; a = E('a'); b = E('b');"
+            "a.initCause(b); b.initCause(a); a._expandStacktrace(); print('done')")
+        result = subprocess.run([sys.executable, "-c", script],
+                                capture_output=True, text=True, timeout=30)
+        self.assertIn("done", result.stdout, result.stderr)
+
+    def testRaisedFromJava(self):
+        a, b = self.cycle(2)
+        CompletableFuture = JClass("java.util.concurrent.CompletableFuture")
+        with self.assertRaises(JClass("java.util.concurrent.CompletionException")) as cm:
+            CompletableFuture.failedFuture(a).join()
+        # CompletionException, the "Java Exception" marker, then a and b.
+        self.assertEqual(self.causes(cm.exception)[2:], ["0", "1"])
+
+    def testRaisedExceptionInCycle(self):
+        # Java throws an exception that is itself part of the cycle.
+        a, b = self.cycle(2)
+        Optional = JClass("java.util.Optional")
+        with self.assertRaises(java.lang.Exception) as cm:
+            Optional.empty().orElseThrow(lambda: a)
+        self.assertEqual(str(cm.exception.getMessage()), "0")
+        # a, the "Java Exception" marker, then b, stopping before a again.
+        self.assertEqual(self.causes(cm.exception.__cause__.__cause__), ["1"])
+
 
 class StackTraceTestCase(common.JPypeTestCase):
 

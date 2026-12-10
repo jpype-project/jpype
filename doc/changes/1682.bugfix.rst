@@ -1,0 +1,5 @@
+A boxed ``Boolean`` or small integer from Java keeps its identity again when it
+is passed back to Java, and Python ``True``/``False`` reach Java as
+``Boolean.TRUE``/``Boolean.FALSE``: boxing now uses ``valueOf`` as Java's
+autoboxing does.  Other boxed values have no fixed identity; do not use them as
+locks.

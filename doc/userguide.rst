@@ -1867,6 +1867,16 @@ result will be checked.  Casting null pointer will raise a ``TypeError``.
      a = b+0      # This succeeds and a gets the value of zero
      a = int(b)+0 # This fails and raises a TypeError
 
+A boxed ``Boolean``, ``Byte``, ``Short``, ``Integer``, ``Long`` or
+``Character`` held by Python is a plain Python value and does not keep the
+Java object it came from.  When it is passed back to Java it is boxed again
+with ``valueOf``, as Java's autoboxing does.  So ``Boolean.TRUE`` and
+``Boolean.FALSE`` come back as the same objects, as do Java's cached small
+integers (-128 to 127).  Any other value comes back as an equal but different
+object.  Java code should not depend on the identity of boxed values: do not
+compare them with ``==``, use them as ``IdentityHashMap`` keys, or synchronize
+on them.  ``Double`` and ``Float`` keep their Java object.
+
 Boxed objects have the following additional functionality over a normal object.
 
 Convert to index
@@ -4159,17 +4169,24 @@ Best Practices with JPicker
 Limitations of JPickler
 =======================
 
-1. **Non-Serializable Objects**:
+1. **Trusted Data Only**:
+
+   - Only unpickle data from a source you trust. As with Python's own
+     ``pickle``, loading data can run arbitrary code: the Java objects are
+     read with ``ObjectInputStream``, which creates any serializable class on
+     the class path.
+
+2. **Non-Serializable Objects**:
 
    - Java objects that do not implement `java.io.Serializable` cannot be
      serialized with JPickler.
 
-2. **Cross-Version Compatibility**:
+3. **Cross-Version Compatibility**:
 
    - Serialized Java objects may not be compatible across different JVM
      versions.
 
-3. **Performance**:
+4. **Performance**:
 
    - Serialization and deserialization can be resource-intensive for large or
      complex objects.
@@ -5807,6 +5824,12 @@ is garbage collected.
 The other synchronization methods are available as-is on any Java object.
 However, as general rule one should not use synchronization methods on Java
 String as internal string representations may not be complete objects.
+
+Do not synchronize on a boxed value such as ``java.lang.Integer``.  Java warns
+against locking value-based classes, and JPype rebuilds a boxed integer or
+boolean each time it is passed to Java, so ``synchronized()`` on one locks a
+temporary object and gives no mutual exclusion.  Lock a dedicated object
+instead.
 
 For synchronization that does not have to be shared with Java code, use
 Python's support directly rather than Java's synchronization to avoid
