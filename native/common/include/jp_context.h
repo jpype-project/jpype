@@ -208,6 +208,8 @@ private:
 private:
 
 	JavaVM *m_JavaVM{};
+	// Set once DestroyJavaVM has run; a later shutdown has nothing to do.
+	bool m_Destroyed = false;
 
 	// Java half
 	JPObjectRef m_JavaContext;

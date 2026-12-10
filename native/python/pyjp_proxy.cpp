@@ -214,7 +214,7 @@ void PyJPProxy_initType(PyObject* module)
 
 JPProxy *PyJPProxy_getJPProxy(PyObject* obj)
 {
-	if (PyObject_IsInstance(obj, (PyObject*) PyJPProxy_Type))
+	if (PyObject_TypeCheck(obj, PyJPProxy_Type))
 		return ((PyJPProxy*) obj)->m_Proxy;
 	return nullptr;
 }
