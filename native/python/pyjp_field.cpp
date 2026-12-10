@@ -30,8 +30,13 @@ struct PyJPField
 
 static void PyJPField_dealloc(PyJPField *self)
 {
+	PyTypeObject *type = Py_TYPE(self);
 	self->m_Field = nullptr;
-	Py_TYPE(self)->tp_free(self);
+	type->tp_free(self);
+	// Instances of a heap type hold a reference to it, which a custom
+	// dealloc must release.  Every JPype type is created from a spec,
+	// so it is a heap type.
+	Py_DECREF(type);
 }
 
 static PyObject *PyJPField_get(PyJPField *self, PyObject *obj, PyObject *type)
