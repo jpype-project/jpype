@@ -30,8 +30,13 @@ struct PyJPField
 
 static void PyJPField_dealloc(PyJPField *self)
 {
+	PyTypeObject *type = Py_TYPE(self);
 	self->m_Field = nullptr;
-	Py_TYPE(self)->tp_free(self);
+	type->tp_free(self);
+	// Instances of a heap type hold a reference to it, which a custom
+	// dealloc must release.  Every JPype type is created from a spec,
+	// so it is a heap type.
+	Py_DECREF(type);
 }
 
 static PyObject *PyJPField_get(PyJPField *self, PyObject *obj, PyObject *type)
@@ -55,6 +60,13 @@ static PyObject *PyJPField_get(PyJPField *self, PyObject *obj, PyObject *type)
 static int PyJPField_set(PyJPField *self, PyObject *obj, PyObject *pyvalue)
 {
 	JP_PY_TRY("PyJPField_set");
+	// A delete arrives here with no value; a Java field can't be removed.
+	if (pyvalue == nullptr)
+	{
+		PyErr_Format(PyExc_AttributeError, "Java field '%s' can't be deleted",
+				self->m_Field->getName().c_str());
+		return -1;
+	}
 	JPJavaFrame frame = JPJavaFrame::outer();
 	if (self->m_Field->isFinal())
 	{

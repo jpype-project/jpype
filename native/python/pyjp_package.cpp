@@ -317,6 +317,9 @@ static PyObject *PyJPPackage_dir(PyObject *self)
 static PyObject *PyJPPackage_cast(PyObject *self, PyObject *other)
 {
 	JP_PY_TRY("PyJPPackage_cast");
+	// This slot is also called for "value @ package" with the value first.
+	if (!PyObject_TypeCheck(self, PyJPPackage_Type))
+		Py_RETURN_NOTIMPLEMENTED;
 	PyObject *dict = PyModule_GetDict(self);
 	PyObject* matmul = PyDict_GetItemString(dict, "__matmul__");
 	if (matmul == nullptr)
