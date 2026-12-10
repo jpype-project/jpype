@@ -47,6 +47,25 @@ class ShutdownSignalRestoreTest(unittest.TestCase):
 
 class ShutdownSignalWarningTest(unittest.TestCase):
 
+    def testNoWarningAfterShutdown(self):
+        # The atexit hook shuts down again after an explicit shutdownJVM();
+        # that second shutdown must do nothing (#1697).  So must calling
+        # shutdownJVM() twice.  The warning only exists on POSIX; elsewhere
+        # this checks that the repeated shutdowns are harmless.
+        script = (
+            "import jpype\n"
+            "jpype.startJVM(convertStrings=False)\n"
+            "jpype.shutdownJVM()\n"
+            "jpype.shutdownJVM()\n"
+            "print('done')\n"
+        )
+        result = subprocess.run([sys.executable, "-c", script],
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                timeout=120)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(b"done", result.stdout)
+        self.assertNotIn(b"signal handlers were replaced", result.stderr)
+
     def testRestoreWarning(self):
         if sys.platform == "win32":
             raise unittest.SkipTest("POSIX signal handling only")
