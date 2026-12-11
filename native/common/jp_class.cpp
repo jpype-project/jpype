@@ -407,6 +407,10 @@ JPPyObject JPClass::convertToPythonObject(JPJavaFrame& frame, jvalue value, bool
 JPMatch::Type JPClass::findJavaConversion(JPMatch &match)
 {
 	JP_TRACE_IN("JPClass::findJavaConversion");
+	// A class whose post load failed cannot be converted to; overload
+	// resolution moves on to the other candidates.
+	if (isHostFailed())
+		return match.type = JPMatch::_none;
 	if (nullConversion->matches(this, match)
 			|| objectConversion->matches(this, match)
 			|| proxyConversion->matches(this, match)

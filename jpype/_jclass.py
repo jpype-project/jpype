@@ -138,7 +138,27 @@ def _jclassPre(name, bases, members):
     return name, tuple(bases), members
 
 
+# The first failure of each class whose post load step raised, by name.
+_failedClasses: "dict[str, BaseException]" = {}
+
+
 def _jclassPost(res, *args):
+    try:
+        _jclassPostImpl(res)
+    except BaseException as ex:
+        # The class is cached and can't be withdrawn.  The native side marks
+        # it failed; keep the first error so every later lookup raises it.
+        _failedClasses.setdefault(res.__name__, ex)
+        raise
+
+
+def _jclassFailed(name):
+    # Called when a class that failed to complete is looked up again.
+    raise _failedClasses.get(name) or RuntimeError(
+        "Java class '%s' failed to initialize" % name)
+
+
+def _jclassPostImpl(res):
     # Post customizers
     hints = _jcustomizer.getClassHints(res.__name__)
     res._hints = hints
@@ -252,3 +272,4 @@ _jpype.JInterface = JInterface
 _jpype._jclassDoc = _jclassDoc
 _jpype._jclassPre = _jclassPre
 _jpype._jclassPost = _jclassPost
+_jpype._jclassFailed = _jclassFailed
