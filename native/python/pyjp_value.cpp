@@ -191,6 +191,10 @@ PyObject* PyJPValue_str(PyObject* self)
 	}
 
 	// In general toString is not immutable, so we won't cache it.
+	// An exception's text may hold unpaired surrogates (e.g. a message
+	// built from bad input); printing an exception must not fail.
+	if (cls->isThrowable())
+		return JPPyString::fromNameUTF8(frame.toString(value.l)).keep();
 	return JPPyString::fromStringUTF8(frame.toString(value.l)).keep();
 	JP_PY_CATCH(nullptr);
 }

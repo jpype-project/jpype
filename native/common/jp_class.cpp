@@ -361,7 +361,7 @@ JPPyObject JPClass::convertToPythonObject(JPJavaFrame& frame, jvalue value, bool
 		{
 			// The Java methods called here may throw; this may be building the
 			// Python form of an exception that is being reported.
-			tuple0 = JPPyTuple_Pack(JPPyString::fromStringUTF8(
+			tuple0 = JPPyTuple_Pack(JPPyString::fromNameUTF8(
 					frame.describeMessage((jthrowable) value.l)).get());
 		}
 		JPPyObject tuple1 = JPPyTuple_Pack(_JObjectKey, tuple0.get());
