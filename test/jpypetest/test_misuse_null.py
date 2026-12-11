@@ -117,20 +117,24 @@ class BadConversionTestCase(common.JPypeTestCase):
             JObject(Source(), JClass(self.Target))
 
     def testProxyOfRightType(self):
-        @JImplements("java.lang.Runnable")
+        # Callable, not Runnable: conversions are registered globally and
+        # stay for the rest of the session, and other tests convert objects
+        # to Runnable.
+        @JImplements("java.util.concurrent.Callable")
         class Right:
             @JOverride
-            def run(self):
-                pass
+            def call(self):
+                return None
 
         class Source:
             pass
 
-        @JConversion("java.lang.Runnable", exact=Source)
+        @JConversion("java.util.concurrent.Callable", exact=Source)
         def convert(jcls, value):
             return Right()
 
-        self.assertIsNotNone(JObject(Source(), JClass("java.lang.Runnable")))
+        self.assertIsNotNone(
+            JObject(Source(), JClass("java.util.concurrent.Callable")))
 
     def testNullResult(self):
         # A typed null is a valid result for any reference type.
