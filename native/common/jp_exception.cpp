@@ -253,9 +253,12 @@ void JPJavaError::toPython()
 	JP_TRACE_IN("JPJavaError::toPython");
 	try
 	{
-		if (PyErr_CheckSignals() != 0)
-			return;
+		// An error that is already set wins.  PyErr_CheckSignals() must not
+		// be called with one set: it runs signal handlers and, since Python
+		// 3.12, any garbage collection that is scheduled.
 		if (PyErr_Occurred())
+			return;
+		if (PyErr_CheckSignals() != 0)
 			return;
 		convertJavaToPython(getThrowable());
 	} catch (...) // GCOVR_EXCL_LINE
@@ -289,10 +292,15 @@ void JPPythonError::toPython()
 	JP_TRACE_IN("JPPythonError::toPython");
 	try
 	{
-		if (PyErr_CheckSignals() != 0)
-			return;
+		// An error that is already set wins.  PyErr_CheckSignals() must not
+		// be called with one set: it runs signal handlers and, since Python
+		// 3.12, any garbage collection that is scheduled.
 		if (PyErr_Occurred())
 			return;
+		// A signal pending while a Python error unwinds can't be arranged
+		// by a test.
+		if (PyErr_CheckSignals() != 0) // GCOVR_EXCL_BR_LINE
+			return; // GCOVR_EXCL_LINE
 		// Restore the exception fetched and normalized at throw time (see
 		// JPPythonError::fetch()) - it was deliberately held off the thread
 		// state for the whole unwind so no incidental GC pass could disturb
@@ -340,10 +348,15 @@ void JPInternalError::toPython()
 	JP_TRACE_IN("JPInternalError::toPython");
 	try
 	{
-		if (PyErr_CheckSignals() != 0)
-			return;
+		// An error that is already set wins.  PyErr_CheckSignals() must not
+		// be called with one set: it runs signal handlers and, since Python
+		// 3.12, any garbage collection that is scheduled.
 		if (PyErr_Occurred())
 			return;
+		// A signal pending while a Python error unwinds can't be arranged
+		// by a test.
+		if (PyErr_CheckSignals() != 0) // GCOVR_EXCL_BR_LINE
+			return; // GCOVR_EXCL_LINE
 
 		const char* mesg = what();
 		if (isOSError())
