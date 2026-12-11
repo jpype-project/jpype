@@ -437,8 +437,9 @@ class CursorTestCase(common.JPypeTestCase):
                 cu.executemany("insert into booze values (?)", object())
             with self.assertRaises(dbapi2.InterfaceError):
                 cu.executemany(object(), [])
-            with self.assertRaises(dbapi2.ProgrammingError):
-                cu.executemany("insert into booze values (?)", None)
+            # Nothing to execute, as with the other drivers
+            cu.executemany("insert into booze values (?)", None)
+            self.assertEqual(cu.rowcount, 0)
             with self.assertRaises(dbapi2.ProgrammingError):
                 cu.executemany("inert into booze values (?)", [['?']])
 
