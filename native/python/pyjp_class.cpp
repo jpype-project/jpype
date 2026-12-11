@@ -797,8 +797,8 @@ PyObject *PyJPClass_getattro(PyObject *obj, PyObject *name)
 	if (!PyObject_IsInstance(attr.get(), (PyObject*) & PyProperty_Type))
 		return attr.keep();
 
-	const char *name_str = PyUnicode_AsUTF8(name);
-	PyErr_Format(PyExc_AttributeError, "Field '%s' is static", name_str);
+	// %U takes the name object, so a name with an unpaired surrogate works.
+	PyErr_Format(PyExc_AttributeError, "Field '%U' is static", name);
 	return nullptr;
 	JP_PY_CATCH(nullptr);
 }
@@ -822,8 +822,7 @@ int PyJPClass_setattro(PyObject *self, PyObject *attr_name, PyObject *v)
 	JPPyObject f = JPPyObject::accept(PyJP_GetAttrDescriptor((PyTypeObject*) self, attr_name));
 	if (f.isNull())
 	{
-		const char *name_str = PyUnicode_AsUTF8(attr_name);
-		PyErr_Format(PyExc_AttributeError, "Field '%s' is not found", name_str);
+		PyErr_Format(PyExc_AttributeError, "Field '%U' is not found", attr_name);
 		return -1;
 	}
 
@@ -832,10 +831,9 @@ int PyJPClass_setattro(PyObject *self, PyObject *attr_name, PyObject *v)
 		return desc(f.get(), self, v);
 
 	// Not a descriptor
-	const char *name_str = PyUnicode_AsUTF8(attr_name);
 	PyErr_Format(PyExc_AttributeError,
-			"Static field '%s' is not settable on Java '%s' object",
-			name_str, ((PyTypeObject*) self)->tp_name);
+			"Static field '%U' is not settable on Java '%s' object",
+			attr_name, ((PyTypeObject*) self)->tp_name);
 	return -1;
 	JP_PY_CATCH(-1);
 }
@@ -1696,7 +1694,7 @@ void PyJPClass_hook(JPJavaFrame &frame, JPClass* cls)
 
 	JPPyObject members = JPPyObject::call(PyDict_New());
 	JPPyObject args = JPPyTuple_Pack(
-			JPPyString::fromStringUTF8(cls->getCanonicalName()).get(),
+			JPPyString::fromNameUTF8(cls->getCanonicalName()).get(),
 			PyJPClass_getBases(frame, cls).get(),
 			members.get());
 
@@ -1708,13 +1706,13 @@ void PyJPClass_hook(JPJavaFrame &frame, JPClass* cls)
 	const JPFieldList & instFields = cls->getFields();
 	for (auto instField : instFields)
 	{
-		JPPyObject fieldName(JPPyString::fromStringUTF8(instField->getName()));
+		JPPyObject fieldName(JPPyString::fromNameUTF8(instField->getName()));
 		PyDict_SetItem(members.get(), fieldName.get(), PyJPField_create(instField).get());
 	}
 	const JPMethodDispatchList& m_Methods = cls->getMethods();
 	for (auto m_Method : m_Methods)
 	{
-		JPPyObject methodName(JPPyString::fromStringUTF8(m_Method->getName()));
+		JPPyObject methodName(JPPyString::fromNameUTF8(m_Method->getName()));
 		PyDict_SetItem(members.get(), methodName.get(),
 				PyJPMethod_create(m_Method, nullptr).get());
 	}
@@ -1724,7 +1722,7 @@ void PyJPClass_hook(JPJavaFrame &frame, JPClass* cls)
 		const JPMethodDispatchList& m_Methods2 = context->_java_lang_Object->getMethods();
 		for (auto m_Method : m_Methods2)
 		{
-			JPPyObject methodName(JPPyString::fromStringUTF8(m_Method->getName()));
+			JPPyObject methodName(JPPyString::fromNameUTF8(m_Method->getName()));
 			PyDict_SetItem(members.get(), methodName.get(),
 					PyJPMethod_create(m_Method, nullptr).get());
 		}

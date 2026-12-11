@@ -384,9 +384,23 @@ JPProxyDirect::JPProxyDirect(PyJPProxy* inst, JPClassList& intf)
 JPProxyDirect::~JPProxyDirect()
 = default;
 
+/** Look up an attribute by a Java method name.  The name may hold an
+ * unpaired surrogate, which PyObject_GetAttrString (strict UTF-8) cannot
+ * spell, so the name is decoded with surrogatepass first.
+ */
+static PyObject *getAttrByName(PyObject *obj, const string& name)
+{
+	PyObject *key = PyUnicode_DecodeUTF8(name.c_str(), (Py_ssize_t) name.size(), "surrogatepass");
+	if (key == nullptr)
+		return nullptr;
+	PyObject *out = PyObject_GetAttr(obj, key);
+	Py_DECREF(key);
+	return out;
+}
+
 JPPyObject JPProxyDirect::getCallable(const string& cname, int& addSelf)
 {
-	return JPPyObject::accept(PyObject_GetAttrString((PyObject*) m_Instance, cname.c_str()));
+	return JPPyObject::accept(getAttrByName((PyObject*) m_Instance, cname));
 }
 
 JPProxyIndirect::JPProxyIndirect(PyJPProxy* inst, JPClassList& intf)
@@ -399,13 +413,13 @@ JPProxyIndirect::~JPProxyIndirect()
 
 JPPyObject JPProxyIndirect::getCallable(const string& cname, int& addSelf)
 {
-	JPPyObject out = JPPyObject::accept(PyObject_GetAttrString(m_Instance->m_Dispatch, cname.c_str()));
+	JPPyObject out = JPPyObject::accept(getAttrByName(m_Instance->m_Dispatch, cname));
 	if (!out.isNull())
 	{
 		addSelf = (m_Instance->m_Dispatch != m_Instance->m_Target) && (m_Instance->m_Target != Py_None);
 		return out;
 	}
-	return JPPyObject::accept(PyObject_GetAttrString((PyObject*) m_Instance, cname.c_str()));
+	return JPPyObject::accept(getAttrByName((PyObject*) m_Instance, cname));
 }
 
 JPProxyFunctional::JPProxyFunctional(PyJPProxy* inst, JPClassList& intf)
@@ -421,5 +435,5 @@ JPPyObject JPProxyFunctional::getCallable(const string& cname, int& addSelf)
 {
 	if (cname == m_Functional->getMethod())
 		return JPPyObject::accept(PyObject_GetAttrString(m_Instance->m_Dispatch, "__call__"));
-	return JPPyObject::accept(PyObject_GetAttrString((PyObject*) m_Instance, cname.c_str()));
+	return JPPyObject::accept(getAttrByName((PyObject*) m_Instance, cname));
 }

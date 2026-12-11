@@ -30,6 +30,25 @@ bool isJavaThrowable(PyObject* exceptionClass)
 	return cls->isThrowable();
 }
 
+/** Raise a Python exception whose message may carry a Java name.
+ *
+ * Java names can hold unpaired surrogates, which arrive as 3-byte sequences
+ * that PyErr_SetString (strict UTF-8) turns into a UnicodeDecodeError in
+ * place of the intended exception.  Decode with surrogatepass instead.
+ */
+static void setErrorMessage(PyObject *type, const char *mesg)
+{
+	PyObject *text = PyUnicode_DecodeUTF8(mesg, (Py_ssize_t) strlen(mesg), "surrogatepass");
+	if (text == nullptr)
+	{
+		PyErr_Clear();
+		PyErr_SetString(type, "(message could not be decoded)");
+		return;
+	}
+	PyErr_SetObject(type, text);
+	Py_DECREF(text);
+}
+
 /** Shared conversion logic for a Java-originated exception, used by
  * JPJavaError::toPython().
  */
@@ -54,7 +73,7 @@ void convertJavaToPython(jthrowable th)
 	// This is condition is only hit if something fails during the initial boot
 	if (context->getJavaContext() == nullptr || context->m_Context_GetExcClassID == nullptr)
 	{
-		PyErr_SetString(PyExc_SystemError, frame.describeThrowable(th).c_str());
+		setErrorMessage(PyExc_SystemError, frame.describeThrowable(th).c_str());
 		return;
 	}
 	// GCOVR_EXCL_STOP
@@ -69,7 +88,7 @@ void convertJavaToPython(jthrowable th)
 	// GCOVR_EXCL_START
 	if (!context->isRunning())
 	{
-		PyErr_SetString(PyExc_RuntimeError, frame.describeThrowable(th).c_str());
+		setErrorMessage(PyExc_RuntimeError, frame.describeThrowable(th).c_str());
 		return;
 	}
 	// GCOVR_EXCL_STOP
@@ -84,7 +103,7 @@ void convertJavaToPython(jthrowable th)
 	if (cls == nullptr)
 	{
 		// Nope, no class found
-		PyErr_SetString(PyExc_RuntimeError, frame.describeThrowable(th).c_str());
+		setErrorMessage(PyExc_RuntimeError, frame.describeThrowable(th).c_str());
 		return;
 	}
 	// GCOVR_EXCL_STOP
@@ -98,7 +117,7 @@ void convertJavaToPython(jthrowable th)
 	// conversion in some extraordinary way.
 	if (pyvalue.isNull())
 	{
-		PyErr_SetString(PyExc_RuntimeError, frame.describeThrowable(th).c_str());
+		setErrorMessage(PyExc_RuntimeError, frame.describeThrowable(th).c_str());
 		return;
 	}
 	// GCOVR_EXCL_STOP
@@ -370,7 +389,7 @@ void JPInternalError::toPython()
 			// GCOVR_EXCL_STOP
 		} else
 		{
-			PyErr_SetString((PyObject*) getPyExcType(), mesg);
+			setErrorMessage((PyObject*) getPyExcType(), mesg);
 		}
 
 		attachCppCause(trace());
@@ -398,7 +417,7 @@ void JPInternalError::toJava()
 		if (!isOSError())
 		{
 			JPPyCallAcquire callback;
-			PyErr_SetString((PyObject*) getPyExcType(), mesg);
+			setErrorMessage((PyObject*) getPyExcType(), mesg);
 			convertPythonToJava(mesg);
 			return;
 		}
@@ -419,6 +438,29 @@ void JPInternalError::toJava()
 		// GCOVR_EXCL_STOP
 	}
 	JP_TRACE_OUT; // GCOVR_EXCL_LINE
+}
+
+/** Make a name safe for PyCode_NewEmpty, which decodes strict UTF-8.
+ * Unpaired surrogates (legal in Java names) are written as \\udXXX escapes.
+ */
+static string tb_safe_name(const string& name)
+{
+	bool pending = PyErr_Occurred() != nullptr;
+	JPPyObject raw = JPPyObject::accept(PyBytes_FromStringAndSize(name.c_str(), (Py_ssize_t) name.size()));
+	if (raw.get() != nullptr)
+	{
+		JPPyObject uni = JPPyObject::accept(PyUnicode_FromEncodedObject(raw.get(), "UTF-8", "surrogatepass"));
+		if (uni.get() != nullptr)
+		{
+			JPPyObject esc = JPPyObject::accept(PyUnicode_AsEncodedString(uni.get(), "UTF-8", "backslashreplace"));
+			if (esc.get() != nullptr)
+				return string(PyBytes_AsString(esc.get()), (size_t) PyBytes_Size(esc.get()));
+		}
+	}
+	// Clear only what this call raised.
+	if (!pending)
+		PyErr_Clear();
+	return "<unprintable>";
 }
 
 #ifdef JP_INSTRUMENTATION
@@ -564,6 +606,8 @@ JPPyObject PyTrace_FromJavaException(JPJavaFrame& frame, jthrowable th, jthrowab
 		if (lineNum<0)
 			lineNum = 0;
 
+		filename = tb_safe_name(filename);
+		method = tb_safe_name(method);
 		last_traceback = tb_create(last_traceback, dict,  filename.c_str(),
 				method.c_str(), lineNum);
 		frame.DeleteLocalRef(jclassname);
