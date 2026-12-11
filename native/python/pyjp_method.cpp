@@ -334,6 +334,10 @@ PyObject *PyJPMethod_getCodeAttr(PyJPMethod *self, void *ctx, const char *attr)
 		JPPyObject args = JPPyTuple_Pack(self);
 		JP_TRACE("Call Python");
 		self->m_CodeRep = PyObject_Call(_JMethodCode, args.get(), nullptr);
+		// Failed (e.g. at the recursion limit): its error is raised, and the
+		// next access tries again.
+		if (self->m_CodeRep == nullptr)
+			return nullptr;
 	}
 	return PyObject_GetAttrString(self->m_CodeRep, attr);
 	JP_PY_CATCH(nullptr);
@@ -443,7 +447,7 @@ void PyJPMethod_initType(PyObject* module)
 	PyFunction_Type.tp_flags = flags;
 	JP_PY_CHECK();
 
-	PyObject *doc = PyJP_NewUnboundSafeGetSet((getter) PyJPMethod_getDoc, (setter) PyJPMethod_setDoc);
+	PyObject *doc = PyJP_NewUnboundSafeGetSet(PyJPMethod_Type, (getter) PyJPMethod_getDoc, (setter) PyJPMethod_setDoc);
 	JP_PY_CHECK();
 	PyDict_SetItemString(PyJPMethod_Type->tp_dict, "__doc__", doc);
 	Py_DECREF(doc);

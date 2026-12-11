@@ -132,6 +132,30 @@ class JMethodTestCase(common.JPypeTestCase):
     def testMethodClassCallWierd(self):
         self.assertEqual(self.cls.substring("foo", 1), "oo")
 
+    def testSliceReceiver(self):
+        # A method called on an array slice runs on the array it views, as a
+        # bound call and through the class.
+        ja = JArray(JInt)([1, 2, 3, 4])
+        view = ja[1:3]
+        self.assertEqual(view.hashCode(), ja.hashCode())
+        self.assertTrue(view.equals(ja))
+        self.assertEqual(JClass("java.lang.Object").hashCode(view), ja.hashCode())
+
+    def testMethodClassCallPrimitive(self):
+        # A JPype primitive is boxed to become the receiver; its raw value
+        # is not an object (#1694).  Object.toString is called nonvirtually
+        # through its class, so it runs Object's own body on the box.
+        Object = JClass("java.lang.Object")
+        self.assertTrue(str(Object.toString(JInt(5))).startswith("java.lang.Integer@"))
+        # Number.intValue is abstract, so the call reaches Double's.
+        self.assertEqual(JClass("java.lang.Number").intValue(JDouble(2.5)), 2)
+        # A primitive called on its own box class is boxed too.
+        self.assertEqual(JClass("java.lang.Integer").intValue(JInt(5)), 5)
+        self.assertEqual(JClass("java.lang.Double").doubleValue(JDouble(2.5)), 2.5)
+        self.assertTrue(JClass("java.lang.Boolean").booleanValue(JBoolean(True)))
+        self.assertEqual(JClass("java.lang.Character").charValue(JChar("a")), "a")
+        self.assertEqual(JClass("java.lang.Integer").compareTo(JInt(5), 3), 1)
+
     def testMethodClassCallFail(self):
         with self.assertRaises(TypeError):
             self.cls.substring(1, 1)
@@ -311,3 +335,27 @@ class JMethodTestCase(common.JPypeTestCase):
         self.assertTrue(js.substring._matches(1))
         self.assertTrue(js.substring._matches(1, 2))
         self.assertFalse(js.substring._matches(1, 2, 3))
+
+
+class JMethodCodeTestCase(common.JPypeTestCase):
+
+    def testCodeAtRecursionLimit(self):
+        # Building the code object can fail at the recursion limit; that
+        # error is raised, and a later access works.
+        s = JString('x')
+
+        def probe(d):
+            if d:
+                return probe(d - 1)
+            return s.length.__code__
+        old = sys.getrecursionlimit()
+        sys.setrecursionlimit(150)
+        try:
+            for d in range(150):
+                try:
+                    probe(d)
+                except RecursionError:
+                    pass
+        finally:
+            sys.setrecursionlimit(old)
+        self.assertIsNotNone(s.length.__code__)

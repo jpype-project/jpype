@@ -203,6 +203,25 @@ void JPMethod::packArgs(JPJavaFrame &frame, JPMethodMatch &match,
 	JP_TRACE_OUT; // GCOVR_EXCL_LINE
 }
 
+// The receiver (arg[0]) of an instance method.  A Java object the match
+// found to be of the method's class (or a subclass) is used as it is.
+// Anything else goes through the conversion the match chose: a Python
+// object implementing an interface, a user conversion, or a JPype
+// primitive, which is boxed even when the match ranks it as derived (an
+// Integer method called with a JInt).  A primitive's raw value is the
+// number itself, not an object.
+static jobject getReceiver(JPMethodMatch& match)
+{
+	JPMatch& self = match.m_Arguments[0];
+	JPClass* cls = self.getJPClass();
+	if (self.type >= JPMatch::_derived && cls != nullptr && !cls->isPrimitive())
+		// The object itself, read from the wrapper.  An array slice's
+		// wrapper holds the whole array; a method called on the slice runs
+		// on that array.
+		return PyJPValue_getJValue(*self.frame, self.object).l;
+	return self.convert().l;
+}
+
 JPPyObject JPMethod::invoke(JPJavaFrame& frame, JPMethodMatch& match, JPPyObjectVector& arg, bool instance)
 {
 	JP_TRACE_IN("JPMethod::invoke");
@@ -225,17 +244,7 @@ JPPyObject JPMethod::invoke(JPJavaFrame& frame, JPMethodMatch& match, JPPyObject
 		return retType->invokeStatic(frame, claz, m_MethodID, &v[0]);
 	} else
 	{
-		jobject c;
-		if (PyJPValue_getJPClass(arg[0]) == nullptr)
-		{
-			// This only can be hit by calling an instance method as a
-			// class object.  We already know it is safe to convert.
-			auto val = match.m_Arguments[0].convert();
-			c = val.l;
-		} else
-		{
-			c = PyJPValue_getJValue(frame, arg[0]).l;
-		}
+		jobject c = getReceiver(match);
 		// A java.lang.reflect.Proxy instance's own runtime method table
 		// is a genuinely distinct method identity from wherever JPype
 		// originally bound this JPMethod's methodID (an interface
@@ -305,9 +314,7 @@ JPPyObject JPMethod::invokeCallerSensitive(JPMethodMatch& match, JPPyObjectVecto
 	{
 		JP_TRACE("Call instance");
 		len--;
-		if (PyJPValue_getJPClass(arg[0]) == nullptr)
-			JP_RAISE(PyExc_RuntimeError, "Null object"); // GCOVR_EXCL_LINE
-		self = PyJPValue_getJValue(frame, arg[0]).l;
+		self = getReceiver(match);
 	}
 
 	// Convert arguments
