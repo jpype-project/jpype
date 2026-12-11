@@ -50,11 +50,17 @@ public:
 	JPMatch::Type matches(JPJavaFrame &frame, JPMethodMatch& match, bool isInstance, JPPyObjectVector& args);
 	JPPyObject invoke(JPJavaFrame &frame, JPMethodMatch& match, JPPyObjectVector& arg, bool instance);
 	JPPyObject invokeCallerSensitive(JPMethodMatch& match, JPPyObjectVector& arg, bool instance);
+	jobject getReceiver(JPJavaFrame& frame, JPMethodMatch& match);
 	JPValue invokeConstructor(JPJavaFrame &frame, JPMethodMatch& match, JPPyObjectVector& arg);
 
 	bool isAbstract() const
 	{
 		return JPModifier::isAbstract(m_Modifiers);
+	}
+
+	bool isProxy() const
+	{
+		return JPModifier::isProxy(m_Modifiers);
 	}
 
 	bool isConstructor() const
