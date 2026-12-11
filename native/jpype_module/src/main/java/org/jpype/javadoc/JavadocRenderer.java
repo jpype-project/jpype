@@ -404,13 +404,13 @@ public class JavadocRenderer
         if (flag)
           sb.append(sindent);
         flag = true;
-        sb.append(new String(b, start, prev - start + 1));
+        sb.append(new String(b, start, prev - start + 1, StandardCharsets.UTF_8));
         start = prev + 1;
       }
       prev = next;
     }
     sb.append(sindent);
-    sb.append(new String(b, start, l - start));
+    sb.append(new String(b, start, l - start, StandardCharsets.UTF_8));
   }
 //</editor-fold>
 }

@@ -13,6 +13,7 @@
 
    See NOTICE file for details.
  *****************************************************************************/
+#include <limits>
 #include "jpype.h"
 #include "pyjp.h"
 #include "jp_primitive_accessor.h"
@@ -63,9 +64,13 @@ public:
 
 	~JPViewWrapper()
 	{
+		// Still owned: the Java buffer was not made, so release the export.
+		if (view != nullptr && acquired)
+			PyBuffer_Release(view);
 		delete view;
 	}
 	Py_buffer *view;
+	bool acquired = false;
 } ;
 
 
@@ -449,17 +454,24 @@ static PyObject* PyJPModule_convertToDirectByteBuffer(PyObject* self, PyObject* 
 		JPViewWrapper vw;
 		if (PyObject_GetBuffer(src, vw.view, ro ? 0 : PyBUF_WRITABLE) == -1)
 			return nullptr;
+		vw.acquired = true;
 
 		// Create a byte buffer
 		jvalue v;
 		v.l = frame.NewDirectByteBuffer(vw.view->buf, vw.view->len);
+		if (v.l == nullptr)
+			JP_RAISE(PyExc_BufferError, "Unable to create a direct buffer");
+		bool readonly = vw.view->readonly;
 
-		if (vw.view->readonly)
-			v.l = frame.asReadOnlyBuffer(v.l);
-
-		// Bind lifespan of the view to the java object.
+		// Bind lifespan of the view to the java object.  Every buffer
+		// derived from this one (read-only, duplicate, slice) keeps it
+		// reachable; on current JDKs they do not keep each other, so this
+		// is the one watched.
 		frame.registerRef(v.l, vw.view, &releaseView);
 		vw.view = nullptr;
+
+		if (readonly)
+			v.l = frame.asReadOnlyBuffer(v.l);
 		JPClass *type = frame.findClassForObject(v.l);
 		return type->convertToPythonObject(frame, v, false).keep();
 	}
@@ -517,7 +529,11 @@ PyObject *PyJPModule_getClass(PyObject* module, PyObject *obj)
 		}
 	} else
 	{
-		// From an existing java.lang.Class object
+		// From an existing java.lang.Class object.  A hidden concrete
+		// companion has no Java slot; use the class it stands in for.
+		PyTypeObject *abstractType = PyType_Check(obj) ? PyJPClass_getAbstract((PyTypeObject*) obj) : nullptr;
+		if (abstractType != nullptr)
+			obj = (PyObject*) abstractType;
 		JPClass *valueCls = PyJPValue_getJPClass(obj);
 		if (valueCls == nullptr || valueCls != context->_java_lang_Class)
 		{
@@ -616,8 +632,13 @@ PyObject *PyJPModule_collect(PyObject* module, PyObject *obj)
 	JPContext* context = JPContext_global;
 	if (!context->isRunning())
 		Py_RETURN_NONE;
+	if (!PyTuple_Check(obj) || PyTuple_Size(obj) < 1)
+	{
+		PyErr_SetString(PyExc_TypeError, "_collect requires a phase argument");
+		return nullptr;
+	}
 	PyObject *a1 = PyTuple_GetItem(obj, 0);
-	if (!PyUnicode_Check(a1))
+	if (!PyUnicode_Check(a1) || PyUnicode_GetLength(a1) < 3)
 	{
 		PyErr_SetString(PyExc_TypeError, "Bad callback argument");
 		return nullptr;
@@ -636,6 +657,7 @@ PyObject *PyJPModule_collect(PyObject* module, PyObject *obj)
 
 PyObject *PyJPModule_gcStats(PyObject* module, PyObject *obj)
 {
+	JP_PY_TRY("PyJPModule_gcStats");
 	JPContext *context = PyJPModule_getContext();
 	JPGCStats stats;
 	context->m_GC->getStats(stats);
@@ -654,6 +676,7 @@ PyObject *PyJPModule_gcStats(PyObject* module, PyObject *obj)
 	PyDict_SetItemString(out, "triggered", res = PyLong_FromSsize_t((Py_ssize_t)(stats.python_triggered)));
 	Py_DECREF(res);
 	return out;
+	JP_PY_CATCH(nullptr);
 }
 // GCOVR_EXCL_STOP
 
@@ -1010,7 +1033,15 @@ static PyObject *PyJPModule_convertBuffer(JPPyBuffer& buffer, PyObject *dtype, P
 		jint *a = accessor.get();
 		for (int i = 0; i < view.ndim; ++i)
 		{
-			a[i] = view.shape[i];
+			// A Java array length is an int; a larger dimension must not wrap.
+			// (max) is parenthesized because windows.h defines a max macro.
+			if (view.shape[i] > (std::numeric_limits<jint>::max)())
+			{
+				accessor.abort();
+				PyErr_SetString(PyExc_ValueError, "array size is too large for Java");
+				return nullptr;
+			}
+			a[i] = (jint) view.shape[i];
 		}
 		accessor.commit();
 		for (int i = 0; i < view.ndim - 1; ++i)

@@ -34,6 +34,12 @@ class HtmlTestCase(common.JPypeTestCase):
             self.assertEqual(len(u), 1)
             self.assertEqual(ord(u[0][0]), v)
 
+    def testParseErrorMessage(self):
+        # A parse error reports what was wrong, not a fixed placeholder.
+        parser = JClass("org.jpype.html.Html").newParser()
+        with self.assertRaisesRegex(java.lang.RuntimeException, "Expected -"):
+            parser.parse("<!-x>")
+
     def testClass(self):
         JC = jpype.JClass("jpype.doc.Test")
         jd = JC.__doc__
@@ -54,3 +60,49 @@ class HtmlTestCase(common.JPypeTestCase):
         self.assertIn("Parameters:", jd)
         self.assertIn("Returns:", jd)
         self.assertNotIn("docs.oracle.com.en.java", jd)
+
+
+class HtmlParserTestCase(common.JPypeTestCase):
+
+    def parse(self, text):
+        return JClass("org.jpype.html.Html").newParser().parse(text)
+
+    def testMultiByteAcrossBuffer(self):
+        # Text is passed on in 1024-byte parts; a character cut between two
+        # of them must still decode.
+        for pad in range(1010, 1030):
+            text = "a" * pad + "é€\U0001F600end"
+            html = "<p>" + text + "</p>"
+            stream = java.io.ByteArrayInputStream(html.encode("utf-8"))
+            for doc in (self.parse(html), self.parse(stream)):
+                self.assertEqual(str(doc.getDocumentElement().getTextContent()),
+                                 text, "pad %d" % pad)
+
+    def testStrayCloseTag(self):
+        # A close tag for an element that is not open is ignored.
+        doc = self.parse("<html><body><div>a</span>b</div></body></html>")
+        div = doc.getElementsByTagName("div").item(0)
+        self.assertEqual(str(div.getTextContent()), "ab")
+
+    def testStrayCloseTagInOptional(self):
+        # Elements whose close tag is optional are not closed by it either.
+        doc = self.parse("<html><body><p>a</span>b</p></body></html>")
+        self.assertEqual(str(doc.getElementsByTagName("p").item(0).getTextContent()), "ab")
+        doc = self.parse("<table><tr><td>a</span>b</td><td>c</td></tr></table>")
+        tds = doc.getElementsByTagName("td")
+        self.assertEqual(tds.getLength(), 2)
+        self.assertEqual(str(tds.item(0).getTextContent()), "ab")
+        self.assertEqual(str(tds.item(1).getParentNode().getNodeName()), "tr")
+
+    def testUnclosedTag(self):
+        # </div> closes the <b> left open inside it, and what follows goes
+        # after the div.
+        doc = self.parse("<html><body><div><b>x</div><p>y</p></body></html>")
+        p = doc.getElementsByTagName("p").item(0)
+        self.assertEqual(str(p.getParentNode().getNodeName()), "body")
+
+    def testUnclosedTagsBelowOutermost(self):
+        # Closing the outermost element while others are still open is
+        # ignored, rather than ending the document.
+        doc = self.parse("<div><b>x</div><p>y</p>")
+        self.assertIn("y", str(doc.getDocumentElement().getTextContent()))

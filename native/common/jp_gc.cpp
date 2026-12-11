@@ -31,8 +31,10 @@
 #include <sys/resource.h>
 #include <mach/mach.h>
 
-#elif __GLIBC__
-// Linux doesn't have an available rss tally so use mallinfo
+#elif defined(__GLIBC__) && !defined(Py_GIL_DISABLED)
+// mallinfo counts what glibc's malloc holds.  A free-threaded Python
+// allocates its objects through mimalloc, which mallinfo does not see, so
+// it uses the resident size below.
 #define USE_MALLINFO
 #include <malloc.h>
 
