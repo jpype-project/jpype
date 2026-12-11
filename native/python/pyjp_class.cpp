@@ -451,7 +451,7 @@ PyObject* PyJPClass_FromSpecWithBases(PyType_Spec *spec, PyObject *bases, Py_ssi
 	((PyJPClass*) type)->nullBoxed = nullptr;
 
 	PyType_Ready(type);
-	PyDict_SetItemString(type->tp_dict, "__module__", PyUnicode_FromString("_jpype"));
+	PyDict_SetItemString(type->tp_dict, "__module__", JPPyObject::call(PyUnicode_FromString("_jpype")).get());
 
 	if (offset == -1 && PyJPClass_concrete(type) == -1)
 	{
@@ -701,9 +701,17 @@ int PyJPClass_init(PyObject *self, PyObject *args, PyObject *kwargs)
 static void PyJPClass_dealloc(PyJPClass *self)
 {
 	JP_PY_TRY("PyJPClass_dealloc");
-	PyObject_GC_UnTrack(self);
-	PyJPClass_clear(self);
-	Py_TYPE(self)->tp_free(self);
+	// Our own field; type_dealloc frees the rest of the type (its bases,
+	// names and place among its bases' subclasses).  The type's reference
+	// to this metaclass, a heap type, is ours to drop, as subtype_dealloc
+	// does for a metaclass written in Python.
+	// m_Doc is released after the type is untracked and freed.
+	PyTypeObject *meta = Py_TYPE(self);
+	PyObject *doc = self->m_Doc;
+	self->m_Doc = nullptr;
+	PyType_Type.tp_dealloc((PyObject*) self);
+	Py_XDECREF(doc);
+	Py_DECREF(meta);
 	JP_PY_CATCH_NONE(); // GCOVR_EXCL_LINE
 }
 
