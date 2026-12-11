@@ -49,6 +49,17 @@ Example:
 
 Proxies and other JPype specific module resources cannot be pickled currently.
 
+.. warning::
+
+  Only unpickle data from a trusted source.  As with Python's own
+  :mod:`pickle`, loading data with :class:`JUnpickler` can run arbitrary
+  code: the Java objects are read with ``ObjectInputStream``, which creates
+  any serializable class on the class path.
+
+All the Java objects in one pickle file share a single Java serialization
+stream.  A pickle written with several :meth:`~pickle.Pickler.dump` calls
+must therefore be read back in order by a single :class:`JUnpickler`.
+
 """
 from __future__ import absolute_import
 import _jpype
@@ -80,6 +91,9 @@ class _JDispatch(object):
 
     def __init__(self, dispatch):
         self._encoder = _jpype.JClass('org.jpype.pickle.Encoder')()
+        # Java objects packed, and how many of them reached the output.
+        self._packed = 0
+        self._delivered = 0
         self._builder = JUnserializer()
         self._dispatch = dispatch
 
@@ -100,6 +114,7 @@ class _JDispatch(object):
 
     def reduce(self, obj):
         byte = bytes(self._encoder.pack(obj))
+        self._packed += 1
         return (self._builder, (byte, ))
 
 
@@ -124,6 +139,38 @@ class JPickler(pickle.Pickler):
         # In Python3 we need to hook into the dispatch table for extensions
         self.dispatch_table = _JDispatch(dispatch_table)
 
+    def clear_memo(self):
+        """Clear the pickler's memo, including the Java objects.
+
+        The Java objects in a pickle share one Java serialization stream, so
+        an object pickled again is normally stored as a reference to its
+        first copy.  After this call it is stored again in full, with its
+        current state, as Python objects are.
+        """
+        pickle.Pickler.clear_memo(self)
+        self.dispatch_table._encoder.reset()
+
+    def dump(self, obj):
+        dispatch = self.dispatch_table
+        before = dispatch._packed
+        try:
+            pickle.Pickler.dump(self, obj)
+        except BaseException:
+            # Python drops what a failed dump wrote, including any Java
+            # objects it had already packed, but its memo and the Java stream
+            # still count them.  Forget them on both sides, so later dumps
+            # load.
+            pickle.Pickler.clear_memo(self)
+            if dispatch._packed != before:
+                if dispatch._delivered == 0:
+                    # The Java stream header went out with what was dropped.
+                    dispatch._encoder = _jpype.JClass('org.jpype.pickle.Encoder')()
+                else:
+                    dispatch._encoder.reset()
+                dispatch._packed = dispatch._delivered
+            raise
+        dispatch._delivered = dispatch._packed
+
 
 class JUnpickler(pickle.Unpickler):
     """Unpickler overloaded to support Java objects
@@ -144,7 +191,12 @@ class JUnpickler(pickle.Unpickler):
     """
 
     def __init__(self, file, *args, **kwargs):
-        self._decoder = _jpype.JClass('org.jpype.pickle.Decoder')()
+        # JPype's class loader also finds classes added by addClassPath()
+        # after the JVM started.
+        # (None where startJVM() does not set it, as on Android: the default
+        # lookup.)
+        self._decoder = _jpype.JClass('org.jpype.pickle.Decoder')(
+            getattr(_jpype, 'JPypeClassLoader', None))
         pickle.Unpickler.__init__(self, file, *args, **kwargs)
 
     def find_class(self, module, cls):

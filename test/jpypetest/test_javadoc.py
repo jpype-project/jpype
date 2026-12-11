@@ -34,6 +34,12 @@ class HtmlTestCase(common.JPypeTestCase):
             self.assertEqual(len(u), 1)
             self.assertEqual(ord(u[0][0]), v)
 
+    def testParseErrorMessage(self):
+        # A parse error reports what was wrong, not a fixed placeholder.
+        parser = JClass("org.jpype.html.Html").newParser()
+        with self.assertRaisesRegex(java.lang.RuntimeException, "Expected -"):
+            parser.parse("<!-x>")
+
     def testClass(self):
         JC = jpype.JClass("jpype.doc.Test")
         jd = JC.__doc__

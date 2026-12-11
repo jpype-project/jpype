@@ -266,6 +266,8 @@ class StartJVMCase(unittest.TestCase):
                 jpype.startJVM(classpath=[shadow_jar], convertStrings=False)
             self.assertNotEqual(
                 str(cm.exception), "Can't find org.jpype.jar support library")
+            # Class file major 0xFFFF; Java versions are major - 44.
+            self.assertRegex(str(cm.exception), r"older than required Java version 65491$")
         finally:
             shutil.rmtree(tmp_dir, ignore_errors=True)
 

@@ -1,0 +1,1 @@
+Java coverage now includes ``Reflector0``, which JaCoCo never recorded.  ``JPypeClassLoader`` now passes the class name to ``defineClass``, so a class found under the wrong name raises ``NoClassDefFoundError``, as with ``URLClassLoader``, and the test agent sets ``inclnolocationclasses=true``.

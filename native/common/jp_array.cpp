@@ -221,7 +221,9 @@ JPArrayView::JPArrayView(JPArray* array, jobject collection)
 	m_Buffer.suboffsets = nullptr;
 	m_Buffer.itemsize = itemsize;
 	m_Buffer.format = const_cast<char*> (componentType->getBufferFormat());
-	m_Buffer.buf = (char*) m_Memory + m_Buffer.itemsize * array->m_Start;
+	// The collection holds only the elements of a slice (getBuffer clones
+	// it first), so the buffer starts at the beginning of the copy.
+	m_Buffer.buf = (char*) m_Memory;
 	m_Buffer.len = sz;
 	m_Buffer.shape = m_Shape;
 	m_Buffer.strides = m_Strides;
@@ -240,11 +242,13 @@ void JPArrayView::reference()
 	m_RefCount++;
 }
 
-bool JPArrayView::unreference()
+bool JPArrayView::unreference(bool release)
 {
 	m_RefCount--;
-	auto *type = dynamic_cast<JPPrimitiveType*>( m_Array->getClass()->getComponentType());
-	if (m_RefCount == 0 && !m_Owned)
+	if (release && m_RefCount == 0 && !m_Owned)
+	{
+		auto *type = dynamic_cast<JPPrimitiveType*>( m_Array->getClass()->getComponentType());
 		type->releaseView(*this);
+	}
 	return m_RefCount == 0;
 }
