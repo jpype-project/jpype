@@ -196,43 +196,67 @@ class ThreadTestCase(common.JPypeTestCase):
         # Java pool threads call Python proxies, and Java releases proxies
         # it no longer holds, while the main thread keeps doing JNI work
         # (#1452, #1649).
+        import threading
         import time
         Executors = jpype.JClass("java.util.concurrent.Executors")
         TimeUnit = jpype.JClass("java.util.concurrent.TimeUnit")
         System = jpype.JClass("java.lang.System")
         IntArray = jpype.JArray(jpype.JInt)
+        lock = threading.RLock()
         events = []
+        inflight = [0]
+        # For each proxy the JVM released, how many callbacks were running.
         freed = []
 
         class Methods(dict):
             def __del__(self):
-                freed.append(1)
+                with lock:
+                    freed.append(inflight[0])
 
         def run():
-            events.append("c")
-            IntArray(range(10))[2:5]
-            str(jpype.JString("x"))
+            with lock:
+                events.append("c")
+                inflight[0] += 1
+            try:
+                IntArray(range(10))[2:5]
+                str(jpype.JString("x"))
+                # Give up the GIL so other callbacks, the main thread and
+                # the release of finished proxies overlap this one.
+                time.sleep(0.001)
+            finally:
+                with lock:
+                    inflight[0] -= 1
+
+        def mainWork():
+            with lock:
+                events.append("m")
+            self.assertEqual(list(IntArray(range(100))[10:13]), [10, 11, 12])
 
         count = 400
         pool = Executors.newFixedThreadPool(8)
         try:
             futures = []
-            for _ in range(count):
-                events.append("m")
+            for i in range(count):
                 futures.append(pool.submit(jpype.JProxy(
                     "java.lang.Runnable", dict=Methods(run=run))))
-                self.assertEqual(list(IntArray(range(100))[10:13]), [10, 11, 12])
+                mainWork()
+                if i % 20 == 0:
+                    System.gc()
+            # Keep the main thread busy, and keep asking the JVM to release
+            # proxies, until the callbacks finish. The wait is bounded: the
+            # JVM is only asked to release proxies, never guaranteed to.
             deadline = time.monotonic() + 60
             i = 0
-            while (not all(f.isDone() for f in futures) or not freed) \
+            while not all(f.isDone() for f in futures) \
                     and time.monotonic() < deadline:
-                events.append("m")
-                self.assertEqual(list(IntArray(range(100))[10:13]), [10, 11, 12])
+                mainWork()
                 i += 1
-                if i % 50 == 0:
+                if i % 10 == 0:
                     System.gc()
+            self.assertTrue(all(f.isDone() for f in futures),
+                            "the proxy callbacks did not finish")
             for f in futures:
-                f.get()
+                f.get(60, TimeUnit.SECONDS)
         finally:
             pool.shutdown()
             pool.awaitTermination(60, TimeUnit.SECONDS)
@@ -241,7 +265,11 @@ class ThreadTestCase(common.JPypeTestCase):
         # The callbacks ran in between the main thread's work, not after it.
         switches = sum(1 for a, b in zip(events, events[1:]) if a != b)
         self.assertGreater(switches, 10)
-        # Freeing proxies alongside the main thread's work is only exercised
-        # if the JVM collected some; System.gc() is a request, not a promise.
+        # The point of the test: Java released a proxy while other Java
+        # threads were calling into Python. System.gc() is a request, not a
+        # promise, so a JVM that collected nothing or only collected after
+        # every callback had finished is skipped rather than failed.
         if not freed:
             self.skipTest("the JVM collected no proxies")
+        if not any(freed):
+            self.skipTest("no proxy was released during a callback")
