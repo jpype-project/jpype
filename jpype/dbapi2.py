@@ -770,6 +770,7 @@ class Cursor(object):
         self._jcx = connection._jcx
         self._resultSet = None
         self._statement = None
+        self._mayHaveMarkers = False
         self._rowcount = -1
         self._arraysize = 1
         self._description = None
@@ -804,11 +805,14 @@ class Cursor(object):
 
         param_tuple = tuple(params)
 
-        # Skip inspecting parameter metadata entirely for parameterless
-        # statements.  Some strict JDBC drivers raise when
-        # getParameterMetaData() is called on a statement with no
-        # parameter markers.
+        # A parameterless statement is only checked for qmark style markers,
+        # when its text contains "?", so other statements skip the metadata lookup,
+        # which costs a round trip on some drivers and raises on some strict
+        # drivers.  Some drivers execute a statement whose markers were
+        # never set, so the check cannot wait for a failure (#1646).
         if not param_tuple:
+            if self._mayHaveMarkers:
+                self._checkNoMarkers()
             return
 
         meta = self._statement.getParameterMetaData()
@@ -817,7 +821,11 @@ class Cursor(object):
         if len(param_tuple) != count:
             raise ProgrammingError(
                 "incorrect number of parameters (%d!=%d)" % (count, len(param_tuple)))
-        types = self._parameterTypes or [None] * count
+        # Filled in below for this row only; the types given are left alone.
+        if self._parameterTypes:
+            types = list(self._parameterTypes)
+        else:
+            types = [None] * count
 
         for i, p in enumerate(param_tuple):
             # Find and apply the adapter
@@ -838,6 +846,25 @@ class Cursor(object):
         # Cache
         if hasattr(cx._setters, "_cachable"):
             self._parameterTypes = types
+
+    def _checkNoMarkers(self):
+        """ Raise ProgrammingError if the statement has parameter markers. """
+        # Checked once per prepared statement, such as for each set of an
+        # executemany.
+        self._mayHaveMarkers = False
+        try:
+            meta = self._statement.getParameterMetaData()
+            # Some drivers return null rather than raising.
+            if meta is None:
+                return
+            count = meta.getParameterCount()
+        except _jpype._JException:
+            # A strict driver raises here for a statement with no markers,
+            # and an old one may not implement the lookup at all.
+            return
+        if count:
+            raise ProgrammingError(
+                "incorrect number of parameters (%d!=0)" % count)
 
     def _onResultSet(self, rs):
         meta = rs.getMetaData()
@@ -1066,6 +1093,8 @@ class Cursor(object):
                     if len(types) != count:
                         raise ProgrammingError(
                             "expected '%d' types, got '%d'" % (count, len(types)))
+                    # Filled in below; the caller's sequence is left alone.
+                    types = list(types)
             for i in range(count):
                 # Lookup the JDBC Type
                 p = parameters[i]
@@ -1164,6 +1193,7 @@ class Cursor(object):
             raise _UnsupportedTypeError(str(ex))
         except _SQLException as ex:
             raise ProgrammingError(ex.message()) from ex
+        self._mayHaveMarkers = "?" in operation
         self._executeone(parameters)
         return self
 
@@ -1221,6 +1251,7 @@ class Cursor(object):
         except _SQLException as ex:
             raise ProgrammingError(
                 "Failed to prepare '%s'" % operation) from ex
+        self._mayHaveMarkers = "?" in operation
         if self._connection._batch:
             return self._executeBatch(seq_of_parameters)
         else:  # pragma: no cover

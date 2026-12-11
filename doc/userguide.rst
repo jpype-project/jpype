@@ -1447,6 +1447,14 @@ characters numerically can corrupt their encoding.
    java_char = JChar('A')
    print(java_char)  # Output: 'A'
 
+`JChar` of a string or ``bytes`` requires exactly one character; a string
+outside the Basic Multilingual Plane raises ``ValueError``
+(``java.lang.Character`` raises ``OverflowError`` for it), and a single
+byte is read as a Latin-1 code point.  `JChar` of an integer is a cast like
+Java's ``(char) x``: it keeps the low 16 bits, so ``JChar(0x1F600)`` is
+``'\uf600'``.  Assigning an out-of-range integer to a ``char`` field or
+array element raises ``OverflowError`` instead.
+
 .. _jpype_types_primitive_types_jbyte,_jshort,_jint,_jlong:
 
 JByte, JShort, JInt, JLong
@@ -1577,11 +1585,13 @@ Set attribute
   settable field it will produce an ``AttributeError``.  There is one exception
   to this rule.  Sometime it is necessary to attach addition private meta data to
   classes and objects.  Attributes that begin with an underbar are consider to be
-  Python private attributes.  Private attributes handled by the default Python
-  attribute handler allowing these attributes to be attached to to attach data to
-  the Python handle.  This data is invisible to Java and it is retained only on
-  the Python instance.  If an object with Python meta data is passed to Java
-  and Java returns the object, the new Python handle will not contain any of the
+  Python private attributes, unless the class has a Java field of that name, in
+  which case the Java field is set.  JPype's own class attributes, such as
+  ``_hints``, still come before a Java field of the same name.  Private attributes are handled by the
+  default Python attribute handler, allowing data to be attached to the Python
+  handle.  This data is invisible to Java and it is retained only on the Python
+  instance.  If an object with Python meta data is passed to Java and Java
+  returns the object, the new Python handle will not contain any of the
   attached data as this data was lost when the object was passed to Java.
 
 ``class_`` Attribute
@@ -1751,7 +1761,20 @@ Java arrays provide several Python methods:
   Arrays can be accessed using slices, like Python lists. The slice operator is
   ``[start:stop:step]``. Note that array slices are views of the original array,
   so any alteration to the slice will affect the original array. Use the `clone`
-  method to create a copy of the slice if needed.
+  method to create a copy of the slice if needed. Java has no array views, so a
+  slice passed to Java is copied: Java sees only the slice's elements, and
+  changes Java makes to them do not reach the original array. This is the same
+  as passing a Python list or any other converted value: nothing is written
+  back.  To use what Java writes, pass a copy and assign it back yourself:
+
+  .. code-block:: python
+
+      x = a[5:20].clone()
+      stream.read(x)
+      a[5:20] = x
+
+  Java methods called on a slice itself, such as ``hashCode`` or ``getClass``,
+  act on the whole array.
 
 - **Set Item**:
   Array items can be set using the Python ``[]=`` operator.
@@ -1781,6 +1804,14 @@ Character specialization
 
 - The Java class `JChar[]` has additional customizations to work better with
   string types.
+- ``bytes`` become a `JChar[]` in two different ways.  Creating an array,
+  ``JArray(JChar)(b)``, copies element by element: each byte is one char (a
+  Latin-1 code point), so the array is as long as ``b``.  Passing ``bytes``
+  to a Java method that takes a ``char[]`` is deprecated and warns: it treats
+  them as text and decodes them as UTF-8, and invalid UTF-8 raises
+  ``UnicodeDecodeError``.  For ``'é'.encode()`` the first gives two chars and
+  the second gives one.  Pass a ``str`` (``b.decode(...)``) instead, which
+  also chooses the encoding.
 - Java arrays do not support additional mathematical operations at this time.
 - Creating a Java array is required for pass-by-reference syntax when using Java
   methods that modify array contents.
@@ -1854,9 +1885,13 @@ the constructor for the desired boxed type directly.  For example:
 
 JPype boxed classes have some additional functionality.  As they inherit from
 a mathematical type in Python they can be used in mathematical operations.
-But unlike Python numerical types they can take an addition state corresponding
-to being equal to a null pointer.  The Python methods are not aware of this
-new state and will treat the boxed type as a zero if the value is a null.
+But unlike Python numerical types they can take an additional state
+corresponding to being equal to a null pointer.  A null boxed value such as
+``JObject(None, java.lang.Integer)`` is intended for selecting an overload or
+passing a typed null to Java; Java methods, fields and arrays that hold null
+return ``None`` instead.  The Python methods are not aware of this state and
+treat a null boxed value as zero in arithmetic, indexing, formatting and
+``math`` functions.
 
 To test for null, cast the boxed type to a Python type explicitly and the
 result will be checked.  Casting null pointer will raise a ``TypeError``.
@@ -1881,8 +1916,7 @@ Boxed objects have the following additional functionality over a normal object.
 
 Convert to index
   Integer boxed types can be used as Python indices for arrays and other
-  indexing tasks. This method checks that the value of the boxed
-  type is not null.
+  indexing tasks.  A null is not detected here and indexes as zero.
 
 Convert to int
   Integer and floating point boxed types can be cast into a Python integer

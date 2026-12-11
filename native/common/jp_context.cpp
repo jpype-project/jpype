@@ -54,6 +54,21 @@ static struct sigaction jvmSignalSnapshot[jvmSignalCount];
 static bool preJVMSignalsSaved = false;
 static bool jvmSignalsSaved = false;
 
+// The JVM also replaces the handlers for SIGINT, SIGTERM and SIGHUP unless
+// the signal is ignored or -Xrs is given, and for SIGQUIT (thread dumps)
+// unless -Xrs is given.  After DestroyJavaVM they hand the signal to a
+// dispatcher that is gone, so the signal is dropped.
+static const int userSignals[] = {SIGINT, SIGTERM, SIGHUP, SIGQUIT};
+static const size_t userSignalCount = sizeof (userSignals) / sizeof (userSignals[0]);
+static struct sigaction preJVMUserSignals[userSignalCount];
+static struct sigaction jvmUserSignals[userSignalCount];
+
+static void snapshotUserSignals(struct sigaction* dest)
+{
+	for (size_t i = 0; i < userSignalCount; i++)
+		sigaction(userSignals[i], nullptr, &dest[i]);
+}
+
 static void snapshotSignals(struct sigaction* dest)
 {
 	// Querying a valid signal cannot fail, so no error handling here.
@@ -104,6 +119,20 @@ static void restorePreJVMSignals()
 		return;  // GCOVR_EXCL_LINE
 	for (size_t i = 0; i < jvmSignalCount; i++)
 		sigaction(jvmSignals[i], &preJVMSignalSnapshot[i], nullptr);
+	// Only where the JVM's handler is still installed: one set since, such
+	// as Python's signal.signal(), is kept.
+	if (!jvmSignalsSaved)
+		return;  // GCOVR_EXCL_LINE
+	for (size_t i = 0; i < userSignalCount; i++)
+	{
+		struct sigaction current;
+		if (sigaction(userSignals[i], nullptr, &current) != 0)
+			continue;  // GCOVR_EXCL_LINE
+		if (activeHandler(current) != activeHandler(jvmUserSignals[i])
+				|| activeHandler(current) == activeHandler(preJVMUserSignals[i]))
+			continue;
+		sigaction(userSignals[i], &preJVMUserSignals[i], nullptr);
+	}
 }
 #endif
 
@@ -208,29 +237,29 @@ void JPContext::startJVM(const string& vmPath, const StringVector& args,
 	// System.load) from a jar on the classpath (an unnamed module) prints a
 	// "restricted method" warning unless native access is explicitly
 	// enabled, see https://inside.java/2024/12/09/quality-heads-up/ (#1310).
-	// Default that on for JDK 21+ (where the flag is recognized) unless the
-	// caller already specified their own --enable-native-access option, and
-	// drop any user-specified one on older JDKs so it doesn't turn into a
-	// hard failure there.
+	// Default that on for JDK 21+ unless the caller already specified their
+	// own --enable-native-access option.
+	//
+	// The option exists since JDK 17, but only 21+ can be recognized here
+	// (JNI has no version constant between 10 and 19).  On a JDK that can't
+	// be identified, a caller's option is passed on and the JVM is told to
+	// ignore options it doesn't recognize: JDK 17 to 20 apply it, and an
+	// older JDK, which would refuse to start with it, skips it.
 	bool jdk21 = isJDK21OrLater(GetDefaultJavaVMInitArgs_Method);
 	bool hasNativeAccessOption = false;
-	StringVector finalArgs;
-	finalArgs.reserve(args.size() + 1);
 	for (const auto& opt : args)
 	{
 		if (opt.rfind("--enable-native-access", 0) == 0)
-		{
-			if (!jdk21)
-			{
-				JP_TRACE("Dropping --enable-native-access, JDK < 21", opt);
-				continue;
-			}
 			hasNativeAccessOption = true;
-		}
-		finalArgs.push_back(opt);
 	}
+	StringVector finalArgs(args);
 	if (jdk21 && !hasNativeAccessOption)
 		finalArgs.push_back("--enable-native-access=ALL-UNNAMED");
+	if (!jdk21 && hasNativeAccessOption)
+	{
+		JP_TRACE("JDK not known to be 21+, ignoring unrecognized options");
+		ignoreUnrecognized = true;
+	}
 
 	// Determine the memory requirements
 #define PAD(x) ((x+31)&~31)
@@ -271,6 +300,7 @@ void JPContext::startJVM(const string& vmPath, const StringVector& args,
 	JP_TRACE("Create JVM");
 #ifndef WIN32
 	snapshotSignals(preJVMSignalSnapshot);
+	snapshotUserSignals(preJVMUserSignals);
 	preJVMSignalsSaved = true;
 #endif
 	try
@@ -294,6 +324,7 @@ void JPContext::startJVM(const string& vmPath, const StringVector& args,
 
 #ifndef WIN32
 	snapshotSignals(jvmSignalSnapshot);
+	snapshotUserSignals(jvmUserSignals);
 	jvmSignalsSaved = true;
 #endif
 
@@ -470,6 +501,9 @@ void JPContext::initializeResources(JNIEnv* env, bool interrupt)
 	m_Array = JPClassRef(frame, frame.FindClass("java/lang/reflect/Array"));
 	m_Array_NewInstanceID = frame.GetStaticMethodID(m_Array.get(), "newInstance",
 			"(Ljava/lang/Class;[I)Ljava/lang/Object;");
+	m_System = JPClassRef(frame, frame.FindClass("java/lang/System"));
+	m_System_ArrayCopyID = frame.GetStaticMethodID(m_System.get(), "arraycopy",
+			"(Ljava/lang/Object;ILjava/lang/Object;II)V");
 
 	jclass bufferClass = frame.FindClass("java/nio/Buffer");
 	m_Buffer_IsReadOnlyID = frame.GetMethodID(bufferClass, "isReadOnly",

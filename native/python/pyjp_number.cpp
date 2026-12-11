@@ -185,8 +185,9 @@ static PyObject *PyJPNumber_new(PyTypeObject *type, PyObject *args, PyObject *kw
 
 	JPJavaFrame frame = JPJavaFrame::outer();
 	jvalue val;
-	// One argument tries Java conversion first
-	if (PyTuple_Size(args) == 1)
+	// One argument tries Java conversion first.  Keyword arguments (such as
+	// base=) are left to int() or float() below, which also rejects others.
+	if (PyTuple_Size(args) == 1 && (kwargs == nullptr || PyDict_Size(kwargs) == 0))
 	{
 		PyObject *arg = PyTuple_GetItem(args, 0);
 		JPMatch match(&frame, arg);
@@ -206,7 +207,12 @@ static PyObject *PyJPNumber_new(PyTypeObject *type, PyObject *args, PyObject *kw
 		JPPyObject self = JPPyObject::call(PyLong_Type.tp_new(&PyLong_Type, args, kwargs));
 		JPMatch match(&frame, self.get());
 		cls->findJavaConversion(match);
-		match.type = JPMatch::_exact;
+		// An integer wraps as a Java cast does.  A number that isn't one (a
+		// float, Decimal, ...) was truncated by int() above, which raises for
+		// NaN and infinities, and must fit the type.
+		PyObject *arg = PyTuple_Size(args) == 1 ? PyTuple_GetItem(args, 0) : nullptr;
+		if (arg == nullptr || !PyNumber_Check(arg) || PyIndex_Check(arg))
+			match.type = JPMatch::_exact;
 		val = match.convert();
 		return cls->convertToPythonObject(frame, val, true).keep();
 	} else if (PyObject_IsSubclass((PyObject*) type, (PyObject*) & PyFloat_Type))
@@ -392,12 +398,19 @@ static Py_hash_t PyJPNumberFloat_hash(PyObject *self)
 static PyObject *PyJPBoolean_new(PyTypeObject *type, PyObject *args, PyObject *kwargs)
 {
 	JP_PY_TRY("PyJPBoolean_new", type);
+	if (kwargs != nullptr && PyDict_Size(kwargs) > 0)
+	{
+		PyErr_Format(PyExc_TypeError, "%s() takes no keyword arguments", type->tp_name);
+		return nullptr;
+	}
 	if (PyTuple_Size(args) != 1)
 	{
 		PyErr_SetString(PyExc_TypeError, "Requires one argument");
 		return nullptr;
 	}
 	int i = PyObject_IsTrue(PyTuple_GetItem(args, 0));
+	if (i < 0)
+		return nullptr;  // __bool__ raised; nothing allocated yet
 	JPClass *cls = PyJPClass_getJPClass((PyObject*) type);
 	if (cls == nullptr)
 	{
@@ -563,7 +576,7 @@ static PyTypeObject* PyJPNumber_createLeaf(PyType_Spec *spec, PyTypeObject *base
 	// never freed, exactly like every other permanent resource this family
 	// of types already holds onto for the process lifetime.
 	type->tp_name = attrName;
-	PyDict_SetItemString(type->tp_dict, "__module__", PyUnicode_FromString("jpype.types"));
+	PyDict_SetItemString(type->tp_dict, "__module__", JPPyObject::call(PyUnicode_FromString("jpype.types")).get());
 	JP_PY_CHECK(); // GCOVR_EXCL_LINE
 	PyModule_AddObject(module, attrName, (PyObject*) type);
 	JP_PY_CHECK(); // GCOVR_EXCL_LINE

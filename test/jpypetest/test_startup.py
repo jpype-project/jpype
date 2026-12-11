@@ -42,6 +42,19 @@ class StartJVMCase(unittest.TestCase):
             jpype.startJVM(convertStrings=False)
             jpype.startJVM(convertStrings=False)
 
+    def testInitializeFalseBeforeStart(self):
+        with self.assertRaises(jpype.JVMNotRunning):
+            jpype.JClass("java.lang.String", initialize=False)
+
+    def testInitializeFalseInOnJVMStart(self):
+        found = []
+
+        @jpype.onJVMStart
+        def lookup():
+            found.append(jpype.JClass("java.lang.String", initialize=False))
+        jpype.startJVM(convertStrings=False)
+        self.assertEqual(found, [jpype.JClass("java.lang.String")])
+
     def testRestart(self):
         """restarts are forbidden."""
         with self.assertRaises(OSError):
@@ -332,3 +345,11 @@ class StartJVMCase(unittest.TestCase):
         if jpype.getJVMVersion()[0] >= 21:
             module = jpype.JClass("org.jpype.JPypeContext").class_.getModule()
             self.assertTrue(module.isNativeAccessEnabled())
+        # The option reaches the JVM once on every JDK (#1647).  Before 21
+        # JPype can't tell the version, so it also asks the JVM to ignore
+        # unrecognized options: JDK 17 to 20 apply it, and an older JDK starts
+        # anyway (it still lists the option, but doesn't act on it).
+        mx = jpype.JClass("java.lang.management.ManagementFactory").getRuntimeMXBean()
+        passed = [str(a) for a in mx.getInputArguments()
+                  if str(a).startswith("--enable-native-access")]
+        self.assertEqual(passed, ["--enable-native-access=ALL-UNNAMED"])

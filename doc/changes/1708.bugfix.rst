@@ -1,0 +1,6 @@
+A Java class whose customizer (``__jclass_init__``) raises while the class is
+created is no longer left half-built.  The first error is kept and raised
+again by every later ``JClass()`` lookup of that class (and by its enclosing
+class, which attaches it as an inner class), and overload resolution treats
+the class as not convertible, so a call that matches another overload still
+works.

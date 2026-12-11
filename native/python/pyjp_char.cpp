@@ -48,17 +48,17 @@ struct PyJPChar
 #define _PyUnicode_WSTR(op) (((PyASCIIObject*)(op))->wstr)
 #define _PyUnicode_WSTR_LENGTH(op)  (((PyCompactUnicodeObject*)(op))->wstr_length)
 
+// The character JChar() is given, or (Py_UCS4) -1 if it is not one.
 static Py_UCS4 ord(PyObject *c)
 {
-	if (PyUnicode_Check(c))
-	{
-		if (PyUnicode_READY(c) == -1)
-			return -1;
-		if (PyUnicode_GET_LENGTH(c) == 1)
-			return PyUnicode_READ_CHAR(c, 0);
-	} else if (PyBytes_Check(c) && PyBytes_GET_SIZE(c) == 1)
-		return (Py_UCS4) ((unsigned char) *PyBytes_AS_STRING(c));
-	else if (PyByteArray_Check(c) &&  PyByteArray_GET_SIZE(c))
+	// str and bytes go through the same conversion as assignment into a
+	// char, so the rules (Latin-1 bytes, nothing outside the BMP) live in
+	// one place.
+	if ((PyUnicode_Check(c) || PyBytes_Check(c)) && JPPyString::checkCharUTF16(c))
+		return JPPyString::asCharUTF16(c);
+	// bytearray is accepted only here: checkCharUTF16 leaves it out so that
+	// it does not match char[] (#598).
+	if (PyByteArray_Check(c) && PyByteArray_GET_SIZE(c) == 1)
 		return (Py_UCS4) ((unsigned char) *PyByteArray_AS_STRING(c));
 	return (Py_UCS4) - 1;
 }
@@ -258,6 +258,11 @@ static jvalue charJValue(JPJavaFrame& frame, PyObject* self)
 static PyObject * PyJPChar_new(PyTypeObject *type, PyObject *pyargs, PyObject * kwargs)
 {
 	JP_PY_TRY("PyJPChar_new");
+	if (kwargs != nullptr && PyDict_Size(kwargs) > 0)
+	{
+		PyErr_Format(PyExc_TypeError, "%s() takes no keyword arguments", type->tp_name);
+		return nullptr;
+	}
 	// shutdownJVM() frees the class; check before anything reads it.
 	_ASSERT_JVM_RUNNING(JPContext_global);
 	// Get the Java class from the type.
@@ -277,7 +282,21 @@ static PyObject * PyJPChar_new(PyTypeObject *type, PyObject *pyargs, PyObject * 
 
 	JPValue jv;
 	PyObject *in = PyTuple_GetItem(pyargs, 0);
+	// A Java null Character is stored as U+0000; it has no value to copy.
+	if (PyObject_TypeCheck(in, PyJPChar_Type) && assertNotNull(in))
+		return nullptr;
+	// A boxed Character of a str outside the BMP has always raised
+	// OverflowError, where JChar and assignment into a char raise
+	// ValueError; keep the type for callers that catch it.
+	if (!cls->isPrimitive() && PyUnicode_Check(in) && PyUnicode_GetLength(in) == 1
+			&& PyUnicode_ReadChar(in, 0) > 0xffff)
+	{
+		PyErr_SetString(PyExc_OverflowError, "Unable to convert int into char range");
+		return nullptr;
+	}
 	Py_UCS4 cv = ord(in);
+	if (cv == (Py_UCS4) - 1 && PyErr_Occurred())
+		return nullptr;
 
 	JPJavaFrame frame = JPJavaFrame::outer();
 	if (cv != (Py_UCS4) - 1)
@@ -290,9 +309,17 @@ static PyObject * PyJPChar_new(PyTypeObject *type, PyObject *pyargs, PyObject * 
 	{
 		JPPyObjectVector args(pyargs);
 		jv = cls->newInstance(frame, args);
-	} else if (PyFloat_Check(in))
+	} else if (PyNumber_Check(in))
 	{
+		// A number that isn't an integer (a float, Decimal, ...) truncates
+		// as int() does, which raises for NaN and infinities, and must fit a
+		// char.
 		JPPyObject v = JPPyObject::call(PyNumber_Long(in));
+		long long c = PyLong_AsLongLong(v.get());
+		if (c == -1)
+			JP_PY_CHECK();
+		if (c < 0 || c > 65535)
+			JP_RAISE(PyExc_OverflowError, "Cannot convert value to Java char");
 		JPPyObject args0 = JPPyTuple_Pack(v.get());
 		JPPyObjectVector args(args0.get());
 		jv = cls->newInstance(frame, args);
@@ -741,7 +768,7 @@ void PyJPChar_initType(PyObject* module)
 	// charLeafSpec comment above for tp_name, and FromSpecWithBases always
 	// baking in __module__ "_jpype" (right for _JChar itself, not this leaf).
 	leaf->tp_name = "JChar";
-	PyDict_SetItemString(leaf->tp_dict, "__module__", PyUnicode_FromString("jpype.types"));
+	PyDict_SetItemString(leaf->tp_dict, "__module__", JPPyObject::call(PyUnicode_FromString("jpype.types")).get());
 	JP_PY_CHECK(); // GCOVR_EXCL_LINE
 	PyModule_AddObject(module, "JChar", (PyObject*) leaf);
 	JP_PY_CHECK(); // GCOVR_EXCL_LINE

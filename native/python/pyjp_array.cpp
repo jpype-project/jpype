@@ -42,7 +42,6 @@ static PyObject *PyJPArray_new(PyTypeObject *type, PyObject *args, PyObject *kwa
 	auto* self = (PyJPArray*) type->tp_alloc(type, 0);
 	JP_PY_CHECK();
 	self->m_Array = nullptr;
-	self->m_View = nullptr;
 	return (PyObject*) self;
 	JP_PY_CATCH(nullptr);
 }
@@ -60,6 +59,11 @@ static int PyJPArray_init(PyObject *self, PyObject *args, PyObject *kwargs)
 	PyObject* v;
 	if (!PyArg_ParseTuple(args, "O", &v))
 		return -1;
+	if (kwargs != nullptr && PyDict_Size(kwargs) > 0)
+	{
+		PyErr_Format(PyExc_TypeError, "%s() takes no keyword arguments", Py_TYPE(self)->tp_name);
+		return -1;
+	}
 
 	// Calling __init__ again would replace the array without releasing it.
 	if (((PyJPArray*) self)->m_Array != nullptr)
@@ -93,11 +97,8 @@ static int PyJPArray_init(PyObject *self, PyObject *args, PyObject *kwargs)
 			JPArray* srcArray = ((PyJPArray*) v)->m_Array;
 			if (srcArray->isSlice())
 			{
-				// Create a new array with the correct length and copy elements
-				jsize sliceLength = srcArray->getLength();
-				JPValue newArray = arrayClass->newArray(frame, sliceLength);
+				JPValue newArray(arrayClass, srcArray->clone(frame, v));
 				std::unique_ptr<JPArray> array(new JPArray(newArray));
-				array->setRange(0, sliceLength, 1, v);
 				PyJPValue_assignJavaSlot(frame, self, newArray);
 				((PyJPArray*) self)->m_Array = array.release();
 				return 0;
@@ -302,24 +303,24 @@ static void PyJPArray_releaseBuffer(PyJPArray *self, Py_buffer *view)
 {
 	JP_PY_TRY("PyJPArrayPrimitive_releaseBuffer");
 	JPContext* context = JPContext_global;
-	// A view that failed while being created is released with no view.
-	if (self->m_View == nullptr)
+	// Each export has a view of its own: a copy of the array taken when the
+	// export was made.  One that failed while being created has none.
+	auto *arrayView = (JPArrayView*) view->internal;
+	if (arrayView == nullptr)
 		return;
+	view->internal = nullptr;
 	bool last;
 	if (context->isRunning())
 	{
 		JPJavaFrame frame = JPJavaFrame::outer();
-		last = self->m_View->unreference();
+		last = arrayView->unreference();
 	} else
 	{
-		// The JVM is gone so nothing can be released to it, but the shared
-		// view still belongs to every export that has not been released yet.
-		last = self->m_View->unreference(false);
+		// The JVM is gone so nothing can be released to it.
+		last = arrayView->unreference(false);
 	}
-	if (!last)
-		return;
-	delete self->m_View;
-	self->m_View = nullptr;
+	if (last)
+		delete arrayView;
 	// bf_releasebuffer returns void, so an error here cannot be reported.
 	// Leaving it set would make the next unrelated C call fail with
 	// "returned a result with an exception set".  Swallow it, as the
@@ -330,6 +331,7 @@ static void PyJPArray_releaseBuffer(PyJPArray *self, Py_buffer *view)
 int PyJPArray_getBuffer(PyJPArray *self, Py_buffer *view, int flags)
 {
 	JP_PY_TRY("PyJPArray_getBuffer");
+	view->internal = nullptr;
 	JPJavaFrame frame = JPJavaFrame::outer();
 	if (self->m_Array == nullptr || self->m_Array->getJava() == nullptr)
 		JP_RAISE(PyExc_ValueError, "Null array");
@@ -372,11 +374,13 @@ int PyJPArray_getBuffer(PyJPArray *self, Py_buffer *view, int flags)
 	// If it is rectangular so try to create a view
 	try
 	{
-		if (self->m_View == nullptr)
-			self->m_View = new JPArrayView(self->m_Array, result);
+		// A view of its own, so it shows the array as it is now, even
+		// while an earlier export is still open.
+		auto *arrayView = new JPArrayView(self->m_Array, result);
+		arrayView->reference();
+		*view = arrayView->m_Buffer;
+		view->internal = arrayView;
 		JP_PY_CHECK();
-		self->m_View->reference();
-		*view = self->m_View->m_Buffer;
 
 		// If strides are not requested and this is a slice then fail
 		if ((flags & PyBUF_STRIDES) != PyBUF_STRIDES)
@@ -411,6 +415,7 @@ int PyJPArray_getBuffer(PyJPArray *self, Py_buffer *view, int flags)
 int PyJPArrayPrimitive_getBuffer(PyJPArray *self, Py_buffer *view, int flags)
 {
 	JP_PY_TRY("PyJPArrayPrimitive_getBuffer");
+	view->internal = nullptr;
 	JPJavaFrame frame = JPJavaFrame::outer();
 	if (self->m_Array == nullptr || self->m_Array->getJava() == nullptr)
 		JP_RAISE(PyExc_ValueError, "Null array");
@@ -422,12 +427,12 @@ int PyJPArrayPrimitive_getBuffer(PyJPArray *self, Py_buffer *view, int flags)
 			return -1;
 		}
 
-		if (self->m_View == nullptr)
-		{
-			self->m_View = new JPArrayView(self->m_Array);
-		}
-		self->m_View->reference();
-		*view = self->m_View->m_Buffer;
+		// A view of its own, so it shows the array as it is now, even
+		// while an earlier export is still open.
+		auto *arrayView = new JPArrayView(self->m_Array);
+		arrayView->reference();
+		*view = arrayView->m_Buffer;
+		view->internal = arrayView;
 
 		// We are always contiguous so no need to check that here.
 		view->readonly = 1;

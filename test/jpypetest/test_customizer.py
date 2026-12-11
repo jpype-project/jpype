@@ -21,6 +21,7 @@ from jpype.types import *
 from jpype import java
 import common
 import gc
+import pathlib
 import subrun
 import unittest
 try:
@@ -161,6 +162,49 @@ class CustomizerTestCase(common.JPypeTestCase):
         self.assertIsNone(IStackImpl.__dict__.get("orig_remove"))
         with self.assertRaises(AttributeError):
             IStackImpl().remove(None)
+
+    def testStickyRetroactive(self):
+        # A sticky method registered after the JVM started also reaches the
+        # classes that already exist, not only the ones created later
+        # (#1644).
+        ILate = jpype.JClass("jpype.override.Overrides.ILate")
+        ILateImpl = jpype.JClass("jpype.override.Overrides.ILateImpl")
+        ILateOverride = jpype.JClass("jpype.override.Overrides.ILateOverride")
+
+        class PythonDefined(ILateImpl, internal=True):
+            pass
+
+        class PythonOverride(ILateOverride, internal=True):
+            def remove(self, obj):
+                return 3
+        own = PythonOverride.__dict__["remove"]
+        seen = []
+
+        @jpype.JImplementationFor("jpype.override.Overrides.ILate")
+        class _Late:
+            def __jclass_init__(cls):
+                # Hooks run before the sticky methods are installed, as
+                # for a class created later.
+                seen.append((cls, isinstance(cls.__dict__.get("remove"), jpype.JMethod)))
+
+            @jpype.JOverride(sticky=True, rename="remove_")
+            def remove(self, obj):
+                return self.remove_(obj) + 100
+
+        ILateSub = jpype.JClass("jpype.override.Overrides.ILateSub")
+        self.assertEqual(ILateImpl().remove(None), 101)
+        self.assertEqual(ILateOverride().remove(None), 102)
+        self.assertEqual(ILateSub().remove(None), 101)
+        # A class defined in Python inherits the sticky method, but keeps a
+        # method it defines itself, as when registered up front.
+        self.assertIs(PythonDefined.remove, _Late.__dict__["remove"])
+        self.assertIs(PythonOverride.__dict__["remove"], own)
+        for cls in (ILate, ILateImpl, ILateOverride, ILateSub):
+            self.assertIs(cls.__dict__["remove"], _Late.__dict__["remove"])
+            self.assertEqual(str(cls.remove_), cls.__name__ + ".remove")
+        self.assertIn((ILateImpl, True), seen)
+        self.assertIn((ILateOverride, True), seen)
+        self.assertIn((ILateSub, True), seen)
 
     def testRetroactiveCustomizerComposition(self):
         # https://github.com/jpype-project/jpype/issues/1476
@@ -427,3 +471,60 @@ class CustomizerFreshJVMTestCase(unittest.TestCase):
         ArrayDeque = jpype.JClass("java.util.ArrayDeque")
         self.assertIn(ArrayDeque, seen)
         self.assertEqual(failed, [])
+
+
+@subrun.TestCase(individual=True)
+class CustomizerFailedInitTestCase(unittest.TestCase):
+    """ A class whose customizer fails stays failed for the life of the JVM,
+    so each test runs in a new JVM (the class would otherwise show up as a
+    failed subclass in tests that walk every class).
+    """
+
+    def setUp(self):
+        root = pathlib.Path(__file__).parent.resolve()
+        jpype.addClassPath(root / "../classes")
+        jpype.startJVM()
+
+    def testFailedInitializerIsRaisedAgain(self):
+        # A class whose customizer raises is not left half-built: the first
+        # error is kept and raised again by every later lookup.
+        @jpype.JImplementationFor("jpype.customizer.FailedInit.Failing")
+        class _Failing:
+            def __jclass_init__(cls):
+                raise RuntimeError("customizer failed")
+
+        with self.assertRaisesRegex(RuntimeError, "customizer failed") as first:
+            JClass("jpype.customizer.FailedInit$Failing")
+        with self.assertRaises(RuntimeError) as second:
+            JClass("jpype.customizer.FailedInit$Failing")
+        self.assertIs(second.exception, first.exception)
+
+    def testFailedInnerInitializerFailsTheOuterClass(self):
+        # The outer class attaches its inner classes, so it fails with the
+        # same error rather than being built without one of them.
+        @jpype.JImplementationFor("jpype.customizer.FailedInit.Parent.Child")
+        class _Child:
+            def __jclass_init__(cls):
+                raise ValueError("child failed")
+
+        with self.assertRaisesRegex(ValueError, "child failed") as first:
+            JClass("jpype.customizer.FailedInit$Parent")
+        with self.assertRaises(ValueError) as second:
+            JClass("jpype.customizer.FailedInit$Parent")
+        self.assertIs(second.exception, first.exception)
+        with self.assertRaises(ValueError) as third:
+            JClass("jpype.customizer.FailedInit$Parent$Child")
+        self.assertIs(third.exception, first.exception)
+
+    def testFailedClassIsSkippedInOverloads(self):
+        # A failed class can't be converted to, so a call that matches another
+        # overload still works.
+        @jpype.JImplementationFor("jpype.customizer.FailedInit.Candidate")
+        class _Candidate:
+            def __jclass_init__(cls):
+                raise RuntimeError("candidate failed")
+
+        with self.assertRaisesRegex(RuntimeError, "candidate failed"):
+            JClass("jpype.customizer.FailedInit$Candidate")
+        User = JClass("jpype.customizer.FailedInitUser")
+        self.assertEqual(str(User.pick("x")), "object")

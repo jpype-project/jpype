@@ -500,13 +500,14 @@ def initializeResources():
     _jpype._type_classes[_jpype.JString] = _jpype._java_lang_String
     _jpype._type_classes[_jpype.JObject] = _jpype._java_lang_Object
     _jpype._type_classes[_jpype.JClass] = _jpype._java_lang_Class
+    # Before the initializers, which may look up classes by name.
+    _jpype.JPypeContext = _jpype.JClass('org.jpype.JPypeContext').getInstance()
+    _jpype.JPypeClassLoader = _jpype.JPypeContext.getClassLoader()
+
     _jinit.runJVMInitializers()
 
     _jpype.JClass('org.jpype.JPypeKeywords').setKeywords(
         list(_pykeywords._KEYWORDS))
-
-    _jpype.JPypeContext = _jpype.JClass('org.jpype.JPypeContext').getInstance()
-    _jpype.JPypeClassLoader = _jpype.JPypeContext.getClassLoader()
 
     # Everything succeeded so started is now true.
     _JVM_started = True

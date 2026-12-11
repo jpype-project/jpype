@@ -15,6 +15,7 @@
 #   See NOTICE file for details.
 #
 # *****************************************************************************
+import _jpype
 import jpype
 from jpype import java, JProxy
 from jpype.types import *
@@ -133,6 +134,46 @@ class ExceptionTestCase(common.JPypeTestCase):
             frame = frame.tb_next
             i += 1
         self.assertEqual(i, len(expected))
+
+    @common.requireInstrumentation
+    def testCauseFrameFailureKeepsChain(self):
+        # If one frame of a Java stack cannot be converted, it is left out
+        # and the frames on either side of it are kept, without leaking the
+        # ones already built (#1652).
+        import gc
+        import types
+        cls = jpype.JClass("jpype.exc.ExceptionTest")
+
+        def names():
+            try:
+                cls.throwChain()
+            except Exception as ex:
+                tb = ex.__cause__.__traceback__
+            out = []
+            while tb is not None:
+                out.append(tb.tb_frame.f_code.co_name)
+                tb = tb.tb_next
+            return out
+
+        def tracebacks():
+            gc.collect()
+            return sum(1 for o in gc.get_objects()
+                       if type(o) is types.TracebackType)
+        full = names()
+        # method2 is the innermost frame, built first; method1 is in between.
+        for name in ('jpype.exc.ExceptionTest.method2',
+                     'jpype.exc.ExceptionTest.method1'):
+            self.assertIn(name, full)
+            before = tracebacks()
+            _jpype.fault("tb_create:" + name)
+            try:
+                partial = names()
+                for _ in range(50):
+                    names()
+            finally:
+                _jpype.fault(None)
+            self.assertEqual(partial, [n for n in full if n != name])
+            self.assertLess(tracebacks() - before, 10)
 
     def testCauseNoLineInfo(self):
         # #1178: frames without Java line-number info (e.g. from ASM-
@@ -328,3 +369,28 @@ class StackTraceTestCase(common.JPypeTestCase):
         # An enclosing trace starting at the cause's first frame leaves
         # nothing unique.
         self.assertEqual(len(ctx.getStackTrace(inner, inner)), 0)
+
+
+@common.unittest.skipUnless(hasattr(__import__("signal"), "setitimer"), "needs setitimer")
+class SignalDuringJavaExceptionTestCase(common.JPypeTestCase):
+
+    def testSignalHandlerWins(self):
+        # A signal arrives while Java is blocked, then the Java call throws.
+        # The signal handler's exception is raised, not the Java one.
+        import signal
+
+        class Alarm(Exception):
+            pass
+
+        def handler(signum, frame):
+            raise Alarm()
+        old = signal.signal(signal.SIGALRM, handler)
+        try:
+            future = JClass("java.util.concurrent.CompletableFuture")()
+            TimeUnit = JClass("java.util.concurrent.TimeUnit")
+            signal.setitimer(signal.ITIMER_REAL, 0.05)
+            with self.assertRaises(Alarm):
+                future.get(500, TimeUnit.MILLISECONDS)  # TimeoutException
+        finally:
+            signal.setitimer(signal.ITIMER_REAL, 0)
+            signal.signal(signal.SIGALRM, old)

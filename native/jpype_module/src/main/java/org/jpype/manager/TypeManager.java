@@ -114,6 +114,21 @@ public class TypeManager
   }
 
   /**
+   * Checks whether a synthetic class name is that of a lambda class.
+   * <p>
+   * Lambda classes are named Outer$$Lambda$N/0x... up to JDK 20 and
+   * Outer$$Lambda/0x... from JDK 21, so only the common "$$Lambda" is
+   * matched. On Android, D8 desugars them into Outer$$ExternalSyntheticLambdaN.
+   *
+   * @param name is the class name.
+   * @return true if the name is that of a lambda class.
+   */
+  public static boolean isLambdaClassName(String name)
+  {
+    return name.contains("$$Lambda") || name.contains("$$ExternalSyntheticLambda");
+  }
+
+  /**
    * Find a wrapper for a class.
    * <p>
    * Creates one if needed. This a front end used by JPype.
@@ -129,9 +144,7 @@ public class TypeManager
       return 0;
 
     long out;
-    // Lambda classes are named Outer$$Lambda$N/0x... up to JDK 20 and
-    // Outer$$Lambda/0x... from JDK 21, so only match the common "$$Lambda".
-    if (cls.isSynthetic() && cls.getName().contains("$$Lambda")
+    if (cls.isSynthetic() && isLambdaClassName(cls.getName())
             && cls.getInterfaces().length > 0)
     {
       // If is it lambda, we need a special wrapper
@@ -543,14 +556,44 @@ public class TypeManager
       throw new RuntimeException("Class not loaded");
     if (desc.fields != null)
       return;
+    boolean done = false;
     try
     {
       createMembers(desc);
+      done = true;
     } catch (Exception ex)
     {
       ex.printStackTrace(System.out);
       throw ex;
+    } finally
+    {
+      // Reflecting on members can fail part way, for example with
+      // NoClassDefFoundError when a signature names a class that can't be
+      // loaded.  Discard what was built and clear desc.fields; otherwise the
+      // next use returns above with no members.
+      if (!done)
+        discardMembers(desc);
     }
+  }
+
+  private void discardMembers(ClassDescriptor desc)
+  {
+    // The destroyer only queues these for deletion at shutdown, so anything
+    // still pointing at them stays valid.  In any case nothing should: other
+    // classes only borrow this class's overloads after it populates
+    // successfully.
+    destroyer.add(desc.constructorDispatch);
+    destroyer.add(desc.constructors);
+    destroyer.add(desc.methodDispatch);
+    destroyer.add(desc.methods);
+    destroyer.add(desc.fields);
+    desc.constructorDispatch = 0;
+    desc.constructors = null;
+    desc.methodDispatch = null;
+    desc.methods = null;
+    desc.methodIndex = null;
+    desc.methodCounter = 0;
+    desc.fields = null;
   }
 
   private void createMembers(ClassDescriptor desc)
@@ -578,7 +621,9 @@ public class TypeManager
     // members declared earlier
     LinkedList<Field> fields = filterPublic(desc.cls.getDeclaredFields());
 
+    // Record each field as it is defined so a failure part way can discard it.
     long[] fieldPtr = new long[fields.size()];
+    desc.fields = fieldPtr;
     int i = 0;
     for (Field field : fields)
     {
@@ -589,7 +634,6 @@ public class TypeManager
               getClass(field.getType()).classPtr,
               field.getModifiers() & 0xffff);
     }
-    desc.fields = fieldPtr;
   }
 //</editor-fold>
 //<editor-fold desc="ctor" defaultstate="collapsed">
@@ -639,6 +683,9 @@ public class TypeManager
   {
     int n = overloads.size();
     long[] overloadPtrs = new long[overloads.size()];
+    // Record each constructor as it is defined so a failure part way can
+    // discard it.
+    desc.constructors = overloadPtrs;
     for (MethodResolution ov : overloads)
     {
       Constructor constructor = (Constructor) ov.executable;
@@ -889,18 +936,28 @@ public class TypeManager
       }
     } else
     {
-      // JDK prior versions prior to 9 do not annotate methods that
-      // require special handling, thus we will just blanket those
-      // classes known to have issues.
-      Class<?> cls = method.getDeclaringClass();
-      if (cls.equals(java.lang.Class.class)
-              || cls.equals(java.lang.ClassLoader.class)
-              || cls.equals(java.sql.DriverManager.class))
-      {
-        return true;
-      }
+      return isCallerSensitiveFallback(method);
     }
     return false;
+  }
+
+  /**
+   * Checks whether a method needs its caller where the CallerSensitive
+   * annotation is not available (Android).
+   * <p>
+   * There a Java frame does not help: the caller seen through Method.invoke
+   * is a boot class. Only Class.forName(String) needs the caller, and
+   * Reflector0 loads it with JPype's loader. Everything else is called
+   * directly.
+   *
+   * @param method is the method to be probed.
+   * @return true if the method must go through Reflector0.
+   */
+  public static boolean isCallerSensitiveFallback(Method method)
+  {
+    return method.getDeclaringClass() == Class.class
+            && method.getName().equals("forName")
+            && method.getParameterCount() == 1;
   }
 
 //</editor-fold>

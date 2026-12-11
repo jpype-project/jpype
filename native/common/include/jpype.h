@@ -123,6 +123,8 @@ using jconverter = jvalue (*)(void *) ;
  * @return a converter function to convert each member.
  */
 extern jconverter getConverter(const char* from, int itemsize, const char* to);
+// True for a buffer of Python objects (numpy dtype=object).
+extern bool isObjectFormat(const char* format);
 
 extern bool _jp_cpp_exceptions;
 
@@ -178,6 +180,10 @@ using PyObject = _object;
 #endif
 
 #include "jp_pythontypes.h"
+// Raise ValueError for a NaN and OverflowError for a value out of range when
+// a floating-point buffer is converted to an integral Java type.  Call before
+// converting anything, so that nothing is written when it raises.
+extern void checkNarrowing(Py_buffer& view, const char* to);
 
 template <typename... T>
 static inline JPPyObject JPPyTuple_Pack(T... args) {

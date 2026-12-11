@@ -76,8 +76,19 @@ class JClass(_jpype._JClass, metaclass=JClassMeta):
       TypeError: if the component class is invalid or could not be found.
     """
     def __new__(cls, jc, loader=None, initialize=True):
-        if loader and isinstance(jc, str):
-            jc = _jpype._java_lang_Class.forName(jc, initialize, loader)
+        if isinstance(jc, str) and not jc.endswith(">"):
+            if loader:
+                jc = _jpype._java_lang_Class.forName(jc, initialize, loader)
+            elif not initialize:
+                # Without a loader the name lookup always initializes the
+                # class, so resolve it here with initialization off.  If it
+                # cannot be found this way (inner classes written with dots,
+                # primitives, arrays), the normal lookup below applies.
+                try:
+                    jc = _jpype._java_lang_Class.forName(
+                        jc, False, _jpype.JPypeClassLoader)
+                except _jpype._getClass("java.lang.ClassNotFoundException"):
+                    pass
 
         # Handle generics
         if isinstance(jc, str) and jc.endswith(">"):
@@ -138,7 +149,27 @@ def _jclassPre(name, bases, members):
     return name, tuple(bases), members
 
 
+# The first failure of each class whose post load step raised, by name.
+_failedClasses: "dict[str, BaseException]" = {}
+
+
 def _jclassPost(res, *args):
+    try:
+        _jclassPostImpl(res)
+    except BaseException as ex:
+        # The class is cached and can't be withdrawn.  The native side marks
+        # it failed; keep the first error so every later lookup raises it.
+        _failedClasses.setdefault(res.__name__, ex)
+        raise
+
+
+def _jclassFailed(name):
+    # Called when a class that failed to complete is looked up again.
+    raise _failedClasses.get(name) or RuntimeError(
+        "Java class '%s' failed to initialize" % name)
+
+
+def _jclassPostImpl(res):
     # Post customizers
     hints = _jcustomizer.getClassHints(res.__name__)
     res._hints = hints
@@ -252,3 +283,4 @@ _jpype.JInterface = JInterface
 _jpype._jclassDoc = _jclassDoc
 _jpype._jclassPre = _jclassPre
 _jpype._jclassPost = _jclassPost
+_jpype._jclassFailed = _jclassFailed

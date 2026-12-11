@@ -15,6 +15,7 @@
  *****************************************************************************/
 #include <algorithm>
 #include <cstddef>
+#include <cstring>
 #include <Python.h>
 #include <frameobject.h>
 #include <structmember.h>
@@ -258,6 +259,8 @@ PyObject* PyJPClass_FromSpecWithBases(PyType_Spec *spec, PyObject *bases, Py_ssi
 #else
 	// Python lacks a FromSpecWithMeta so we are going to have to fake it here.
 	auto* type = (PyTypeObject*) PyJPClass_Type->tp_alloc(PyJPClass_Type, 0);
+	if (type == nullptr)
+		return nullptr;
 	auto* heap = (PyHeapTypeObject*) type;
 	type->tp_flags = spec->flags | Py_TPFLAGS_HEAPTYPE;
 	type->tp_name = spec->name;
@@ -464,7 +467,7 @@ PyObject* PyJPClass_FromSpecWithBases(PyType_Spec *spec, PyObject *bases, Py_ssi
 	((PyJPClass*) type)->nullBoxed = nullptr;
 
 	PyType_Ready(type);
-	PyDict_SetItemString(type->tp_dict, "__module__", PyUnicode_FromString("_jpype"));
+	PyDict_SetItemString(type->tp_dict, "__module__", JPPyObject::call(PyUnicode_FromString("_jpype")).get());
 
 	if (offset == -1 && PyJPClass_concrete(type) == -1)
 	{
@@ -714,9 +717,17 @@ int PyJPClass_init(PyObject *self, PyObject *args, PyObject *kwargs)
 static void PyJPClass_dealloc(PyJPClass *self)
 {
 	JP_PY_TRY("PyJPClass_dealloc");
-	PyObject_GC_UnTrack(self);
-	PyJPClass_clear(self);
-	Py_TYPE(self)->tp_free(self);
+	// Our own field; type_dealloc frees the rest of the type (its bases,
+	// names and place among its bases' subclasses).  The type's reference
+	// to this metaclass, a heap type, is ours to drop, as subtype_dealloc
+	// does for a metaclass written in Python.
+	// m_Doc is released after the type is untracked and freed.
+	PyTypeObject *meta = Py_TYPE(self);
+	PyObject *doc = self->m_Doc;
+	self->m_Doc = nullptr;
+	PyType_Type.tp_dealloc((PyObject*) self);
+	Py_XDECREF(doc);
+	Py_DECREF(meta);
 	JP_PY_CATCH_NONE(); // GCOVR_EXCL_LINE
 }
 
@@ -781,6 +792,25 @@ PyObject* PyJPClass_mro(PyTypeObject *self)
 	return obj;
 }
 
+// Whether the metaclass has a data descriptor of this name, which Python's
+// own setattr would use ahead of anything in the class.
+static bool PyJPClass_hasMetaDataDescriptor(PyTypeObject *meta, PyObject *name)
+{
+	PyObject *mro = meta->tp_mro;
+	if (mro == nullptr)
+		return false;
+	for (Py_ssize_t i = 0; i < PyTuple_Size(mro); ++i)
+	{
+		PyObject *dict = ((PyTypeObject*) PyTuple_GetItem(mro, i))->tp_dict;
+		if (dict == nullptr)
+			continue;
+		PyObject *attr = PyDict_GetItem(dict, name);
+		if (attr != nullptr)
+			return Py_TYPE(attr)->tp_descr_set != nullptr;
+	}
+	return false;
+}
+
 PyObject *PyJPClass_getattro(PyObject *obj, PyObject *name)
 {
 	JP_PY_TRY("PyJPClass_getattro");
@@ -816,6 +846,26 @@ PyObject *PyJPClass_getattro(PyObject *obj, PyObject *name)
 	JP_PY_CATCH(nullptr);
 }
 
+// A special method (__call__, __index__, ...) added to or removed from a
+// Java class can change which overload its instances match, so the cached
+// overloads are dropped.  JPype's own setup (_hints, inner classes,
+// __javadoc__) does not.
+static void dropCachedOverloads(PyObject *name)
+{
+	if (!PyUnicode_Check(name) || PyUnicode_GetLength(name) < 5)
+		return;
+	const char *s = PyUnicode_AsUTF8(name);
+	if (s == nullptr)
+	{
+		PyErr_Clear();
+		return;
+	}
+	size_t n = strlen(s);
+	if (strncmp(s, "__", 2) == 0 && strcmp(s + n - 2, "__") == 0
+			&& strcmp(s, "__javadoc__") != 0)
+		JPClassHints::s_Generation++;
+}
+
 int PyJPClass_setattro(PyObject *self, PyObject *attr_name, PyObject *v)
 {
 	JP_PY_TRY("PyJPClass_setattro");
@@ -828,15 +878,25 @@ int PyJPClass_setattro(PyObject *self, PyObject *attr_name, PyObject *v)
 		return -1;
 	}
 
-	// Private members are accessed directly
-	if (PyUnicode_GetLength(attr_name) && PyUnicode_ReadChar(attr_name, 0) == '_')
-		return PyType_Type.tp_setattro(self, attr_name, v);
-
 	JPPyObject f = JPPyObject::accept(PyJP_GetAttrDescriptor((PyTypeObject*) self, attr_name));
+	if (f.isNull() && PyErr_Occurred())
+		return -1;
+
+	// Private members are accessed directly, unless the name is a Java
+	// field, as Java names may start with "_" too.  A data descriptor of the
+	// metaclass, such as _hints, still comes first, as it does in Python.
+	if (PyUnicode_GetLength(attr_name) && PyUnicode_ReadChar(attr_name, 0) == '_'
+			&& (f.isNull() || Py_TYPE(f.get()) != PyJPField_Type
+			|| PyJPClass_hasMetaDataDescriptor(Py_TYPE(self), attr_name)))
+	{
+		int ret = PyType_Type.tp_setattro(self, attr_name, v);
+		dropCachedOverloads(attr_name);
+		return ret;
+	}
+
 	if (f.isNull())
 	{
-		const char *name_str = PyUnicode_AsUTF8(attr_name);
-		PyErr_Format(PyExc_AttributeError, "Field '%s' is not found", name_str);
+		PyErr_Format(PyExc_AttributeError, "Field '%U' is not found", attr_name);
 		return -1;
 	}
 
@@ -845,10 +905,9 @@ int PyJPClass_setattro(PyObject *self, PyObject *attr_name, PyObject *v)
 		return desc(f.get(), self, v);
 
 	// Not a descriptor
-	const char *name_str = PyUnicode_AsUTF8(attr_name);
 	PyErr_Format(PyExc_AttributeError,
-			"Static field '%s' is not settable on Java '%s' object",
-			name_str, ((PyTypeObject*) self)->tp_name);
+			"Static field '%U' is not settable on Java '%s' object",
+			attr_name, ((PyTypeObject*) self)->tp_name);
 	return -1;
 	JP_PY_CATCH(-1);
 }
@@ -1412,6 +1471,7 @@ PyObject* PyJPClass_customize(PyJPClass *self, PyObject *args, PyObject *kwargs)
 		return nullptr;
 	if (PyType_Type.tp_setattro((PyObject*) self, name, value) == -1)
 		return nullptr;
+	dropCachedOverloads(name);
 	Py_RETURN_NONE;
 	JP_PY_CATCH(nullptr);
 }
@@ -1760,6 +1820,16 @@ JPPyObject PyJPClass_getBases(JPJavaFrame &frame, JPClass* cls)
  * @param cls
  * @return
  */
+static void PyJPClass_raiseFailed(JPClass *cls)
+{
+	JPPyObject name = JPPyString::fromStringUTF8(cls->getCanonicalName());
+	JPPyObject args = JPPyTuple_Pack(name.get());
+	// _jclassFailed always raises the recorded error.
+	JPPyObject::call(PyObject_Call(_JClassFailed, args.get(), nullptr));
+	JP_RAISE(PyExc_RuntimeError,
+			"Java class '" + cls->getCanonicalName() + "' failed to initialize");
+}
+
 JPPyObject PyJPClass_create(JPJavaFrame &frame, JPClass* cls)
 {
 	JP_TRACE_IN("PyJPClass_create", cls);
@@ -1771,6 +1841,10 @@ JPPyObject PyJPClass_create(JPJavaFrame &frame, JPClass* cls)
 		frame.newWrapper(cls);
 		host = (PyObject*) cls->getHost();
 	}
+	// A class whose customizers failed is never handed out; the first
+	// failure is raised again.
+	if (cls->isHostFailed())
+		PyJPClass_raiseFailed(cls);
 	return JPPyObject::use(host);
 	JP_TRACE_OUT;
 }
@@ -1840,5 +1914,14 @@ void PyJPClass_hook(JPJavaFrame &frame, JPClass* cls)
 	// Call the post load routine to attach inner classes
 	JP_TRACE("call post");
 	args = JPPyTuple_Pack(self);
-	JPPyObject rc2 = JPPyObject::call(PyObject_Call(_JClassPost, args.get(), nullptr));
+	try
+	{
+		JPPyObject rc2 = JPPyObject::call(PyObject_Call(_JClassPost, args.get(), nullptr));
+	} catch (...)
+	{
+		// The wrapper is cached and cannot be withdrawn, so mark it failed
+		// for every later lookup.
+		cls->setHostFailed();
+		throw;
+	}
 }

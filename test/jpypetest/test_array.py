@@ -19,6 +19,7 @@ import sys
 import _jpype
 import jpype
 from jpype.types import *
+from jpype import JProxy
 from jpype import JPackage, java
 import common
 try:
@@ -42,6 +43,41 @@ class ArrayTestCase(common.JPypeTestCase):
         _jpype.fault("PyJPModule_getContext")
         with self.assertRaisesRegex(SystemError, "fault"):
             JArray(JInt)(5)
+
+    @common.unittest.skipIf(sys.version_info < (3, 12),
+                            "PyErr_CheckSignals() runs scheduled collections from 3.12")
+    def testInitErrorWithCollectionScheduled(self):
+        # A collection scheduled just before __len__ fails must not run
+        # while its error is pending, or CPython reports a SystemError from
+        # the gc callbacks and the error is lost (#1650).
+        import gc
+        unraisable = []
+        old_hook = sys.unraisablehook
+        old_threshold = gc.get_threshold()
+
+        class badlist(list):
+            def __len__(self):
+                gc.set_threshold(1)
+                x = [[], [], [], []]
+                return -1
+        collected = []
+
+        def record(phase, info):
+            if phase == "start":
+                collected.append(1)
+        gc.collect()
+        sys.unraisablehook = unraisable.append
+        gc.callbacks.append(record)
+        try:
+            with self.assertRaisesRegex(ValueError, "should return >= 0"):
+                JArray(JInt)(badlist([1]))
+        finally:
+            gc.callbacks.remove(record)
+            gc.set_threshold(*old_threshold)
+            sys.unraisablehook = old_hook
+        self.assertEqual(unraisable, [])
+        if not collected:
+            self.skipTest("no collection ran, so nothing was tested")
 
     def testJPArray_initExc(self):
         with self.assertRaises(TypeError):
@@ -337,6 +373,26 @@ class ArrayTestCase(common.JPypeTestCase):
         with self.assertRaises(TypeError):
             ja[1:3] = dict()
 
+    @common.unittest.skipIf(sys.version_info < (3, 12), "__buffer__ needs Python 3.12")
+    def testBufferRefused(self):
+        # An object that offers a buffer but then refuses it converts as a
+        # sequence.
+        class Refused:
+            def __buffer__(self, flags):
+                raise BufferError("refused")
+
+            def __len__(self):
+                return 3
+
+            def __getitem__(self, i):
+                return [1, 0, 1][i]
+
+        for tp in (JBoolean, JByte, JShort, JInt, JLong, JFloat, JDouble):
+            with self.subTest(tp=tp):
+                a = JArray(tp)(3)
+                a[:] = Refused()
+                self.assertEqual(list(a), list(JArray(tp)([1, 0, 1])))
+
     def testJArrayIncorrectSliceLen(self):
         a = JArray(JObject)(10)
         b = JArray(JObject)(10)
@@ -498,6 +554,130 @@ class ArrayTestCase(common.JPypeTestCase):
         self.assertIsInstance(ja, JArray(jtype))
         self.assertTrue(np.all(a.astype(dtype) == ja))
 
+    def testArrayOfShapelessBufferObjectType(self):
+        # A buffer without a shape attribute, given a non-primitive type,
+        # converts as a 1-D sequence instead of raising AttributeError.
+        import array
+        Integer = JClass("java.lang.Integer")
+        for src in (bytearray(b"\x01\x02\x03"), array.array("b", [1, 2, 3]),
+                    b"\x01\x02\x03"):
+            with self.subTest(src=type(src).__name__):
+                arr = JArray.of(src, Integer)
+                self.assertIsInstance(arr, JArray(Integer))
+                self.assertEqual(list(arr), [1, 2, 3])
+
+    def testArrayOfMultiDimMemoryviewObjectType(self):
+        # The dimensions come from the buffer; a memoryview can't be walked
+        # as a nested sequence, but its buffer can.
+        Integer = JClass("java.lang.Integer")
+        src = memoryview(bytearray(range(6))).cast("B", (2, 3))
+        arr = JArray.of(src, Integer)
+        self.assertIsInstance(arr, JArray(Integer, 2))
+        self.assertEqual([list(row) for row in arr], [[0, 1, 2], [3, 4, 5]])
+
+    def testArrayOfNonSequenceExporterObjectType(self):
+        # An exporter that is not a sequence at all.
+        import pickle
+        src = pickle.PickleBuffer(memoryview(bytearray(b"\x01\x02\x03\x04")).cast("B", (2, 2)))
+        arr = JArray.of(src, JClass("java.lang.Integer"))
+        self.assertEqual([list(row) for row in arr], [[1, 2], [3, 4]])
+
+    def testArrayOfBufferItemsBoxedAsPythonValues(self):
+        # Items read from the buffer are Python values, boxed as such.
+        self.assertEqual(type(JArray.of(bytearray(b"\x01"), JObject)[0]).__name__,
+                         "java.lang.Long")
+
+    def testArrayOfCtypesObjectType(self):
+        # ctypes exports formats memoryview can't unpack ('<i'); the array is
+        # iterated instead.
+        import ctypes
+        src = ((ctypes.c_int * 2) * 2)((1, 2), (3, 4))
+        arr = JArray.of(src, JClass("java.lang.Integer"))
+        self.assertEqual([list(row) for row in arr], [[1, 2], [3, 4]])
+
+    @common.requireNumpy
+    def testArrayOfUnpackableNonSequenceObjectType(self):
+        # A non-sequence whose format memoryview can't unpack reports why.
+        import pickle
+        src = pickle.PickleBuffer(np.arange(3, dtype=">i4"))
+        with self.assertRaisesRegex(NotImplementedError, "format"):
+            JArray.of(src, JClass("java.lang.Integer"))
+
+    @common.unittest.skipIf(sys.version_info < (3, 12), "__buffer__ needs Python 3.12")
+    def testArrayOfShapeAttributeObjectType(self):
+        # A source with a shape is converted by its shape and its items, as
+        # before, even when the buffer it exports is laid out differently.
+        class Grid:
+            shape = (2, 3)
+
+            def __init__(self):
+                self.data = bytearray(range(6))
+
+            def __len__(self):
+                return 2
+
+            def __getitem__(self, i):
+                if not 0 <= i < 2:
+                    raise IndexError(i)
+                return list(self.data[3 * i:3 * i + 3])
+
+            def __buffer__(self, flags):
+                return memoryview(self.data)
+
+        arr = JArray.of(Grid(), JClass("java.lang.Integer"))
+        self.assertEqual([list(row) for row in arr], [[0, 1, 2], [3, 4, 5]])
+
+    def testArrayOfScalarBufferObjectType(self):
+        src = memoryview(b"\x05").cast("B", ())
+        with self.assertRaisesRegex(TypeError, "0-dimensional"):
+            JArray.of(src, JClass("java.lang.Integer"))
+
+    @common.requireNumpy
+    def testArrayOfNumpyObjectTypeKeepsWidth(self):
+        # Items of a numpy array keep their numpy type, so JObject boxes them
+        # by width, in any layout or byte order.
+        for dt, boxed in (("i1", "java.lang.Byte"), ("i4", "java.lang.Integer"),
+                          (">i4", "java.lang.Integer"), ("f4", "java.lang.Float"),
+                          ("f8", "java.lang.Double")):
+            for src in (np.arange(4, dtype=dt), np.arange(4, dtype=dt).reshape(2, 2).T):
+                with self.subTest(dtype=dt, ndim=src.ndim):
+                    arr = JArray.of(src, JObject)
+                    first = arr[0] if src.ndim == 1 else arr[0][0]
+                    self.assertEqual(type(first).__name__, boxed)
+
+    @common.unittest.skipIf(sys.version_info < (3, 12), "__buffer__ needs Python 3.12")
+    def testArrayOfAfterRefusedBufferRequest(self):
+        # JArray.of asks for the most general buffer first; an exporter that
+        # refuses it must still be asked for the simpler ones.
+        import inspect
+
+        class NoIndirect:
+            def __init__(self):
+                self.data = bytearray(b"\x01\x00\x00\x00\x02\x00\x00\x00")
+
+            def __buffer__(self, flags):
+                if flags & inspect.BufferFlags.INDIRECT == inspect.BufferFlags.INDIRECT:
+                    raise BufferError("indirect buffers not supported")
+                return memoryview(self.data).cast("i")
+
+        self.assertEqual(list(JArray.of(NoIndirect())), [1, 2])
+
+    def testArrayOfReportsWhyBufferWasRefused(self):
+        m = memoryview(b"abc")
+        m.release()
+        with self.assertRaises(TypeError) as cm:
+            JArray.of(m)
+        self.assertIsInstance(cm.exception.__cause__, ValueError)
+
+    @common.unittest.skipIf(sys.version_info < (3, 12), "__buffer__ needs Python 3.12")
+    def testArrayOfInterruptedBufferRequest(self):
+        class Interrupted:
+            def __buffer__(self, flags):
+                raise KeyboardInterrupt
+
+        with self.assertRaises(KeyboardInterrupt):
+            JArray.of(Interrupted())
+
     @common.requireNumpy
     def testArrayOfBoolean(self):
         self.checkArrayOf(JBoolean, np.bool_, 0, 1)
@@ -568,6 +748,51 @@ class ArrayTestCase(common.JPypeTestCase):
         a = np.random.randint(0, 2 * 64 - 1, size=1, dtype=np.uint64)
         with self.assertRaises(TypeError):
             JArray.of(a)
+
+    @common.requireNumpy
+    def testArrayOfByteOrder(self):
+        # A format with a byte order picks the type after it, and the
+        # values are read in that order.
+        for jtype, dtype in ((JShort, "i2"), (JInt, "i4"), (JLong, "i8"),
+                             (JFloat, "f4"), (JDouble, "f8")):
+            for order in "<>":
+                with self.subTest(jtype=jtype, order=order):
+                    a = np.array([[1, -2], [300, 4]], dtype=order + dtype)
+                    ja = JArray.of(a)
+                    self.assertIsInstance(ja, JArray(jtype, 2))
+                    self.assertEqual([list(r) for r in ja], [[1, -2], [300, 4]])
+
+    def testArrayOfCtypes(self):
+        # ctypes gives its formats with a byte order ('<i').
+        import ctypes
+        for jtype, ctype in ((JByte, ctypes.c_int8), (JShort, ctypes.c_int16),
+                             (JInt, ctypes.c_int32), (JLong, ctypes.c_int64),
+                             (JFloat, ctypes.c_float), (JDouble, ctypes.c_double),
+                             (JBoolean, ctypes.c_bool)):
+            with self.subTest(jtype=jtype):
+                ja = JArray.of(((ctype * 2) * 2)((1, 0), (0, 1)))
+                self.assertIsInstance(ja, JArray(jtype, 2))
+                self.assertEqual([list(r) for r in ja], [[1, 0], [0, 1]])
+
+    def testArrayOfChar(self):
+        # A char buffer names no Java type without a dtype; the error gives
+        # the type code without its byte order.
+        import ctypes
+        with self.assertRaisesRegex(TypeError, "^'c' type code"):
+            JArray.of((ctypes.c_char * 2)(b"a", b"b"))
+
+    def testArrayOfManyFields(self):
+        # A format of more than one field names no Java type; without a
+        # dtype it is refused rather than read as one value.
+        try:
+            from _testbuffer import ndarray  # type: ignore[import-not-found]
+        except ImportError:
+            raise common.unittest.SkipTest("_testbuffer not available")
+        for fmt in ("<li", "<ii", "ii"):
+            with self.subTest(fmt=fmt):
+                buf = ndarray([(1, 2), (3, 4)], shape=[2], format=fmt)
+                with self.assertRaises(TypeError):
+                    JArray.of(buf)
 
     @common.requireInstrumentation
     def testArrayOfFaults(self):
@@ -866,3 +1091,168 @@ class ArrayFromCtypesTestCase(common.JPypeTestCase):
         import ctypes
         buf = JClass("java.nio.IntBuffer").wrap((ctypes.c_int32 * 3)(1, 2, 3))
         self.assertEqual(list(buf.array()), [1, 2, 3])
+
+
+class ArraySliceToJavaTestCase(common.JPypeTestCase):
+    """A slice of a Java array is a view in Python.  Passed to Java it
+    becomes a copy of the slice, not the whole array (#1643)."""
+
+    def setUp(self):
+        common.JPypeTestCase.setUp(self)
+        self.Arrays = JClass("java.util.Arrays")
+        self.ja = JArray(JInt)([1, 2, 3, 4, 5, 6])
+
+    def testPrimitiveSlices(self):
+        for key, expected in ((slice(1, 3), "[2, 3]"),
+                              (slice(None, None, 2), "[1, 3, 5]"),
+                              (slice(None, None, -2), "[6, 4, 2]"),
+                              (slice(4, 1), "[]")):
+            with self.subTest(slice=key):
+                self.assertEqual(self.Arrays.toString(self.ja[key]), expected)
+
+    def testObjectSlice(self):
+        ja = JArray(JString)(["a", "b", "c", "d"])
+        self.assertEqual(self.Arrays.toString(ja[1:3]), "[b, c]")
+
+    def testMultiDimensionalSlice(self):
+        ja = JArray(JInt, 2)([[1, 2], [3, 4], [5, 6]])
+        self.assertEqual(self.Arrays.deepToString(ja[1:]), "[[3, 4], [5, 6]]")
+
+    def testObjectParameter(self):
+        lst = JClass("java.util.ArrayList")()
+        lst.add(self.ja[1:3])
+        self.assertEqual(self.Arrays.toString(lst.get(0)), "[2, 3]")
+
+    def testField(self):
+        Fixture = JClass("jpype.common.Fixture")
+        Fixture.static_object_field = self.ja[1:3]
+        self.assertEqual(self.Arrays.toString(Fixture.static_object_field), "[2, 3]")
+
+    def testVarArgs(self):
+        ja = JArray(JString)(["a", "b", "c", "d"])
+        self.assertEqual(list(self.Arrays.asList(ja[1:3])), ["b", "c"])
+
+    def testClone(self):
+        self.assertEqual(list(self.ja[1:3].clone()), [2, 3])
+
+    def testJavaGetsCopy(self):
+        # Java writes to its copy; the original is unchanged.  Writes
+        # through the view itself still reach the original.
+        view = self.ja[1:3]
+        self.Arrays.fill(view, 0)
+        self.assertEqual(list(self.ja), [1, 2, 3, 4, 5, 6])
+        view[0] = 9
+        self.assertEqual(list(self.ja), [1, 9, 3, 4, 5, 6])
+
+    def testWholeArrayNotCopied(self):
+        # Only slices are copied; a full array is passed as itself.
+        self.Arrays.fill(self.ja, 7)
+        self.assertEqual(list(self.ja), [7] * 6)
+
+    def testSteppedObjectSlice(self):
+        ja = JArray(JString)(["a", "b", "c", "d"])
+        self.assertEqual(self.Arrays.toString(ja[::2]), "[a, c]")
+        self.assertEqual(self.Arrays.toString(ja[::-2]), "[d, b]")
+
+    def testSliceOfSlice(self):
+        self.assertEqual(self.Arrays.toString(self.ja[1:5][1:3]), "[3, 4]")
+        self.assertEqual(self.Arrays.toString(self.ja[::2][1:]), "[3, 5]")
+
+    def testStoredInArray(self):
+        ja2 = JArray(JInt, 2)(2)
+        ja2[0] = self.ja[1:3]
+        ja2[1] = self.ja[::3]
+        self.assertEqual(self.Arrays.deepToString(ja2), "[[2, 3], [1, 4]]")
+        built = JArray(JInt, 2)([self.ja[:2], self.ja[4:]])
+        self.assertEqual(self.Arrays.deepToString(built), "[[1, 2], [5, 6]]")
+
+    def testReturnedFromProxy(self):
+        supplier = JProxy("java.util.function.Supplier",
+                          dict={"get": lambda: self.ja[1:3]})
+        Stream = JClass("java.util.stream.Stream")
+        value = Stream.generate(supplier).findFirst().get()
+        self.assertEqual(self.Arrays.toString(value), "[2, 3]")
+
+    def testConversionReturnsSlice(self):
+        class Holder:
+            def __init__(self, array):
+                self.array = array
+
+        @jpype.JConversion(JArray(JInt), instanceof=Holder)
+        def _toInts(jcls, obj):
+            return obj.array[1:3]
+
+        self.assertEqual(self.Arrays.toString(Holder(self.ja)), "[2, 3]")
+
+    def testReceiver(self):
+        # A method called on a slice is called on the array it views, as
+        # in earlier releases; the slice is not copied for it.
+        view = self.ja[1:3]
+        self.assertEqual(view.hashCode(), self.ja.hashCode())
+        self.assertTrue(view.equals(self.ja))
+
+
+class ArrayFromObjectBufferTestCase(common.JPypeTestCase):
+    """A buffer of Python objects (numpy dtype=object) converts item by
+    item, as a list does."""
+
+    @common.requireNumpy
+    def testObjectDtype(self):
+        values = [1, 0, 1]
+        for tp in (JBoolean, JByte, JShort, JInt, JLong, JFloat, JDouble):
+            with self.subTest(tp=tp):
+                expected = list(JArray(tp)(values))
+                self.assertEqual(list(JArray(tp)(np.array(values, dtype=object))), expected)
+
+    @common.requireNumpy
+    def testSliceAssign(self):
+        a = JArray(JInt)(3)
+        a[:] = np.array([4, 5, 6], dtype=object)
+        self.assertEqual(list(a), [4, 5, 6])
+        a[0:2] = np.array([7, 8], dtype=object)
+        self.assertEqual(list(a), [7, 8, 6])
+
+    @common.requireNumpy
+    def testTwoDimensions(self):
+        a = JArray(JInt, 2)(np.array([[1, 2], [3, 4]], dtype=object))
+        self.assertEqual([list(r) for r in a], [[1, 2], [3, 4]])
+
+    @common.requireNumpy
+    def testArrayOf(self):
+        self.assertEqual(list(JArray.of(np.array([1, 2], dtype=object), JInt)), [1, 2])
+        a = JArray.of(np.array([[1, 2], [3, 4]], dtype=object), JInt)
+        self.assertEqual([list(r) for r in a], [[1, 2], [3, 4]])
+        with self.assertRaisesRegex(TypeError, "0-dimensional"):
+            JArray.of(np.array(5, dtype=object), JInt)
+
+    def testBufferFormatPrefix(self):
+        # ctypes gives a byte order prefix: '<O'.
+        import ctypes
+        self.assertEqual(list(JArray(JInt)((ctypes.py_object * 3)(1, 2, 3))), [1, 2, 3])
+
+    @common.requireNumpy
+    def testOverloadAsList(self):
+        # Every item takes part in choosing the overload, as for a list.
+        TestArray = JClass('jpype.array.TestArray')
+        self.assertEqual(TestArray.intOrDouble([1, 2.5]), "double[]")
+        self.assertEqual(TestArray.intOrDouble(np.array([1, 2.5], dtype=object)), "double[]")
+
+    @common.requireNumpy
+    def testMethodArgument(self):
+        IntBuffer = JClass('java.nio.IntBuffer')
+        self.assertEqual(IntBuffer.wrap(np.array([1, 2, 3], dtype=object)).get(1), 2)
+
+    @common.requireNumpy
+    def testItemsStillChecked(self):
+        # The items are converted as a list's are.
+        for values in ([1, 'a'], [1, 2.5], [1, None]):
+            with self.subTest(values=values):
+                with self.assertRaises(TypeError):
+                    JArray(JInt)(values)
+                with self.assertRaises(TypeError):
+                    JArray(JInt)(np.array(values, dtype=object))
+        # Rows where an item is expected, as for a list of lists.
+        with self.assertRaises(TypeError):
+            JArray(JInt)([[1, 2], [3, 4]])
+        with self.assertRaises(TypeError):
+            JArray(JInt)(np.array([[1, 2], [3, 4]], dtype=object))

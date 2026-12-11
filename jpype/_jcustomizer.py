@@ -93,7 +93,9 @@ def JImplementationFor(clsname, base=False):
     The method ``__jclass_init__(cls)`` will be called with the constructed
     class as the argument.  This call is used to set methods for all classes
     that derive from the specified class.  Use ``jclass._customize()`` to
-    alter the class methods.
+    alter the class methods.  If it raises while a class is being created,
+    that class fails permanently: the first error is raised again by every
+    later lookup of the class.
 
     Using the prototype class as a base class is used mainly to support
     classes which must be derived from a Python type by design.  Use
@@ -222,10 +224,19 @@ def _applyCustomizerPost(cls, proto):
                 _applyStickyMethods(cls, sticky)
         cls._customize('__jclass_init__', init)
 
-    # Apply a customizer to all derived classes
+    # Apply a customizer to all derived classes, in the same order a class
+    # created later gets: the hooks, then the sticky methods.
     if '__jclass_init__' in proto.__dict__:
         method = proto.__dict__['__jclass_init__']
         _applyAll(cls, method)
+    if len(sticky) > 0:
+        def stick(c):
+            # Only Java classes, like a class created later: a class defined
+            # in Python inherits the sticky method unless it defines the
+            # method itself.
+            if getattr(c, 'class_', None) is not None:
+                _applyStickyMethods(c, sticky)
+        _applyAll(cls, stick)
 
 
 class JClassHints(_jpype._JClassHints):

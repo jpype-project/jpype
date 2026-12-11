@@ -29,6 +29,7 @@ except ImportError:
     # returns (see jpype/__init__.py's `_jpype.bootstrap()` call).
     pytest = None  # type: ignore[assignment]
 import jpype
+import os
 from os import path
 import unittest  # Extensively used as common.unittest.
 
@@ -110,6 +111,26 @@ def requireAscii(func):
             raise unittest.SkipTest("Ascii root directory required")
     return f
 
+def childStartJVM():
+    """ Python source that imports jpype and starts the JVM, for a test that
+    runs a script in a child process.
+
+    When the suite runs with --jacoco, the child's JVM is measured too: it
+    runs under the same coverage agent, and writes its data again after
+    JPype's shutdown, which would otherwise go unrecorded.
+    """
+    agent = os.environ.get("JPYPE_TEST_JACOCO")
+    if not agent:
+        return "import jpype\njpype.startJVM()\n"
+    classpath = [path.abspath(path.join(path.dirname(__file__), "..", "classes"))]
+    if os.environ.get("JPYPE_TEST_CLASSPATH"):
+        classpath.insert(0, os.environ["JPYPE_TEST_CLASSPATH"])
+    return ("import jpype\n"
+            f"jpype.startJVM({agent!r}, classpath={classpath!r})\n"
+            "jpype.JClass('org.jpype.JPypeContext').getInstance()._addPost(\n"
+            "    jpype.JClass('jpype.coverage.JacocoDump')())\n")
+
+
 class UseFunc(object):
     def __init__(self, obj, func, attr):
         self.obj = obj
@@ -154,6 +175,22 @@ class JPypeTestCase(unittest.TestCase):
 
     def useEqualityFunc(self, func):
         return UseFunc(self, func, 'assertEqual')
+
+
+def systemJavaCompiler(testcase):
+    """Return the JVM's Java compiler, or skip the test if it has none.
+
+    Android has no javax.tools at all, and a JRE built without the
+    java.compiler module has the class but no compiler."""
+    import jpype
+    try:
+        ToolProvider = jpype.JClass("javax.tools.ToolProvider")
+    except TypeError:
+        testcase.skipTest("no javax.tools")
+    compiler = ToolProvider.getSystemJavaCompiler()
+    if compiler is None:
+        testcase.skipTest("no system Java compiler")
+    return compiler
 
 
 @lru_cache(1)

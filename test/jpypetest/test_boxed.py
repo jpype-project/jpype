@@ -574,12 +574,13 @@ class BoxedIdentityTestCase(common.JPypeTestCase):
         s = self.identitySet(java.lang.Long.valueOf(5), java.lang.Integer.valueOf(5))
         self.assertTrue(s.containsAll(lst))
 
-    def testExplicitCastStillChecked(self):
-        # Boxing through valueOf must not accept more than the constructors
-        # did: a float is not an Integer.
-        for cls in (java.lang.Integer, java.lang.Long, java.lang.Short, java.lang.Byte):
-            with self.assertRaises(TypeError, msg=cls):
-                JObject(1.5, cls)
+    def testExplicitCastConvertsLikePrimitive(self):
+        # An explicit cast to a boxed type converts as the cast to its
+        # primitive does, then boxes the result through valueOf.
+        for cls, prim in ((java.lang.Integer, JInt), (java.lang.Long, JLong),
+                          (java.lang.Short, JShort), (java.lang.Byte, JByte)):
+            self.assertEqual(JObject(1.5, cls), 1, cls)
+            self.assertEqual(JObject(1.5, cls), prim(1.5), cls)
         self.assertEqual(JObject(7, java.lang.Integer), 7)
         self.assertEqual(JObject(True, java.lang.Boolean), True)
 
@@ -598,3 +599,70 @@ class BoxedIdentityTestCase(common.JPypeTestCase):
         self.assertEqual(result.size(), 1)
         s = self.identitySet(java.lang.Boolean.TRUE)
         self.assertTrue(s.containsAll(result))
+
+
+class HashErrorTestCase(common.JPypeTestCase):
+
+    def testHashError(self):
+        # A Java hashCode() that throws used to be reported as a
+        # SystemError (hash returned 0 with an exception set).
+        bad = JClass("jpype.common.BadHash")()
+        with self.assertRaises(JClass("java.lang.IllegalStateException")):
+            hash(bad)
+        d = {}
+        with self.assertRaises(JClass("java.lang.IllegalStateException")):
+            d[bad] = 1
+
+    def testNullBoxedHash(self):
+        for cls in ("java.lang.Integer", "java.lang.Double", "java.lang.Boolean"):
+            self.assertEqual(hash(JObject(None, JClass(cls))), hash(None))
+
+
+class BoxedExplicitCastTestCase(common.JPypeTestCase):
+    """An explicit cast to a boxed type converts as the cast to its
+    primitive does, then boxes the result."""
+
+    def check(self, prim, boxed, values):
+        for v in values:
+            try:
+                expected = prim @ v
+            except Exception as ex:
+                with self.assertRaises(type(ex), msg=repr(v)):
+                    boxed @ v
+                with self.assertRaises(type(ex), msg=repr(v)):
+                    JObject(v, prim)
+                continue
+            for r in (boxed @ v, JObject(v, prim)):
+                self.assertIsInstance(r, boxed, msg=repr(v))
+                self.assertEqual(r, expected, msg=repr(v))
+
+    def testIntegral(self):
+        import decimal
+        import fractions
+        values = [1.5, -1.5, 1e10, float("nan"), 7, 300, JChar("A"),
+                  JByte(5), JShort(5), decimal.Decimal("2.5"),
+                  fractions.Fraction(5, 2)]
+        for prim, name in ((JByte, "Byte"), (JShort, "Short"),
+                           (JInt, "Integer"), (JLong, "Long")):
+            self.check(prim, JClass("java.lang." + name), values)
+
+    def testBoolean(self):
+        self.check(JBoolean, JClass("java.lang.Boolean"),
+                   [True, 1.5, 0.0, float("nan")])
+
+    def testProxyReturn(self):
+        # A proxy return takes explicit conversions, as for a primitive
+        # return; a boxed return type now does the same.
+        Boxed = JClass("jpype.boxed.Boxed")
+
+        @jpype.JImplements("jpype.boxed.Boxed$IntegerSource")
+        class Source:
+            def __init__(self, value):
+                self.value = value
+
+            @jpype.JOverride
+            def get(self):
+                return self.value
+
+        self.assertEqual(Boxed.callSource(Source(7)), 7)
+        self.assertEqual(Boxed.callSource(Source(1.5)), 1)

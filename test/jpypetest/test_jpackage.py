@@ -16,6 +16,7 @@
 #
 # *****************************************************************************
 import _jpype
+import sys
 import jpype
 from jpype.types import *
 from jpype import JPackage
@@ -27,6 +28,27 @@ class JPackageTestCase(common.JPypeTestCase):
     def setUp(self):
         common.JPypeTestCase.setUp(self)
         self.jl = JPackage('java.lang')
+
+    def testPackageCapsuleOwnedByModule(self):
+        # The capsule holding the Java package's global reference is owned by
+        # the module's dict alone, so it is released when the dict lets go of
+        # it.  (This checks the ownership only; packages themselves are
+        # cached for the life of the process.)
+        pkg = JPackage("java.util")
+        pkg.ArrayList
+        capsule = pkg.__dict__["_jpackage"]
+        other = object()
+        holder = {"x": other}
+        self.assertEqual(sys.getrefcount(capsule), sys.getrefcount(other))
+
+    def testPackageReferenceReleased(self):
+        # Dropping the capsule releases the package's Java object while the
+        # JVM runs; dir() looks the package up again and makes a new one.
+        pkg = JPackage("java.util.concurrent")
+        self.assertIn("ConcurrentHashMap", dir(pkg))
+        del pkg.__dict__["_jpackage"]
+        self.assertIn("ConcurrentHashMap", dir(pkg))
+        self.assertIn("_jpackage", pkg.__dict__)
 
     def testCreate(self):
         self.assertEqual(self.jl.String, JClass('java.lang.String'))
@@ -84,9 +106,7 @@ class JPackageLargeClassTestCase(common.JPypeTestCase):
         import pathlib
         import shutil
         import tempfile
-        compiler = jpype.JClass("javax.tools.ToolProvider").getSystemJavaCompiler()
-        if compiler is None:
-            self.skipTest("no system Java compiler")
+        compiler = common.systemJavaCompiler(self)
         d = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, d, True)
         pkg = pathlib.Path(d) / "src" / "bigpkg"
@@ -119,9 +139,7 @@ class JPackageKeywordNameTestCase(common.JPypeTestCase):
         import pathlib
         import shutil
         import tempfile
-        compiler = jpype.JClass("javax.tools.ToolProvider").getSystemJavaCompiler()
-        if compiler is None:
-            self.skipTest("no system Java compiler")
+        compiler = common.systemJavaCompiler(self)
         d = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, d, True)
         pkg = pathlib.Path(d) / "src" / "kwpkg"

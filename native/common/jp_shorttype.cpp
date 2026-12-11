@@ -76,10 +76,14 @@ public:
 			auto *prim = dynamic_cast<JPPrimitiveType*>( cls2);
 			switch (prim->getTypeCode())
 			{
-				case 'C':
 				case 'B':
 					match.conversion = &shortWidenConversion;
 					return match.type = JPMatch::_implicit;
+				case 'C':
+					// char to short is a narrowing (JLS 5.1.3): a cast, not
+					// a method argument.
+					match.conversion = &shortWidenConversion;
+					return match.type = JPMatch::_explicit;
 				default:
 					break;
 			}
@@ -94,7 +98,7 @@ public:
 		JPContext *context = JPContext_global;
 		PyList_Append(info.exact, (PyObject*) context->_short->getHost());
 		PyList_Append(info.implicit, (PyObject*) context->_byte->getHost());
-		PyList_Append(info.implicit, (PyObject*) context->_char->getHost());
+		PyList_Append(info.expl, (PyObject*) context->_char->getHost());
 		unboxConversion->getInfo(cls, info);
 	}
 
@@ -199,7 +203,9 @@ void JPShortType::setArrayRange(JPJavaFrame& frame, jarray a,
 	if (PyObject_CheckBuffer(sequence))
 	{
 		JPPyBuffer buffer(sequence, PyBUF_FULL_RO);
-		if (buffer.valid())
+		// A buffer of Python objects is converted item by item below, as a
+		// list is.
+		if (buffer.valid() && !isObjectFormat(buffer.getView().format))
 		{
 			Py_buffer& view = buffer.getView();
 			if (view.ndim != 1)
@@ -214,6 +220,7 @@ void JPShortType::setArrayRange(JPJavaFrame& frame, jarray a,
 			if (view.suboffsets && view.suboffsets[0] >= 0)
 				memory = *((char**) memory) + view.suboffsets[0];
 			jsize index = start;
+			checkNarrowing(view, "s");
 			jconverter conv = getConverter(view.format, (int) view.itemsize, "s");
 			for (Py_ssize_t i = 0; i < length; ++i, index += step)
 			{

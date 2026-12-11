@@ -176,7 +176,9 @@ void JPByteType::setArrayRange(JPJavaFrame& frame, jarray a,
 	if (PyObject_CheckBuffer(sequence))
 	{
 		JPPyBuffer buffer(sequence, PyBUF_FULL_RO);
-		if (buffer.valid())
+		// A buffer of Python objects is converted item by item below, as a
+		// list is.
+		if (buffer.valid() && !isObjectFormat(buffer.getView().format))
 		{
 			Py_buffer& view = buffer.getView();
 			if (view.ndim != 1)
@@ -191,6 +193,7 @@ void JPByteType::setArrayRange(JPJavaFrame& frame, jarray a,
 			if (view.suboffsets && view.suboffsets[0] >= 0)
 				memory = *((char**) memory) + view.suboffsets[0];
 			jsize index = start;
+			checkNarrowing(view, "b");
 			jconverter conv = getConverter(view.format, (int) view.itemsize, "b");
 			for (Py_ssize_t i = 0; i < length; ++i, index += step)
 			{

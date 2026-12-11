@@ -49,7 +49,7 @@ extern void PyJPPackage_initType(PyObject* module);
 extern void PyJPChar_initType(PyObject* module);
 
 static PyObject *PyJPModule_convertBuffer(JPPyBuffer& buffer, PyObject *dtype, PyObject *source);
-static PyObject *PyJPModule_convertBufferFallback(PyObject *source, PyObject *dtype);
+static PyObject *PyJPModule_convertBufferFallback(PyObject *source, PyObject *dtype, Py_buffer& view);
 
 // To ensure no leaks (requires C++ linkage)
 
@@ -82,6 +82,7 @@ PyObject* _JException = nullptr;
 PyObject* _JDeprecationWarning = nullptr;
 PyObject* _JClassPre = nullptr;
 PyObject* _JClassPost = nullptr;
+PyObject* _JClassFailed = nullptr;
 PyObject* _JClassDoc = nullptr;
 PyObject* _JMethodDoc = nullptr;
 PyObject* _JMethodAnnotations = nullptr;
@@ -127,6 +128,9 @@ void PyJPModule_loadResources(PyObject* module)
 		_JClassPost = PyObject_GetAttrString(module, "_jclassPost");
 		JP_PY_CHECK();
 		Py_INCREF(_JClassPost);
+		_JClassFailed = PyObject_GetAttrString(module, "_jclassFailed");
+		JP_PY_CHECK();
+		Py_INCREF(_JClassFailed);
 		JP_PY_CHECK();
 		_JClassDoc = PyObject_GetAttrString(module, "_jclassDoc");
 		JP_PY_CHECK();
@@ -594,39 +598,52 @@ static PyObject *PyJPModule_arrayFromBuffer(PyObject *module, PyObject *args, Py
 	}
 
 	// NUMPy does a series of probes looking for the best supported format,
-	// we will do the same.
+	// we will do the same.  A refused request raises an error (BufferError,
+	// or ValueError from numpy), which must be cleared before the next
+	// request; an interrupt is not a refusal and goes straight back.
+	JPPyObject refusal;
+	for (int flags : {PyBUF_FULL_RO, PyBUF_RECORDS_RO, PyBUF_ND | PyBUF_FORMAT})
 	{
-		JPPyBuffer	buffer(source, PyBUF_FULL_RO);
+		JPPyBuffer	buffer(source, flags);
 		if (buffer.valid())
 			return PyJPModule_convertBuffer(buffer, dtype, source);
+		if (!PyErr_ExceptionMatches(PyExc_Exception))
+			return nullptr;
+		PyObject *type, *value, *traceback;
+		PyErr_Fetch(&type, &value, &traceback);
+		PyErr_NormalizeException(&type, &value, &traceback);
+		if (traceback != nullptr && value != nullptr)
+			PyException_SetTraceback(value, traceback);
+		Py_XDECREF(type);
+		Py_XDECREF(traceback);
+		refusal = JPPyObject::accept(value);
 	}
-	{
-		JPPyBuffer	buffer(source, PyBUF_RECORDS_RO);
-		if (buffer.valid())
-			return PyJPModule_convertBuffer(buffer, dtype, source);
-	}
-	{
-		JPPyBuffer	buffer(source, PyBUF_ND | PyBUF_FORMAT);
-		if (buffer.valid())
-			return PyJPModule_convertBuffer(buffer, dtype, source);
-	}
+
+	// Report the last refusal as the cause.
 	PyErr_Format(PyExc_TypeError, "buffer protocol for '%s' not supported", Py_TYPE(source)->tp_name);
+	if (!refusal.isNull())
+	{
+		PyObject *type, *value, *traceback;
+		PyErr_Fetch(&type, &value, &traceback);
+		PyErr_NormalizeException(&type, &value, &traceback);
+		PyException_SetCause(value, refusal.keep());  // steals
+		PyErr_Restore(type, value, traceback);
+	}
 	return nullptr;
 	JP_PY_CATCH(nullptr);
 }
 
 PyObject *PyJPModule_collect(PyObject* module, PyObject *obj)
 {
-	// This is a gc.callbacks entry, invoked by Python's own cyclic GC
-	// whenever it happens to run - which can be in the middle of unwinding
-	// from an unrelated pending exception (GC isn't aware of, or triggered
-	// by, our own exception-handling code; enough temporary objects
-	// created/destroyed during unwind can cross its allocation threshold).
-	// The RSS-based bookkeeping in onStart/onEnd (including the JNI call to
-	// System.gc() onEnd may make) is a heuristic, not safety-critical - it's
-	// not worth the risk of touching Java/global state while some unrelated
-	// exception is already in flight on this thread, so just skip this
-	// invocation entirely rather than try to save/restore around it.
+	// This is a gc.callbacks entry.  CPython never starts a collection
+	// with an exception set and asserts that none is set when it calls the
+	// callbacks, but PyErr_CheckSignals() runs a scheduled collection since
+	// Python 3.12, so a caller that wrongly calls it with an error set can
+	// get here with one.  A debug build of CPython aborts on that assert;
+	// a release build reports a SystemError for this callback and clears
+	// the error, so it is lost whatever this does.
+	// Skip the bookkeeping rather than call Java with it pending; onEnd()
+	// ignores a "stop" without a "start".
 	if (PyErr_Occurred())
 		Py_RETURN_NONE;
 	JPContext* context = JPContext_global;
@@ -948,7 +965,7 @@ static PyObject *PyJPModule_convertBuffer(JPPyBuffer& buffer, PyObject *dtype, P
 	// or we need to figure it out from the buffer.
 	JPClass *cls = nullptr;
 
-	if (view.suboffsets != nullptr && view.suboffsets[view.ndim - 1] > 0)
+	if (view.ndim > 0 && view.suboffsets != nullptr && view.suboffsets[view.ndim - 1] > 0)
 	{
 		PyErr_Format(PyExc_TypeError, "last dimension is not contiguous");
 		return nullptr;
@@ -959,6 +976,13 @@ static PyObject *PyJPModule_convertBuffer(JPPyBuffer& buffer, PyObject *dtype, P
 	const char *format = view.format;
 	if (format == nullptr)
 		format = "B";
+	// The byte order (ctypes gives '<i', a big-endian numpy array '>i') is
+	// handled by the converter; the type is the code after it.
+	if (memchr("@=<>!", format[0], 5) != nullptr)
+		format++;
+	// Only a single type code names a Java type ('<li' is two fields).
+	bool single = strlen(format) == 1;
+	const char *code = format;
 	// Standard size for 'l' is 4 in docs, but numpy uses format 'l' for long long
 	if (itemsize == 8 && format[0] == 'l')
 		format = "q";
@@ -971,11 +995,15 @@ static PyObject *PyJPModule_convertBuffer(JPPyBuffer& buffer, PyObject *dtype, P
 		if (cls == nullptr  || !cls->isPrimitive())
 		{
 			// Not a primitive type - use fallback path for element-by-element conversion
-			return PyJPModule_convertBufferFallback(source, dtype);
+			return PyJPModule_convertBufferFallback(source, dtype, view);
 		}
+		// A buffer of Python objects is converted item by item, as a list is.
+		// A 0-d buffer is reported below.
+		if (isObjectFormat(view.format) && view.ndim >= 1)
+			return PyJPModule_convertBufferFallback(source, dtype, view);
 	} else
 	{
-		switch (format[0])
+		switch (single ? format[0] : 0)
 		{
 			case '?': cls = context->_boolean;
 			case 'c': break;
@@ -1005,7 +1033,7 @@ static PyObject *PyJPModule_convertBuffer(JPPyBuffer& buffer, PyObject *dtype, P
 		if (cls == nullptr)
 		{
 			// Unrecognized buffer format - use fallback path
-			PyErr_Format(PyExc_TypeError, "'%s' type code not supported without dtype specified", format);
+			PyErr_Format(PyExc_TypeError, "'%s' type code not supported without dtype specified", code);
 			return nullptr;
 		}
 	}
@@ -1061,7 +1089,7 @@ static PyObject *PyJPModule_convertBuffer(JPPyBuffer& buffer, PyObject *dtype, P
 	return pcls->newMultiArray(frame, buffer, subs, base, (jobject) jdims);
 }
 
-static PyObject *PyJPModule_convertBufferFallback(PyObject *source, PyObject *dtype)
+static PyObject *PyJPModule_convertBufferFallback(PyObject *source, PyObject *dtype, Py_buffer& view)
 {
 	JP_PY_TRY("PyJPModule_convertBufferFallback");
 
@@ -1070,17 +1098,42 @@ static PyObject *PyJPModule_convertBufferFallback(PyObject *source, PyObject *dt
 	// This is slower but handles all cases that the regular Python
 	// conversion path supports (like strings, objects, etc.)
 
-	// Get the shape to determine dimensions
-	JPPyObject shape_obj = JPPyObject::call(PyObject_GetAttrString(source, "shape"));
-	Py_ssize_t ndim = 1;
-	if (!shape_obj.isNull() && PyTuple_Check(shape_obj.get()))
+	// A source with a shape attribute (numpy and look-alikes) is converted
+	// by that shape, with items from iterating it, which keeps the item
+	// types it gives (a numpy int32 boxes as Integer).  Anything else, and a
+	// memoryview (which can't be iterated in more than one dimension), takes
+	// its dimensions and items from the buffer already held.
+	Py_ssize_t ndim = view.ndim;
+	JPPyObject items = JPPyObject::use(source);
+	JPPyObject shape;
+	if (!PyMemoryView_Check(source))
 	{
-		ndim = PyTuple_Size(shape_obj.get());
+		PyObject *attr = PyObject_GetAttrString(source, "shape");
+		if (attr == nullptr)
+		{
+			if (!PyErr_ExceptionMatches(PyExc_AttributeError))
+				return nullptr;
+			PyErr_Clear();
+		}
+		shape = JPPyObject::accept(attr);
 	}
-	else
+	if (!shape.isNull())
 	{
-		// If no shape attribute, assume 1D
-		PyErr_Clear();
+		ndim = PyTuple_Check(shape.get()) ? PyTuple_Size(shape.get()) : 1;
+	} else if (view.ndim < 1)
+	{
+		PyErr_SetString(PyExc_TypeError, "0-dimensional buffers cannot be converted to a Java array");
+		return nullptr;
+	} else
+	{
+		JPPyObject mv = JPPyObject::call(PyMemoryView_FromBuffer(&view));
+		PyObject *list = PyObject_CallMethod(mv.get(), "tolist", nullptr);
+		if (list != nullptr)
+			items = JPPyObject::call(list);
+		else if (PySequence_Check(source) && PyErr_ExceptionMatches(PyExc_NotImplementedError))
+			PyErr_Clear();  // a format memoryview can't unpack: iterate the sequence
+		else
+			return nullptr;
 	}
 
 	// Import jpype module to get JArray
@@ -1102,7 +1155,7 @@ static PyObject *PyJPModule_convertBufferFallback(PyObject *source, PyObject *dt
 		return nullptr;
 
 	// Now construct the array with the source data
-	JPPyObject constructor_args = JPPyObject::call(Py_BuildValue("(O)", source));
+	JPPyObject constructor_args = JPPyObject::call(Py_BuildValue("(O)", items.get()));
 	if (constructor_args.isNull())
 		return nullptr;
 
