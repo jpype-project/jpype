@@ -574,12 +574,13 @@ class BoxedIdentityTestCase(common.JPypeTestCase):
         s = self.identitySet(java.lang.Long.valueOf(5), java.lang.Integer.valueOf(5))
         self.assertTrue(s.containsAll(lst))
 
-    def testExplicitCastStillChecked(self):
-        # Boxing through valueOf must not accept more than the constructors
-        # did: a float is not an Integer.
-        for cls in (java.lang.Integer, java.lang.Long, java.lang.Short, java.lang.Byte):
-            with self.assertRaises(TypeError, msg=cls):
-                JObject(1.5, cls)
+    def testExplicitCastConvertsLikePrimitive(self):
+        # An explicit cast to a boxed type converts as the cast to its
+        # primitive does, then boxes the result through valueOf.
+        for cls, prim in ((java.lang.Integer, JInt), (java.lang.Long, JLong),
+                          (java.lang.Short, JShort), (java.lang.Byte, JByte)):
+            self.assertEqual(JObject(1.5, cls), 1, cls)
+            self.assertEqual(JObject(1.5, cls), prim(1.5), cls)
         self.assertEqual(JObject(7, java.lang.Integer), 7)
         self.assertEqual(JObject(True, java.lang.Boolean), True)
 
