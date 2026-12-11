@@ -359,7 +359,10 @@ public:
 		JP_TRACE_IN("JPTypeConversion::matches");
 		if (readsObject_ && !attributesFromType(match.object))
 			match.contentDependent = true;
-		if (!PyObject_IsInstance(match.object, type_.get()))
+		int ok = PyObject_IsInstance(match.object, type_.get());
+		if (ok < 0)
+			JP_RAISE_PYTHON();
+		if (!ok)
 			return JPMatch::_none;
 		match.closure = cls;
 		match.conversion = this;
@@ -391,7 +394,8 @@ public:
 	: JPPythonConversion(method), exact_(exact)
 	{
 		type_ = JPPyObject::use(type);
-		readsObject_ = instanceCheckReadsObject(type);
+		// exact= compares the type alone, which never reads the object.
+		readsObject_ = !exact && instanceCheckReadsObject(type);
 	}
 
 	~JPTypeConversion() override
@@ -402,8 +406,19 @@ public:
 		JP_TRACE_IN("JPTypeConversion::matches");
 		if (readsObject_ && !attributesFromType(match.object))
 			match.contentDependent = true;
-		if ((exact_ && ((PyObject*) Py_TYPE(match.object)) == type_.get())
-				|| PyObject_IsInstance(match.object, type_.get()))
+		int ok;
+		if (exact_)
+		{
+			// Only the type itself, not subclasses or anything isinstance()
+			// would accept.
+			ok = ((PyObject*) Py_TYPE(match.object)) == type_.get();
+		} else
+		{
+			ok = PyObject_IsInstance(match.object, type_.get());
+			if (ok < 0)
+				JP_RAISE_PYTHON();
+		}
+		if (ok)
 		{
 			match.closure = cls;
 			match.conversion = this;
