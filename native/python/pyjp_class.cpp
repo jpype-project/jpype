@@ -1454,7 +1454,20 @@ typedef struct
 	PyObject_HEAD
 	getter get;
 	setter set;
+	// The type the descriptor is installed on (borrowed: that type's dict
+	// owns the descriptor).  The getter and setter read that type's fields,
+	// so any other object must be refused.
+	PyTypeObject *owner;
 } PyJPUnboundSafeGetSet;
+
+static bool PyJPUnboundSafeGetSet_check(PyJPUnboundSafeGetSet *descr, PyObject *obj)
+{
+	if (PyObject_TypeCheck(obj, descr->owner))
+		return true;
+	PyErr_Format(PyExc_TypeError, "descriptor '__doc__' for '%s' objects doesn't apply to a '%s' object",
+			descr->owner->tp_name, Py_TYPE(obj)->tp_name);
+	return false;
+}
 
 static PyObject *PyJPUnboundSafeGetSet_descrGet(PyObject *self, PyObject *obj, PyObject *type)
 {
@@ -1471,6 +1484,8 @@ static PyObject *PyJPUnboundSafeGetSet_descrGet(PyObject *self, PyObject *obj, P
 	// instance of itself, so return None instead.
 	if (obj == nullptr || obj == Py_None)
 		Py_RETURN_NONE;
+	if (!PyJPUnboundSafeGetSet_check(descr, obj))
+		return nullptr;
 	return descr->get(obj, nullptr);
 }
 
@@ -1482,6 +1497,8 @@ static int PyJPUnboundSafeGetSet_descrSet(PyObject *self, PyObject *obj, PyObjec
 		PyErr_SetString(PyExc_AttributeError, "can't set attribute");
 		return -1;
 	}
+	if (!PyJPUnboundSafeGetSet_check(descr, obj))
+		return -1;
 	return descr->set(obj, value, nullptr);
 }
 
@@ -1513,7 +1530,7 @@ static PyTypeObject *PyJPUnboundSafeGetSet_Type = nullptr;
  * which CPython's type.__doc__ heap-type fallback can otherwise reach
  * unbound (see #1213).
  */
-PyObject* PyJP_NewUnboundSafeGetSet(getter get, setter set)
+PyObject* PyJP_NewUnboundSafeGetSet(PyTypeObject *owner, getter get, setter set)
 {
 	if (PyJPUnboundSafeGetSet_Type == nullptr)
 	{
@@ -1525,6 +1542,7 @@ PyObject* PyJP_NewUnboundSafeGetSet(getter get, setter set)
 	JP_PY_CHECK();
 	descr->get = get;
 	descr->set = set;
+	descr->owner = owner;
 	return (PyObject*) descr;
 }
 
@@ -1568,7 +1586,7 @@ void PyJPClass_initType(PyObject* module)
 	PyJPClass_Type = (PyTypeObject*) PyType_FromSpecWithBases(&classSpec, bases.get());
 	JP_PY_CHECK();
 
-	PyObject *doc = PyJP_NewUnboundSafeGetSet((getter) PyJPClass_getDoc, (setter) PyJPClass_setDoc);
+	PyObject *doc = PyJP_NewUnboundSafeGetSet(PyJPClass_Type, (getter) PyJPClass_getDoc, (setter) PyJPClass_setDoc);
 	JP_PY_CHECK();
 	PyDict_SetItemString(PyJPClass_Type->tp_dict, "__doc__", doc);
 	Py_DECREF(doc);

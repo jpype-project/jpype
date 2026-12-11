@@ -447,7 +447,7 @@ void PyJPMethod_initType(PyObject* module)
 	PyFunction_Type.tp_flags = flags;
 	JP_PY_CHECK();
 
-	PyObject *doc = PyJP_NewUnboundSafeGetSet((getter) PyJPMethod_getDoc, (setter) PyJPMethod_setDoc);
+	PyObject *doc = PyJP_NewUnboundSafeGetSet(PyJPMethod_Type, (getter) PyJPMethod_getDoc, (setter) PyJPMethod_setDoc);
 	JP_PY_CHECK();
 	PyDict_SetItemString(PyJPMethod_Type->tp_dict, "__doc__", doc);
 	Py_DECREF(doc);
