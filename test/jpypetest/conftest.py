@@ -89,8 +89,10 @@ def jvm_session(request):
         assert lib_dir.exists()
         jar = (lib_dir / "org.jacoco.agent-0.8.5-runtime.jar").absolute()
         assert jar.exists()
+        # JPypeClassLoader defines some classes (Reflector0) from bytes with no
+        # code source location, which JaCoCo skips unless told otherwise.
         args.append(
-            f"-javaagent:{jar}=destfile=build/coverage/jacoco.exec,includes=org.jpype.*")
+            f"-javaagent:{jar}=destfile=build/coverage/jacoco.exec,includes=org.jpype.*,inclnolocationclasses=true")
         warnings.warn("using JaCoCo")
 
     jpype.addClassPath(root / "../../lib/*")  # jars downloaded by ivy to root lib directory.
@@ -100,3 +102,8 @@ def jvm_session(request):
     _jpype.enableStacktraces(True)
     jpype.startJVM(jvm_path, *args,
                    convertStrings=convertStrings)
+    if jacoco:
+        # Write the coverage data again after JPype's shutdown, which runs
+        # concurrently with the agent's own exit hook.
+        jpype.JClass("org.jpype.JPypeContext").getInstance()._addPost(
+            jpype.JClass("jpype.coverage.JacocoDump")())

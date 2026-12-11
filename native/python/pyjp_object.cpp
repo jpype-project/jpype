@@ -251,7 +251,7 @@ static Py_hash_t PyJPObject_hash(PyObject *obj)
 	// must be mapped to -2, as CPython does for its own objects.
 	Py_hash_t h = frame.hashCode(o);
 	return h == -1 ? -2 : h;
-	JP_PY_CATCH(0);
+	JP_PY_CATCH(-1);  // -1 is the hash error value
 }
 
 static PyObject *PyJPObject_repr(PyObject *self)
@@ -271,6 +271,38 @@ static PyMethodDef objectMethods[] = {
     {0}
 };
 
+// Python allows __class__ to be assigned between types with the same
+// layout, but a Java-backed object's type must match its Java object: an
+// int[] relabelled as long[] lets Java write past the end of the array.
+// This descriptor comes before object's in every Java type's MRO, so it
+// also covers object.__setattr__(obj, "__class__", ...).  Calling object's
+// own descriptor directly (object.__dict__["__class__"].__set__) still
+// bypasses it; closing that needs the Java class to be read from the Java
+// value rather than the Python type.
+static PyObject *PyJPObject_getClass(PyObject *self, void *closure)
+{
+	PyObject *type = (PyObject*) Py_TYPE(self);
+	Py_INCREF(type);
+	return type;
+}
+
+static int PyJPObject_setClass(PyObject *self, PyObject *value, void *closure)
+{
+	if (value == nullptr)
+	{
+		PyErr_SetString(PyExc_TypeError, "can't delete __class__ attribute");
+		return -1;
+	}
+	PyErr_Format(PyExc_TypeError, "__class__ of a Java object '%s' can't be changed",
+			Py_TYPE(self)->tp_name);
+	return -1;
+}
+
+static PyGetSetDef objectGetSets[] = {
+	{"__class__", (getter) PyJPObject_getClass, (setter) PyJPObject_setClass, nullptr},
+	{nullptr}
+};
+
 static PyType_Slot objectSlots[] = {
 	{Py_tp_finalize,    (void*) &PyJPValue_finalize},
 	{Py_tp_new,      (void*) &PyJPObject_new},
@@ -282,6 +314,7 @@ static PyType_Slot objectSlots[] = {
 	{Py_tp_richcompare, (void*) &PyJPObject_compare},
 	{Py_tp_hash,     (void*) &PyJPObject_hash},
 	{Py_tp_methods,  (void*) objectMethods},
+	{Py_tp_getset,   (void*) objectGetSets},
 	{0}
 };
 
@@ -459,8 +492,18 @@ void PyJPException_normalize(JPJavaFrame frame, JPPyObject exc, jthrowable th, j
 {
 	JP_TRACE_IN("PyJPException_normalize");
 	JPContext *context = PyJPModule_getContext();
+	// Java allows causes to form a cycle (a caused by b caused by a), so
+	// stop at an exception already in the chain rather than loop forever.
+	// The depth limit also stops a getCause() that makes a new exception
+	// on every call, and keeps the check below cheap.
+	const size_t maxDepth = 1000;
+	std::vector<jthrowable> seen;
+	if (enclosing != nullptr)
+		seen.push_back(enclosing);
 	while (th != nullptr)
 	{
+		seen.push_back(th);
+
 		// Attach the frame to first
 		JPPyObject trace = PyTrace_FromJavaException(frame, th, enclosing);
 		if (trace.get() != nullptr)
@@ -469,8 +512,13 @@ void PyJPException_normalize(JPJavaFrame frame, JPPyObject exc, jthrowable th, j
 		// Check for the next in the cause list
 		enclosing = th;
 		th = frame.getCause(th);
-		if (th == nullptr)
+		if (th == nullptr || seen.size() >= maxDepth)
 			return;
+		for (jthrowable prior : seen)
+		{
+			if (frame.IsSameObject(prior, th))
+				return;
+		}
 		jvalue v;
 		v.l = (jobject) th;
 		JPPyObject next = context->_java_lang_Object->convertToPythonObject(frame, v, false);

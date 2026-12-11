@@ -1,0 +1,3 @@
+Fixed a false "signal handlers were replaced" warning printed at exit after
+``shutdownJVM()``.  The exit hook shut the JVM down a second time; a repeated
+shutdown is now a no-op.

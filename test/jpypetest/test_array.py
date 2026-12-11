@@ -343,6 +343,34 @@ class ArrayTestCase(common.JPypeTestCase):
         with self.assertRaises(ValueError):
             a[1:3] = b[1:4]
 
+    def testTemporarySequenceItems(self):
+        # Items made on demand by __getitem__ are only owned by the call
+        # that fetched them; they must stay alive while converted (#1693).
+        # Without that, the item is freed first, and reading it fails or
+        # crashes.
+        class Index:
+            def __init__(self, v):
+                self.v = v
+
+            def __index__(self):
+                return self.v
+
+        class Seq:
+            def __len__(self):
+                return 3
+
+            def __getitem__(self, i):
+                if i >= 3:
+                    raise IndexError
+                return Index(10 + i)
+
+        for t in (JByte, JShort, JInt, JLong):
+            with self.subTest(type=t.__name__):
+                a = JArray(t)(3)
+                a[:] = Seq()
+                self.assertEqual(list(a), [10, 11, 12])
+                self.assertEqual(list(JArray(t)(Seq())), [10, 11, 12])
+
     def testJArrayConstructFromSlice(self):
         # Test that constructing a new JArray from a sliced JArray
         # correctly creates an array with the slice length, not the full array length
@@ -726,3 +754,115 @@ class ArrayTestCase(common.JPypeTestCase):
         np_array = np.array([[True, False], [False, True]])
         bool_2d = JArray(JBoolean, dims=2)(np_array)
         np.testing.assert_array_equal(np_array, bool_2d)
+
+
+class ArrayBoundsTestCase(common.JPypeTestCase):
+
+    def testSliceOf2dBuffer(self):
+        # The buffer of a slice of a 2-D array was read one slice-start too
+        # far along, giving shifted values and reading past the copy.
+        a = JArray(JInt, 2)([[1, 2], [3, 4], [5, 6], [7, 8]])
+        self.assertEqual(memoryview(a[1:]).cast("B").cast("i").tolist(),
+                         [3, 4, 5, 6, 7, 8])
+        self.assertEqual(memoryview(a[2:3]).cast("B").cast("i").tolist(),
+                         [5, 6])
+        self.assertEqual(memoryview(a[::2]).cast("B").cast("i").tolist(),
+                         [1, 2, 5, 6])
+
+    @common.requireNumpy
+    def testSliceOf2dNumpy(self):
+        a = JArray(JDouble, 2)([[1, 2], [3, 4], [5, 6]])
+        self.assertEqual(np.asarray(a[1:]).tolist(), [[3, 4], [5, 6]])
+        self.assertEqual(np.asarray(a[-1:]).tolist(), [[5, 6]])
+
+    def testIndexBeyondInt(self):
+        # A Python index that doesn't fit a Java int used to wrap around.
+        a = JArray(JInt)([10, 20, 30])
+        for i in (2**32, 2**32 + 1, -2**32, 2**31, -2**31 - 1):
+            with self.assertRaises(IndexError):
+                a[i]
+            with self.assertRaises(IndexError):
+                a[i] = 99
+        self.assertEqual(list(a), [10, 20, 30])
+        o = JArray(JObject)([1, 2])
+        with self.assertRaises(IndexError):
+            o[2**32]
+
+    def testSizeBeyondInt(self):
+        # String[2**32 + 3] used to make an array of length 3.
+        String = JClass("java.lang.String")
+        for n in (2**32 + 3, 2**31, 2**70):
+            with self.assertRaises(ValueError):
+                String[n]
+            with self.assertRaises(ValueError):
+                String[n, 2]
+        self.assertEqual(len(String[3]), 3)
+        self.assertEqual(len(String[2, 3]), 2)
+
+    def testHugeSliceStep(self):
+        # A step beyond a Java int wrapped around; 2**32 became 0 and
+        # divided by zero.
+        a = JArray(JInt)([10, 20, 30])
+        self.assertEqual(list(a[::2**32]), [10])
+        self.assertEqual(list(a[::2**32 + 1]), [10])
+        self.assertEqual(list(a[::-(2**32 + 1)]), [30])
+        self.assertEqual(list(a[::2**31]), [10])
+        self.assertEqual(list(a[::-2**31]), [30])
+        self.assertEqual(list(a[::2**63 - 1]), [10])
+        a[::2**32] = [9]
+        self.assertEqual(list(a), [9, 20, 30])
+
+    def testHugeNegativeSize(self):
+        String = JClass("java.lang.String")
+        with self.assertRaises(ValueError):
+            String[-2**32 + 3]
+
+    @common.requireNumpy
+    def testBufferShapeBeyondInt(self):
+        # A numpy dimension beyond a Java int was truncated; a broadcast
+        # array then wrote billions of elements into a short Java array.
+        with self.assertRaises(ValueError):
+            JArray.of(np.broadcast_to(np.int32(7), (2**32 + 2,)))
+        with self.assertRaises(ValueError):
+            JArray.of(np.zeros((2**32 + 1, 0), np.int32))
+
+
+class ArrayFromCtypesTestCase(common.JPypeTestCase):
+    # A ctypes array exports a buffer without strides, which means C
+    # contiguous.
+
+    def cases(self):
+        import ctypes
+        return [
+            (JBoolean, ctypes.c_bool, [True, False, True]),
+            (JByte, ctypes.c_int8, [1, -2, 3]),
+            (JShort, ctypes.c_int16, [1, -2, 3]),
+            (JInt, ctypes.c_int32, [1, -2, 3]),
+            (JLong, ctypes.c_int64, [1, -2, 3]),
+            (JFloat, ctypes.c_float, [1.5, -2.5, 3.5]),
+            (JDouble, ctypes.c_double, [1.5, -2.5, 3.5]),
+        ]
+
+    def testConstruct(self):
+        for jtype, ctype, values in self.cases():
+            with self.subTest(jtype=jtype):
+                a = JArray(jtype)((ctype * 3)(*values))
+                self.assertEqual(list(a), values)
+
+    def testSliceAssign(self):
+        for jtype, ctype, values in self.cases():
+            with self.subTest(jtype=jtype):
+                a = JArray(jtype)(5)
+                a[1:4] = (ctype * 3)(*values)
+                self.assertEqual(list(a[1:4]), values)
+
+    def testMultiDimensional(self):
+        import ctypes
+        c = ((ctypes.c_int32 * 2) * 3)((1, 2), (3, 4), (5, 6))
+        a = JArray(JInt, 2)(c)
+        self.assertEqual([list(r) for r in a], [[1, 2], [3, 4], [5, 6]])
+
+    def testCallArgument(self):
+        import ctypes
+        buf = JClass("java.nio.IntBuffer").wrap((ctypes.c_int32 * 3)(1, 2, 3))
+        self.assertEqual(list(buf.array()), [1, 2, 3])
