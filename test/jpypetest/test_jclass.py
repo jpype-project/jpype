@@ -303,6 +303,18 @@ class JClassLambdaTestCase(common.JPypeTestCase):
         self.assertEqual(f.apply("x"), "x")
         self.assertIsInstance(f, Function)
 
+    def testLambdaClassNames(self):
+        # The names the JVMs give lambda classes; D8's is only seen on Android.
+        isLambda = jpype.JClass("org.jpype.manager.TypeManager").isLambdaClassName
+        for name in ("Outer$$Lambda$17/0x0000000800c03000",   # JDK 20 and earlier
+                     "Outer$$Lambda/0x0000000800c03000",      # JDK 21 and later
+                     "Outer$$ExternalSyntheticLambda0"):      # Android (D8)
+            self.assertTrue(isLambda(name), name)
+        for name in ("Outer$$ExternalSyntheticOutline0",      # other D8 synthetics
+                     "Outer$$ExternalSyntheticBackport0",
+                     "Outer$Inner", "Outer$1"):
+            self.assertFalse(isLambda(name), name)
+
     def testRegularClassesUnaffected(self):
         # A synthetic or hidden-looking name must not matter for ordinary
         # classes, only for lambda proxies.
