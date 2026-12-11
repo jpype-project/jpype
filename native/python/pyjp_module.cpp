@@ -74,6 +74,7 @@ PyObject* _JChar = nullptr;
 PyObject* _JObject = nullptr;
 PyObject* _JInterface = nullptr;
 PyObject* _JException = nullptr;
+PyObject* _JDeprecationWarning = nullptr;
 PyObject* _JClassPre = nullptr;
 PyObject* _JClassPost = nullptr;
 PyObject* _JClassDoc = nullptr;
@@ -112,6 +113,9 @@ void PyJPModule_loadResources(PyObject* module)
 		_JException = PyObject_GetAttrString(module, "JException");
 		JP_PY_CHECK();
 		Py_INCREF(_JException);
+		_JDeprecationWarning = PyObject_GetAttrString(module, "JPypeDeprecationWarning");
+		JP_PY_CHECK();
+		Py_INCREF(_JDeprecationWarning);
 		_JClassPre = PyObject_GetAttrString(module, "_jclassPre");
 		JP_PY_CHECK();
 		Py_INCREF(_JClassPre);
@@ -754,7 +758,7 @@ static PyObject* PyJPModule_trace(PyObject *module, PyObject *args)
 // GCOVR_EXCL_STOP
 
 #ifdef JP_INSTRUMENTATION
-uint32_t _PyJPModule_fault_code = -1;
+thread_local uint32_t _PyJPModule_fault_code = -1;
 
 static PyObject* PyJPModule_fault(PyObject *module, PyObject *args)
 {
@@ -846,10 +850,11 @@ PyMODINIT_FUNC PyInit__jpype()
 	Py_INCREF(module);
 	PyJPModule = module;
 #ifdef Py_GIL_DISABLED
-    PyUnstable_Module_SetGIL(module, Py_MOD_GIL_NOT_USED);
+	// JPype is safe without the GIL (#1515), so the import leaves it off.
+	PyUnstable_Module_SetGIL(module, Py_MOD_GIL_NOT_USED);
 #endif
 // TODO: we should probably pass the version directly from a scikit-build (cmake) defined macro.
-	PyModule_AddStringConstant(module, "__version__", "1.7.2.dev0");
+	PyModule_AddStringConstant(module, "__version__", "1.8.2.dev0");
 
 	// Our module will be used for PyFrame object and it is a requirement that
 	// we have a builtins in our dictionary.
@@ -986,6 +991,14 @@ static PyObject *PyJPModule_convertBuffer(JPPyBuffer& buffer, PyObject *dtype, P
 	// the type.
 	auto *pcls = dynamic_cast<JPPrimitiveType *>( cls);
 
+	// A scalar buffer has no axis to index; the conversion below takes the
+	// last dimension as the row length.
+	if (view.ndim < 1)
+	{
+		PyErr_SetString(PyExc_TypeError, "0-dimensional buffers cannot be converted to a Java array");
+		return nullptr;
+	}
+
 	// Convert the shape
 	Py_ssize_t subs = 1;
 	Py_ssize_t base = 1;
@@ -1093,6 +1106,12 @@ void PyJPModule_installGC(PyObject* module)
 
 	// Hook up our callback
 	JPPyObject collect = JPPyObject::call(PyObject_GetAttrString(module, "_collect"));
-	PyList_Append(callbacks.get(), collect.get());
-	JP_PY_CHECK();
+	int installed = PySequence_Contains(callbacks.get(), collect.get());
+	if (installed < 0)
+		JP_PY_CHECK();
+	if (installed == 0)
+	{
+		PyList_Append(callbacks.get(), collect.get());
+		JP_PY_CHECK();
+	}
 }

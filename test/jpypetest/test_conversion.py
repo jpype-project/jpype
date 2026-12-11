@@ -15,6 +15,8 @@
 #   See NOTICE file for details.
 #
 # *****************************************************************************
+import warnings
+
 import common
 import jpype
 import _jpype
@@ -72,22 +74,23 @@ class ConversionTestCase(common.JPypeTestCase):
     def testUnbox(self):
         jf = JClass('jpype.common.Fixture')
         java = jpype.java
-        jf.static_bool_field = java.lang.Boolean(True)
-        self.assertEqual(jf.static_bool_field, True)
-        jf.static_char_field = java.lang.Character("a")
-        self.assertEqual(jf.static_char_field, "a")
-        jf.static_byte_field = java.lang.Byte(123)
-        self.assertEqual(jf.static_byte_field, 123)
-        jf.static_short_field = java.lang.Short(123)
-        self.assertEqual(jf.static_short_field, 123)
-        jf.static_int_field = java.lang.Integer(123)
-        self.assertEqual(jf.static_int_field, 123)
-        jf.static_long_field = java.lang.Long(123)
-        self.assertEqual(jf.static_long_field, 123)
-        jf.static_float_field = java.lang.Float(123)
-        self.assertEqual(jf.static_float_field, 123)
-        jf.static_double_field = java.lang.Double(123)
-        self.assertEqual(jf.static_double_field, 123)
+        with common.staticFixtureLock:
+            jf.static_bool_field = java.lang.Boolean(True)
+            self.assertEqual(jf.static_bool_field, True)
+            jf.static_char_field = java.lang.Character("a")
+            self.assertEqual(jf.static_char_field, "a")
+            jf.static_byte_field = java.lang.Byte(123)
+            self.assertEqual(jf.static_byte_field, 123)
+            jf.static_short_field = java.lang.Short(123)
+            self.assertEqual(jf.static_short_field, 123)
+            jf.static_int_field = java.lang.Integer(123)
+            self.assertEqual(jf.static_int_field, 123)
+            jf.static_long_field = java.lang.Long(123)
+            self.assertEqual(jf.static_long_field, 123)
+            jf.static_float_field = java.lang.Float(123)
+            self.assertEqual(jf.static_float_field, 123)
+            jf.static_double_field = java.lang.Double(123)
+            self.assertEqual(jf.static_double_field, 123)
 
     def testUnboxFail(self):
         java = jpype.java
@@ -175,3 +178,33 @@ class ConversionTestCase(common.JPypeTestCase):
         ja = byte_array_class(b)
         self.assertEqual(len(ja), 5)
         self.assertEqual(ja[0], 1)
+
+    @common.threadUnsafeWarnings
+    def testBytesToCharArrayDeprecated(self):
+        """Implicit bytes -> char[] warns; str and explicit decode do not"""
+        String = jpype.JClass("java.lang.String")
+        with self.assertWarnsRegex(jpype.JPypeDeprecationWarning, "char\\[\\]"):
+            self.assertEqual(str(String.copyValueOf("é".encode())), "é")
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            self.assertEqual(str(String.copyValueOf("é")), "é")
+            self.assertEqual(str(String.copyValueOf("é".encode().decode())), "é")
+
+    @common.threadUnsafe  # changes the process-wide warning filters
+    def testBytesToCharArrayWarningAsError(self):
+        String = jpype.JClass("java.lang.String")
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            with self.assertRaises(jpype.JPypeDeprecationWarning):
+                String.copyValueOf(b"abc")
+
+    @common.threadUnsafe  # changes the process-wide warning filters
+    def testBytesToCharArrayWarningShownByDefault(self):
+        """The warning survives Python's default ignore::DeprecationWarning"""
+        String = jpype.JClass("java.lang.String")
+        self.assertFalse(issubclass(jpype.JPypeDeprecationWarning, DeprecationWarning))
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.resetwarnings()
+            warnings.filterwarnings("ignore", category=DeprecationWarning)
+            String.copyValueOf(b"abc")
+        self.assertEqual([w.category for w in caught], [jpype.JPypeDeprecationWarning])

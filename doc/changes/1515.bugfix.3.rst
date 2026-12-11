@@ -1,0 +1,4 @@
+Fixed a race between registering a ``JConversion`` (or an exclusion)
+and resolving calls on other threads.  The per-class conversion list was
+appended to while other threads iterated it.  Every change now publishes
+a new immutable list, which readers use without taking a lock.

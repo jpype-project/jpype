@@ -15,6 +15,7 @@
 #   See NOTICE file for details.
 #
 # *****************************************************************************
+
 import _jpype
 
 __all__ = ['JImplementationFor', 'JConversion']
@@ -308,7 +309,8 @@ def getClassHints(name):
         name = name.__name__
     hints = _jpype._hints.get(name, None)
     if not hints:
-        hints = _jpype._hints.setdefault(name, JClassHints())
+        hints = JClassHints()
+        hints = _jpype._hints.setdefault(name, hints)
     return hints
 
 

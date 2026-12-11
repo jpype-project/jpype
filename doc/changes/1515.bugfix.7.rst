@@ -1,0 +1,4 @@
+Fixed a native crash on free-threaded Python when a Java class wrapper
+was requested for a class that could not be resolved (``nullptr``),
+for example while the JVM was shutting down. ``PyJPClass_create()``
+now raises ``RuntimeError`` instead of dereferencing the null pointer.
