@@ -17,6 +17,7 @@
 # *****************************************************************************
 from functools import lru_cache
 import importlib.util
+import sys
 
 try:
     import pytest
@@ -85,6 +86,27 @@ threadUnsafeMark = (
     if pytest is not None and importlib.util.find_spec("pytest_run_parallel") is not None
     else []
 )
+
+
+#: Whether ``warnings.catch_warnings`` keeps its state per thread: Python
+#: 3.14+ with context-aware warnings, the default of free-threaded builds.
+#: The same test as pytest-run-parallel's.
+warningsThreadSafe = bool(getattr(sys.flags, "context_aware_warnings", 0)
+                          and getattr(sys.flags, "thread_inherit_context", 0))
+
+
+def threadUnsafeWarnings(obj):
+    """Mark a test that checks a warning with unittest's ``assertWarns``.
+
+    Where all threads share the warnings state, another thread's
+    ``catch_warnings`` can catch or swallow the warning, so the assertion
+    fails at random (seen on Python 3.10 with ``--parallel-threads=4``).
+    pytest-run-parallel marks tests using ``warnings.catch_warnings`` or
+    ``pytest.warns`` by itself, but does not recognise ``assertWarns``.
+    """
+    if warningsThreadSafe:
+        return obj
+    return threadUnsafe(obj)
 
 
 #: Serializes tests that write a static field of a shared Java fixture and

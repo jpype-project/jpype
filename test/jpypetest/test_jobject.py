@@ -298,6 +298,7 @@ class JClassTestCase(common.JPypeTestCase):
         self.assertEqual(repr(jv), "<java object 'java.lang.Object'>")
         self.assertEqual(repr(jvn), "<java object 'java.lang.Object'>")
 
+    @common.threadUnsafeWarnings
     def testDeprecated(self):
         # this one should issue a warning
         jo = JClass("java.lang.Object")

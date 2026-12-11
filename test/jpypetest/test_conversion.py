@@ -179,6 +179,7 @@ class ConversionTestCase(common.JPypeTestCase):
         self.assertEqual(len(ja), 5)
         self.assertEqual(ja[0], 1)
 
+    @common.threadUnsafeWarnings
     def testBytesToCharArrayDeprecated(self):
         """Implicit bytes -> char[] warns; str and explicit decode do not"""
         String = jpype.JClass("java.lang.String")
