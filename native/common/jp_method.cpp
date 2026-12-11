@@ -207,19 +207,23 @@ void JPMethod::packArgs(JPJavaFrame &frame, JPMethodMatch &match,
 	JP_TRACE_OUT; // GCOVR_EXCL_LINE
 }
 
-jobject JPMethod::getReceiver(JPJavaFrame& frame, JPMethodMatch& match, JPPyObjectVector& arg)
+jobject JPMethod::getReceiver(JPJavaFrame& frame, JPMethodMatch& match)
 {
+	// A Java object the match found to be of the method's class (or a
+	// subclass) is used as it is.  Anything else goes through the
+	// conversion the match chose: a Python object implementing an
+	// interface, a user conversion, or a JPype primitive, which is boxed
+	// even when the match ranks it as derived (an Integer method called
+	// with a JInt).  A primitive's raw value is the number itself, not an
+	// object.  An array slice's wrapper holds the whole array; a method
+	// called on the slice runs on that array.
+	JPMatch& m = match.m_Arguments[0];
+	JPClass* cls = m.getJPClass();
 	jobject self;
-	if (PyJPValue_getJPClass(arg[0]) == nullptr)
-	{
-		// An instance method called through its class with a receiver
-		// that is not a Java object, such as a Python implementation of
-		// an interface.  The match already accepted the conversion.
-		self = match.m_Arguments[0].convert().l;
-	} else
-	{
-		self = PyJPValue_getJValue(frame, arg[0]).l;
-	}
+	if (m.type >= JPMatch::_derived && cls != nullptr && !cls->isPrimitive())
+		self = PyJPValue_getJValue(frame, m.object).l;
+	else
+		self = m.convert().l;
 	if (self != nullptr)
 		return self;
 
@@ -254,7 +258,7 @@ JPPyObject JPMethod::invoke(JPJavaFrame& frame, JPMethodMatch& match, JPPyObject
 		return retType->invokeStatic(frame, claz, m_MethodID, &v[0]);
 	} else
 	{
-		jobject c = getReceiver(frame, match, arg);
+		jobject c = getReceiver(frame, match);
 
 		jclass clazz = nullptr;
 		// Issue #880: Interface and annotation methods must always use virtual calls
@@ -294,7 +298,7 @@ JPPyObject JPMethod::invokeCallerSensitive(JPMethodMatch& match, JPPyObjectVecto
 	{
 		JP_TRACE("Call instance");
 		len--;
-		self = getReceiver(frame, match, arg);
+		self = getReceiver(frame, match);
 	}
 
 	// Convert arguments

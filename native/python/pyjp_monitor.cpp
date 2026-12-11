@@ -75,8 +75,13 @@ static int PyJPMonitor_init(PyJPMonitor *self, PyObject *args)
 static void PyJPMonitor_dealloc(PyJPMonitor *self)
 {
 	JP_PY_TRY("PyJPMonitor_dealloc");
+	PyTypeObject *type = Py_TYPE(self);
 	delete self->m_Monitor;
-	Py_TYPE(self)->tp_free(self);
+	type->tp_free(self);
+	// Instances of a heap type hold a reference to it, which a custom
+	// dealloc must release.  Every JPype type is created from a spec,
+	// so it is a heap type.
+	Py_DECREF(type);
 	JP_PY_CATCH(); // GCOVR_EXCL_LINE
 }
 
