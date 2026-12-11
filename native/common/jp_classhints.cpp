@@ -65,6 +65,21 @@ jvalue JPMatch::convert()
 	return conversion->convert(*this);
 }
 
+// The functional conversion checks the number of arguments a function
+// accepts, which depends on its code and on its defaults.
+static long functionDefaults(PyObject* func)
+{
+	if (!PyFunction_Check(func))
+		return 0;
+	JPPyObject defaults = JPPyObject::accept(PyObject_GetAttrString(func, "__defaults__"));
+	if (defaults.isNull())
+	{
+		PyErr_Clear();
+		return 0;
+	}
+	return PyTuple_Check(defaults.get()) ? 1 + (long) PyTuple_GET_SIZE(defaults.get()) : 0;
+}
+
 JPMethodMatch::JPMethodMatch(JPJavaFrame &frame, JPPyObjectVector& args, bool callInstance)
 	: m_Arguments(args.size()), m_Type(JPMatch::_none), m_IsVarIndirect(false),// m_Overload(nullptr),
 	  m_Offset(0), m_Skip(0)
@@ -91,12 +106,31 @@ JPMethodMatch::JPMethodMatch(JPJavaFrame &frame, JPPyObjectVector& args, bool ca
 			// A single pointer dereference is much faster than PyFunction_GetCode
 			// co_argcount is at a fixed offset in the code object.
 			PyObject* code = ((PyFunctionObject*)arg)->func_code;
-			m_Hash ^= (long)code; 
+			m_Hash ^= (long)code;
+			m_Hash += functionDefaults(arg);
 		}
 		else if (type == &PyMethod_Type)
 		{
 			PyObject* func = ((PyMethodObject*)arg)->im_func;
 			m_Hash ^= (long)func;
+			m_Hash += functionDefaults(func);
+		}
+		// A string or bytes of length one also converts to char.
+		else if ((PyUnicode_Check(arg) && PyUnicode_GetLength(arg) == 1)
+				|| (PyBytes_Check(arg) && PyBytes_Size(arg) == 1))
+		{
+			m_Hash ^= 0x5bd1e995;
+		}
+		// A proxy converts according to its interfaces.  A JProxy has its
+		// own, while a JImplements class shares them, but both are hashed.
+		else if (PyObject_TypeCheck(arg, PyJPProxy_Type))
+		{
+			JPProxy *proxy = ((PyJPProxy*) arg)->m_Proxy;
+			if (proxy != nullptr)
+			{
+				for (JPClass *itf : proxy->getInterfaces())
+					m_Hash = m_Hash * 31 + (long) itf;
+			}
 		}
 	}
 }
@@ -151,6 +185,46 @@ void JPNumberConversion::getInfo(JPClass *cls, JPConversionInfo &info)
 /**
  * Conversion for all user specified conversions.
  */
+// The instance check of a plain class, an abstract base class, or a typing
+// alias such as typing.Sequence is decided by the object's type.  Another
+// __instancecheck__, such as a runtime checkable typing.Protocol's, can look
+// at the object itself.
+static PyObject *getAttr(PyObject *obj, const char *name)
+{
+	if (obj == nullptr)
+		return nullptr;
+	return PyObject_GetAttrString(obj, name);
+}
+
+// An object of a built-in type without an instance dictionary gets its
+// attributes from its type, so even an instance check that reads the object
+// gives the same answer for every object of that type.
+static bool attributesFromType(PyObject *obj)
+{
+	PyTypeObject *type = Py_TYPE(obj);
+	return !(type->tp_flags & Py_TPFLAGS_HEAPTYPE) && type->tp_dictoffset == 0;
+}
+
+static bool instanceCheckReadsObject(PyObject *type)
+{
+	PyObject *meta = (PyObject*) Py_TYPE(type);
+	if (meta == (PyObject*) &PyType_Type)
+		return false;
+	JPPyObject check = JPPyObject::accept(getAttr(meta, "__instancecheck__"));
+	JPPyObject plain = JPPyObject::accept(getAttr((PyObject*) &PyType_Type, "__instancecheck__"));
+	JPPyObject abc = JPPyObject::accept(PyImport_ImportModule("abc"));
+	JPPyObject abcMeta = JPPyObject::accept(getAttr(abc.get(), "ABCMeta"));
+	JPPyObject abcCheck = JPPyObject::accept(getAttr(abcMeta.get(), "__instancecheck__"));
+	JPPyObject typing = JPPyObject::accept(PyImport_ImportModule("typing"));
+	JPPyObject alias = JPPyObject::accept(getAttr(typing.get(), "_BaseGenericAlias"));
+	JPPyObject aliasCheck = JPPyObject::accept(getAttr(alias.get(), "__instancecheck__"));
+	PyErr_Clear();
+	if (check.isNull())
+		return true;
+	PyObject *c = check.get();
+	return c != plain.get() && c != abcCheck.get() && c != aliasCheck.get();
+}
+
 class JPPythonConversion : public JPConversion
 {
 public:
@@ -208,6 +282,7 @@ public:
 	JPMatch::Type matches(JPClass *cls, JPMatch &match) override
 	{
 		JP_TRACE_IN("JPAttributeConversion::matches");
+		match.contentDependent = true;
 		JPPyObject attr = JPPyObject::accept(PyObject_GetAttrString(match.object, attribute_.c_str()));
 		if (attr.isNull())
 			return JPMatch::_none;
@@ -246,6 +321,7 @@ public:
 	explicit JPNoneConversion(PyObject *type)
 	{
 		type_ = JPPyObject::use(type);
+		readsObject_ = instanceCheckReadsObject(type);
 	}
 
 	~JPNoneConversion() override
@@ -254,6 +330,8 @@ public:
 	JPMatch::Type matches(JPClass *cls, JPMatch &match) override
 	{
 		JP_TRACE_IN("JPTypeConversion::matches");
+		if (readsObject_ && !attributesFromType(match.object))
+			match.contentDependent = true;
 		if (!PyObject_IsInstance(match.object, type_.get()))
 			return JPMatch::_none;
 		match.closure = cls;
@@ -275,6 +353,7 @@ public:
 
 private:
 	JPPyObject type_;
+	bool readsObject_;
 } ;
 
 class JPTypeConversion : public JPPythonConversion
@@ -285,6 +364,7 @@ public:
 	: JPPythonConversion(method), exact_(exact)
 	{
 		type_ = JPPyObject::use(type);
+		readsObject_ = instanceCheckReadsObject(type);
 	}
 
 	~JPTypeConversion() override
@@ -293,6 +373,8 @@ public:
 	JPMatch::Type matches(JPClass *cls, JPMatch &match) override
 	{
 		JP_TRACE_IN("JPTypeConversion::matches");
+		if (readsObject_ && !attributesFromType(match.object))
+			match.contentDependent = true;
 		if ((exact_ && ((PyObject*) Py_TYPE(match.object)) == type_.get())
 				|| PyObject_IsInstance(match.object, type_.get()))
 		{
@@ -312,6 +394,7 @@ public:
 private:
 	JPPyObject type_;
 	bool exact_;
+	bool readsObject_;
 } ;
 
 void JPClassHints::addTypeConversion(PyObject *type, PyObject *method, bool exact)
@@ -438,16 +521,6 @@ public:
 			return match.type = JPMatch::_implicit;
 		}
 
-		// Check for bytearray - derived match for byte[] (issue #598)
-		// bytearray is semantically a mutable byte array, so it should
-		// match byte[] better than char[] (which gets _implicit)
-		// Use _derived instead of _exact to avoid caching issues
-		if (PyByteArray_Check(match.object))
-		{
-			match.conversion = this;
-			return match.type = JPMatch::_derived;
-		}
-
 		return match.type = JPMatch::_none;
 		JP_TRACE_OUT;
 	}
@@ -458,7 +531,6 @@ public:
 		if (acls->getComponentType() != JPContext_global->_byte)
 			return;
 		PyList_Append(info.implicit, (PyObject*) & PyBytes_Type);
-		PyList_Append(info.implicit, (PyObject*) & PyByteArray_Type);
 	}
 
 	jvalue convert(JPMatch &match) override
@@ -467,18 +539,7 @@ public:
 		jvalue res;
 		Py_ssize_t size = 0;
 		char *buffer = nullptr;
-
-		// Handle both bytes and bytearray
-		// matches() already verified it's one of these
-		if (PyBytes_Check(match.object))
-		{
-			PyBytes_AsStringAndSize(match.object, &buffer, &size); // internal reference
-		}
-		else // PyByteArray_Check
-		{
-			size = PyByteArray_GET_SIZE(match.object);
-			buffer = PyByteArray_AS_STRING(match.object); // internal reference
-		}
+		PyBytes_AsStringAndSize(match.object, &buffer, &size); // internal reference
 
 		jbyteArray byteArray = frame.NewByteArray((jsize) size);
 		frame.SetByteArrayRegion(byteArray, 0, (jsize) size, (jbyte*) buffer);
@@ -489,6 +550,42 @@ public:
 
 class JPConversionBuffer : public JPConversion
 {
+	// True when a buffer item is stored the way Java stores an element of
+	// componentType, in one dimension: the same kind and size, signed except for one-byte
+	// items (bytes are unsigned in Python) and char (unsigned in Java).
+	static bool isExactElement(JPClass *componentType, const Py_buffer &view)
+	{
+		if (view.ndim != 1)
+			return false;
+		const char *format = view.format;
+		if (format == nullptr)
+			format = "B";
+		if (*format == '@' || *format == '=' || *format == '<' || *format == '>' || *format == '!')
+			format++;
+		if (format[0] == 0 || format[1] != 0)
+			return false;
+		char code = format[0];
+		Py_ssize_t size = view.itemsize;
+		JPContext *context = JPContext_global;
+		if (componentType == context->_boolean)
+			return code == '?' && size == 1;
+		if (componentType == context->_byte)
+			return (code == 'b' || code == 'B') && size == 1;
+		if (componentType == context->_char)
+			return code == 'H' && size == 2;
+		if (componentType == context->_short)
+			return code == 'h' && size == 2;
+		if (componentType == context->_int)
+			return (code == 'i' || code == 'l') && size == 4;
+		if (componentType == context->_long)
+			return (code == 'l' || code == 'q') && size == 8;
+		if (componentType == context->_float)
+			return code == 'f' && size == 4;
+		if (componentType == context->_double)
+			return code == 'd' && size == 8;
+		return false;
+	}
+
 public:
 
 	JPMatch::Type matches(JPClass *cls, JPMatch &match) override
@@ -499,11 +596,12 @@ public:
 		if ( !componentType->isPrimitive())
 			return match.type = JPMatch::_none;
 
-		// Issue #598: bytearray should match byte[] not char[]
-		// byteArrayConversion handles this more specifically
-		if (PyByteArray_Check(match.object) &&
-		    (componentType == JPContext_global->_char || componentType == JPContext_global->_byte))
-			return match.type = JPMatch::_none;
+		// A sequence is matched by its element format and first element.
+		// Anything else, such as a numpy scalar, has no length and never
+		// matches.  A bytearray always has format "B", so its match depends
+		// only on its type.  A subclass can change how its items are read.
+		if (PySequence_Check(match.object) && !PyByteArray_CheckExact(match.object))
+			match.contentDependent = true;
 
 		// If is isn't a buffer we can skip
 		JPPyBuffer	buffer(match.object, PyBUF_ND | PyBUF_FORMAT);
@@ -521,6 +619,15 @@ public:
 			PyErr_Clear();
 			return match.type = JPMatch::_none;
 		}
+		match.closure = cls;
+		match.conversion = bufferConversion;
+
+		// Elements stored exactly as the Java component type rank above
+		// other primitive arrays, so a numpy uint8 array or a memoryview
+		// of bytes picks byte[] over char[] or short[].
+		if (isExactElement(componentType, buffer.getView()))
+			return match.type = JPMatch::_derived;
+
 		match.type = JPMatch::_implicit;
 		if (length > 0)
 		{
@@ -530,8 +637,6 @@ public:
 			if (imatch.type < match.type)
 				match.type = imatch.type;
 		}
-		match.closure = cls;
-		match.conversion = bufferConversion;
 		return match.type;
 		JP_TRACE_OUT;
 	}
@@ -549,6 +654,15 @@ public:
 		auto *acls = (JPArrayClass *) match.closure;
 		auto length = (jsize) PySequence_Length(match.object);
 		JPClass *ccls = acls->getComponentType();
+		if (ccls == JPContext_global->_byte && PyByteArray_CheckExact(match.object))
+		{
+			// The bytes are copied as they are, in one call.
+			jbyteArray byteArray = frame.NewByteArray(length);
+			frame.SetByteArrayRegion(byteArray, 0, length,
+					(jbyte*) PyByteArray_AS_STRING(match.object));
+			res.l = frame.keep(byteArray);
+			return res;
+		}
 		jarray array = ccls->newArrayOf(frame, (jsize) length);
 		ccls->setArrayRange(frame, array, 0, length, 1, match.object);
 		res.l = frame.keep(array);
@@ -566,6 +680,8 @@ public:
 		JP_TRACE_IN("JPConversionSequence::matches");
 		if ( !PySequence_Check(match.object) || JPPyString::check(match.object))
 			return match.type = JPMatch::_none;
+		// Matched by its elements.
+		match.contentDependent = true;
 		auto *acls = dynamic_cast<JPArrayClass*>( cls);
 		JPClass *componentType = acls->getComponentType();
 		JPPySequence seq = JPPySequence::use(match.object);
