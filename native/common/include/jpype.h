@@ -123,6 +123,8 @@ using jconverter = jvalue (*)(void *) ;
  * @return a converter function to convert each member.
  */
 extern jconverter getConverter(const char* from, int itemsize, const char* to);
+// True for a buffer of Python objects (numpy dtype=object).
+extern bool isObjectFormat(const char* format);
 
 extern bool _jp_cpp_exceptions;
 
