@@ -598,3 +598,20 @@ class BoxedIdentityTestCase(common.JPypeTestCase):
         self.assertEqual(result.size(), 1)
         s = self.identitySet(java.lang.Boolean.TRUE)
         self.assertTrue(s.containsAll(result))
+
+
+class HashErrorTestCase(common.JPypeTestCase):
+
+    def testHashError(self):
+        # A Java hashCode() that throws used to be reported as a
+        # SystemError (hash returned 0 with an exception set).
+        bad = JClass("jpype.common.BadHash")()
+        with self.assertRaises(JClass("java.lang.IllegalStateException")):
+            hash(bad)
+        d = {}
+        with self.assertRaises(JClass("java.lang.IllegalStateException")):
+            d[bad] = 1
+
+    def testNullBoxedHash(self):
+        for cls in ("java.lang.Integer", "java.lang.Double", "java.lang.Boolean"):
+            self.assertEqual(hash(JObject(None, JClass(cls))), hash(None))
