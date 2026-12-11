@@ -534,6 +534,97 @@ class ArrayTestCase(common.JPypeTestCase):
         self.assertIsInstance(ja, JArray(jtype))
         self.assertTrue(np.all(a.astype(dtype) == ja))
 
+    def testArrayOfShapelessBufferObjectType(self):
+        # A buffer without a shape attribute, given a non-primitive type,
+        # converts as a 1-D sequence instead of raising AttributeError.
+        import array
+        Integer = JClass("java.lang.Integer")
+        for src in (bytearray(b"\x01\x02\x03"), array.array("b", [1, 2, 3]),
+                    b"\x01\x02\x03"):
+            with self.subTest(src=type(src).__name__):
+                arr = JArray.of(src, Integer)
+                self.assertIsInstance(arr, JArray(Integer))
+                self.assertEqual(list(arr), [1, 2, 3])
+
+    def testArrayOfMultiDimMemoryviewObjectType(self):
+        # The dimensions come from the buffer; a memoryview can't be walked
+        # as a nested sequence, but its buffer can.
+        Integer = JClass("java.lang.Integer")
+        src = memoryview(bytearray(range(6))).cast("B", (2, 3))
+        arr = JArray.of(src, Integer)
+        self.assertIsInstance(arr, JArray(Integer, 2))
+        self.assertEqual([list(row) for row in arr], [[0, 1, 2], [3, 4, 5]])
+
+    def testArrayOfNonSequenceExporterObjectType(self):
+        # An exporter that is not a sequence at all.
+        import pickle
+        src = pickle.PickleBuffer(memoryview(bytearray(b"\x01\x02\x03\x04")).cast("B", (2, 2)))
+        arr = JArray.of(src, JClass("java.lang.Integer"))
+        self.assertEqual([list(row) for row in arr], [[1, 2], [3, 4]])
+
+    def testArrayOfBufferItemsBoxedAsPythonValues(self):
+        # Items read from the buffer are Python values, boxed as such.
+        self.assertEqual(type(JArray.of(bytearray(b"\x01"), JObject)[0]).__name__,
+                         "java.lang.Long")
+
+    def testArrayOfCtypesObjectType(self):
+        # ctypes exports formats memoryview can't unpack ('<i'); the array is
+        # iterated instead.
+        import ctypes
+        src = ((ctypes.c_int * 2) * 2)((1, 2), (3, 4))
+        arr = JArray.of(src, JClass("java.lang.Integer"))
+        self.assertEqual([list(row) for row in arr], [[1, 2], [3, 4]])
+
+    @common.requireNumpy
+    def testArrayOfUnpackableNonSequenceObjectType(self):
+        # A non-sequence whose format memoryview can't unpack reports why.
+        import pickle
+        src = pickle.PickleBuffer(np.arange(3, dtype=">i4"))
+        with self.assertRaisesRegex(NotImplementedError, "format"):
+            JArray.of(src, JClass("java.lang.Integer"))
+
+    @common.unittest.skipIf(sys.version_info < (3, 12), "__buffer__ needs Python 3.12")
+    def testArrayOfShapeAttributeObjectType(self):
+        # A source with a shape is converted by its shape and its items, as
+        # before, even when the buffer it exports is laid out differently.
+        class Grid:
+            shape = (2, 3)
+
+            def __init__(self):
+                self.data = bytearray(range(6))
+
+            def __len__(self):
+                return 2
+
+            def __getitem__(self, i):
+                if not 0 <= i < 2:
+                    raise IndexError(i)
+                return list(self.data[3 * i:3 * i + 3])
+
+            def __buffer__(self, flags):
+                return memoryview(self.data)
+
+        arr = JArray.of(Grid(), JClass("java.lang.Integer"))
+        self.assertEqual([list(row) for row in arr], [[0, 1, 2], [3, 4, 5]])
+
+    def testArrayOfScalarBufferObjectType(self):
+        src = memoryview(b"\x05").cast("B", ())
+        with self.assertRaisesRegex(TypeError, "0-dimensional"):
+            JArray.of(src, JClass("java.lang.Integer"))
+
+    @common.requireNumpy
+    def testArrayOfNumpyObjectTypeKeepsWidth(self):
+        # Items of a numpy array keep their numpy type, so JObject boxes them
+        # by width, in any layout or byte order.
+        for dt, boxed in (("i1", "java.lang.Byte"), ("i4", "java.lang.Integer"),
+                          (">i4", "java.lang.Integer"), ("f4", "java.lang.Float"),
+                          ("f8", "java.lang.Double")):
+            for src in (np.arange(4, dtype=dt), np.arange(4, dtype=dt).reshape(2, 2).T):
+                with self.subTest(dtype=dt, ndim=src.ndim):
+                    arr = JArray.of(src, JObject)
+                    first = arr[0] if src.ndim == 1 else arr[0][0]
+                    self.assertEqual(type(first).__name__, boxed)
+
     @common.requireNumpy
     def testArrayOfBoolean(self):
         self.checkArrayOf(JBoolean, np.bool_, 0, 1)
