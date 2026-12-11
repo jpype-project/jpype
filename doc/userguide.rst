@@ -3283,6 +3283,11 @@ prevent the conversion from being applied. Exclusions always apply first.
 User-supplied conversions are tested after all internal conversions have been
 exhausted and are always considered to be an implicit conversion.
 
+The conversion function must return a Java object that is an instance of the
+target class or one of its subclasses, a typed null such as
+``JObject(None, cls)``, or a proxy implementing the target interface. Any
+other result raises ``TypeError``.
+
 
 .. _customization_example_converting_python_sequences_to_java_collections:
 

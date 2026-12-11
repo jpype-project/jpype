@@ -8,4 +8,8 @@ returning an object of the wrong Java type, or a proxy of the wrong type
 monitor, or calling ``__init__`` again on one (now a ``TypeError``; the
 monitor keeps its object); reading ``__javaclass__`` of a proxy after the
 JVM is shut down; and releasing one exported buffer of a Java array after
-shutdown freeing the view shared with the others. Part of #1526
+shutdown freeing the view shared with the others. Part of #1526.
+
+This changes behaviour for some existing code: a ``@JConversion`` function
+that returns a Java object of the wrong class used to be accepted, and now
+raises ``TypeError``.
