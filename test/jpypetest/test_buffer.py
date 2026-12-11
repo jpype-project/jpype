@@ -301,6 +301,84 @@ class BufferTestCase(common.JPypeTestCase):
             self.assertTrue(jpype.java.util.Arrays.equals(ja, ja2), "Order issue with %s %s" % (jtype, dtype))
 
     @common.requireNumpy
+    def testFloatNarrowingIsRangeChecked(self):
+        # A float converted to an integral array element truncates toward
+        # zero, as int() does; NaN raises ValueError and a value outside the
+        # element type's range raises OverflowError, on every path, before
+        # anything is written.
+        import math
+        values = [3.7, -3.7, -0.5, 127.9, 128.0, -128.9, -129.0, 300.0, 65504.0,
+                  2147483647.0, 2147483648.0, 1e20, 2.0**63, -2.0**63,
+                  math.inf, -math.inf, math.nan]
+        ranges = {JByte: (-128, 127), JShort: (-32768, 32767),
+                  JInt: (-2**31, 2**31 - 1), JLong: (-2**63, 2**63 - 1)}
+        for dtype in (np.float64, np.dtype(">f8"), np.float32, np.float16, np.dtype(">f2")):
+            for jtype, (lo, hi) in ranges.items():
+                for value in values:
+                    src = np.array([1.0, value, 2.0], dtype=dtype)
+                    v = float(src[1])
+                    if math.isnan(v):
+                        error = ValueError
+                    elif math.isinf(v) or not lo <= math.trunc(v) <= hi:
+                        error = OverflowError
+                    else:
+                        error = None
+                    target = JArray(jtype)([7, 7, 7])
+                    paths = (("constructor", lambda: JArray(jtype)(src)),
+                             ("of", lambda: JArray.of(src, jtype)),
+                             ("reversed", lambda: JArray(jtype)(src[::-1])[::-1]),
+                             ("slice", lambda: target.__setitem__(slice(None), src) or target))
+                    for name, make in paths:
+                        with self.subTest(dtype=str(dtype), jtype=jtype.__name__, value=v, path=name):
+                            if error is not None:
+                                with self.assertRaises(error):
+                                    make()
+                                self.assertEqual(list(target), [7, 7, 7])
+                            else:
+                                self.assertEqual(list(make()), [1, math.trunc(v), 2])
+
+    @common.requireNumpy
+    def testFloatNarrowingChecksEveryDimension(self):
+        # A bad value anywhere in a multi-dimensional or non-contiguous
+        # source is found; one sliced out of the source is not.
+        src = np.zeros((3, 4))
+        src[2, 3] = 1e20
+        for view in (src, src.T, src[:, ::-1], np.asfortranarray(src)):
+            with self.assertRaises(OverflowError):
+                JArray.of(view, JInt)
+        self.assertEqual(len(JArray.of(src[:2, :], JInt)), 2)
+        self.assertEqual(len(JArray.of(src[:, ::2], JInt)), 3)
+
+    @common.requireNumpy
+    def testFloatNarrowingToCharIsRangeChecked(self):
+        import math
+        for dtype in (np.float64, np.float32, np.float16):
+            src = np.array([65.9, 0.0, 65535.0], dtype=dtype) if dtype != np.float16 \
+                else np.array([65.9, 0.0, 65504.0], dtype=dtype)
+            self.assertEqual([ord(c) for c in JArray.of(src, JChar)],
+                             [65, 0, math.trunc(float(src[2]))])
+            for bad, error in ((-1.0, OverflowError), (65536.0, OverflowError),
+                               (math.nan, ValueError), (math.inf, OverflowError)):
+                if dtype == np.float16 and bad == 65536.0:
+                    continue  # rounds to inf, covered by the inf case
+                with self.subTest(dtype=dtype.__name__, value=bad):
+                    with self.assertRaises(error):
+                        JArray.of(np.array([bad], dtype=dtype), JChar)
+
+    @common.requireNumpy
+    def testByteSwappedHalfFloats(self):
+        src = np.array([1.5, -2.0, 3.0], dtype=">f2")
+        self.assertEqual(list(JArray(JDouble)(src)), [1.5, -2.0, 3.0])
+        self.assertEqual(list(JArray(JInt)(src)), [1, -2, 3])
+
+    @common.requireNumpy
+    def testIntegerNarrowingWraps(self):
+        # Integer data keeps a Java cast's wrap, so unsigned bytes reach a
+        # Java byte[] unchanged.
+        self.assertEqual(list(JArray(JByte)(np.array([200, 255], dtype=np.uint8))), [-56, -1])
+        self.assertEqual(list(JArray.of(np.array([200], dtype=np.uint8), JByte)), [-56])
+
+    @common.requireNumpy
     def testOrder(self):
         for i in (jpype.JBoolean, jpype.JByte, jpype.JShort, jpype.JInt, jpype.JLong, jpype.JFloat, jpype.JDouble):
             for j in (np.int8, np.int16, np.int32, np.int64, np.uint8, np.uint16, np.uint32, np.uint64, np.float32, np.float64):
