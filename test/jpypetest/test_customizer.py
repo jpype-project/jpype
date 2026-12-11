@@ -21,6 +21,7 @@ from jpype.types import *
 from jpype import java
 import common
 import gc
+import pathlib
 import subrun
 import unittest
 try:
@@ -470,3 +471,60 @@ class CustomizerFreshJVMTestCase(unittest.TestCase):
         ArrayDeque = jpype.JClass("java.util.ArrayDeque")
         self.assertIn(ArrayDeque, seen)
         self.assertEqual(failed, [])
+
+
+@subrun.TestCase(individual=True)
+class CustomizerFailedInitTestCase(unittest.TestCase):
+    """ A class whose customizer fails stays failed for the life of the JVM,
+    so each test runs in a new JVM (the class would otherwise show up as a
+    failed subclass in tests that walk every class).
+    """
+
+    def setUp(self):
+        root = pathlib.Path(__file__).parent.resolve()
+        jpype.addClassPath(root / "../classes")
+        jpype.startJVM()
+
+    def testFailedInitializerIsRaisedAgain(self):
+        # A class whose customizer raises is not left half-built: the first
+        # error is kept and raised again by every later lookup.
+        @jpype.JImplementationFor("jpype.customizer.FailedInit.Failing")
+        class _Failing:
+            def __jclass_init__(cls):
+                raise RuntimeError("customizer failed")
+
+        with self.assertRaisesRegex(RuntimeError, "customizer failed") as first:
+            JClass("jpype.customizer.FailedInit$Failing")
+        with self.assertRaises(RuntimeError) as second:
+            JClass("jpype.customizer.FailedInit$Failing")
+        self.assertIs(second.exception, first.exception)
+
+    def testFailedInnerInitializerFailsTheOuterClass(self):
+        # The outer class attaches its inner classes, so it fails with the
+        # same error rather than being built without one of them.
+        @jpype.JImplementationFor("jpype.customizer.FailedInit.Parent.Child")
+        class _Child:
+            def __jclass_init__(cls):
+                raise ValueError("child failed")
+
+        with self.assertRaisesRegex(ValueError, "child failed") as first:
+            JClass("jpype.customizer.FailedInit$Parent")
+        with self.assertRaises(ValueError) as second:
+            JClass("jpype.customizer.FailedInit$Parent")
+        self.assertIs(second.exception, first.exception)
+        with self.assertRaises(ValueError) as third:
+            JClass("jpype.customizer.FailedInit$Parent$Child")
+        self.assertIs(third.exception, first.exception)
+
+    def testFailedClassIsSkippedInOverloads(self):
+        # A failed class can't be converted to, so a call that matches another
+        # overload still works.
+        @jpype.JImplementationFor("jpype.customizer.FailedInit.Candidate")
+        class _Candidate:
+            def __jclass_init__(cls):
+                raise RuntimeError("candidate failed")
+
+        with self.assertRaisesRegex(RuntimeError, "candidate failed"):
+            JClass("jpype.customizer.FailedInit$Candidate")
+        User = JClass("jpype.customizer.FailedInitUser")
+        self.assertEqual(str(User.pick("x")), "object")

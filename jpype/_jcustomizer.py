@@ -93,7 +93,9 @@ def JImplementationFor(clsname, base=False):
     The method ``__jclass_init__(cls)`` will be called with the constructed
     class as the argument.  This call is used to set methods for all classes
     that derive from the specified class.  Use ``jclass._customize()`` to
-    alter the class methods.
+    alter the class methods.  If it raises while a class is being created,
+    that class fails permanently: the first error is raised again by every
+    later lookup of the class.
 
     Using the prototype class as a base class is used mainly to support
     classes which must be derived from a Python type by design.  Use

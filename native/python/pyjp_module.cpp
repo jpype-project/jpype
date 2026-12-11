@@ -82,6 +82,7 @@ PyObject* _JException = nullptr;
 PyObject* _JDeprecationWarning = nullptr;
 PyObject* _JClassPre = nullptr;
 PyObject* _JClassPost = nullptr;
+PyObject* _JClassFailed = nullptr;
 PyObject* _JClassDoc = nullptr;
 PyObject* _JMethodDoc = nullptr;
 PyObject* _JMethodAnnotations = nullptr;
@@ -127,6 +128,9 @@ void PyJPModule_loadResources(PyObject* module)
 		_JClassPost = PyObject_GetAttrString(module, "_jclassPost");
 		JP_PY_CHECK();
 		Py_INCREF(_JClassPost);
+		_JClassFailed = PyObject_GetAttrString(module, "_jclassFailed");
+		JP_PY_CHECK();
+		Py_INCREF(_JClassFailed);
 		JP_PY_CHECK();
 		_JClassDoc = PyObject_GetAttrString(module, "_jclassDoc");
 		JP_PY_CHECK();
