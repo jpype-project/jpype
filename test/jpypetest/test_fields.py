@@ -325,6 +325,75 @@ class FieldsTestCase(common.JPypeTestCase):
             del self.cls._underscore_test
         self.assertFalse(hasattr(self.cls, "_underscore_test"))
 
+    def testHotpatchDelete(self):
+        field = getattr(self.cls, ".static_int_field")
+        try:
+            delattr(self.cls, ".static_int_field")
+            self.assertNotIn("static_int_field", self.cls.__dict__)
+        finally:
+            setattr(self.cls, ".static_int_field", field)
+        self.cls.static_int_field = 6
+        self.assertEqual(self.cls.getStaticInt(), 6)
+
+    def testHotpatchReadsStoredValue(self):
+        field = getattr(self.cls, ".static_int_field")
+        self.assertIsInstance(field, _jpype._JField)
+        method = getattr(self.cls, ".getStaticObject")
+        self.assertIsInstance(method, _jpype._JMethod)
+        # Names stored on a base class are found too.
+        Object = JClass("java.lang.Object")
+        probe = object()
+        try:
+            setattr(Object, "._hotpatch_probe", probe)
+            self.assertNotIn("_hotpatch_probe", self.cls.__dict__)
+            self.assertIs(getattr(self.cls, "._hotpatch_probe"), probe)
+        finally:
+            delattr(Object, "._hotpatch_probe")
+
+    def testHotpatchAlias(self):
+        old = self.cls.static_long_field
+        try:
+            setattr(self.cls, ".alias", getattr(self.cls, ".static_long_field"))
+            self.cls.alias = 17
+            self.assertEqual(self.cls.static_long_field, 17)
+            self.assertEqual(self.cls.alias, 17)
+        finally:
+            delattr(self.cls, ".alias")
+            self.cls.static_long_field = old
+        self.assertFalse(hasattr(self.cls, "alias"))
+
+    def testHotpatchReplacesField(self):
+        # A "." name stores the value itself, even over a Java field.
+        field = getattr(self.cls, ".static_int_field")
+        try:
+            setattr(self.cls, ".static_int_field", "patched")
+            self.assertEqual(self.cls.static_int_field, "patched")
+        finally:
+            setattr(self.cls, ".static_int_field", field)
+        self.cls.static_int_field = 4
+        self.assertEqual(self.cls.getStaticInt(), 4)
+
+    def testHotpatchReplacesMethod(self):
+        method = getattr(self.cls, ".getStaticObject")
+        try:
+            setattr(self.cls, ".getStaticObject", staticmethod(lambda: "python"))
+            self.assertEqual(self.cls.getStaticObject(), "python")
+        finally:
+            setattr(self.cls, ".getStaticObject", method)
+        self.cls.static_object_field = "java"
+        self.assertEqual(self.cls.getStaticObject(), "java")
+
+    def testHotpatchBadNames(self):
+        with self.assertRaises(AttributeError):
+            getattr(self.cls, ".")
+        with self.assertRaises(AttributeError):
+            setattr(self.cls, ".", 1)
+        with self.assertRaises(AttributeError):
+            getattr(self.cls, ".not_a_member")
+        with self.assertRaisesRegex(AttributeError, "not_a_member"):
+            delattr(self.cls, ".not_a_member")
+
+
 class FieldInstanceTestCase(common.JPypeTestCase):
     # A field descriptor used directly is given any object; JNI would read
     # or write through whatever it is given.

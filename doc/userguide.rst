@@ -1586,6 +1586,18 @@ Set attribute
   returns the object, the new Python handle will not contain any of the
   attached data as this data was lost when the object was passed to Java.
 
+Hot patching
+  A name with a leading ``.`` reaches what the class stores under the name
+  without going through the Java field or method.  ``getattr(cls, ".name")``
+  returns the stored field or method object (including one inherited from a
+  base class), ``setattr(cls, ".name", value)`` stores a value under ``name``,
+  and ``delattr(cls, ".name")`` removes what the class stores under ``name``.
+  This can alias a member under a new name, such as
+  ``setattr(cls, ".alias", getattr(cls, ".field"))``, or replace a member with
+  a Python function.  The change is seen only by Python lookups on that class:
+  Java code, and Java classes that have their own member of that name, are not
+  affected.
+
 ``class_`` Attribute
   For Java classes there is a special attribute called ``class``.  This
   is a keyword in Python so `name mangling`_ applies.  This is a class instance
