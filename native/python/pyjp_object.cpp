@@ -36,6 +36,14 @@ static PyObject *PyJPObject_new(PyTypeObject *type, PyObject *pyargs, PyObject *
 		return nullptr;
 	}
 
+	// Java constructors have no keyword arguments.  As with object.__new__,
+	// leave them to an __init__ that a customizer may have added.
+	if (kwargs != nullptr && PyDict_Size(kwargs) > 0 && type->tp_init == PyBaseObject_Type.tp_init)
+	{
+		PyErr_Format(PyExc_TypeError, "%s() takes no keyword arguments", type->tp_name);
+		return nullptr;
+	}
+
 	// Create an instance (this may fail)
 	JPJavaFrame frame = JPJavaFrame::outer();
 	JPPyObjectVector args(pyargs);
