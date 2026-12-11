@@ -18,6 +18,7 @@
 #include <Python.h>
 #include <frameobject.h>
 #include <structmember.h>
+#include <limits>
 #include "jpype.h"
 #include "pyjp.h"
 #include "jp_array.h"
@@ -1157,7 +1158,14 @@ static PyObject *PyJPClass_array(PyJPClass *self, PyObject *item)
 
 	if (PyIndex_Check(item))
 	{
-		long sz = PyLong_AsLong(item);
+		Py_ssize_t sz = PyNumber_AsSsize_t(item, PyExc_ValueError);
+		if (sz == -1 && PyErr_Occurred())
+			return nullptr;
+		if (sz > (std::numeric_limits<jint>::max)() || sz < (std::numeric_limits<jint>::min)())
+		{
+			PyErr_SetString(PyExc_ValueError, "array size is too large for Java");
+			return nullptr;
+		}
 		auto *cls = dynamic_cast<JPArrayClass*>( self->m_Class->newArrayType(frame, 1));
 		JPValue v = cls->newArray(frame, sz);
 		return cls->convertToPythonObject(frame, v.getValue(), true).keep();
@@ -1185,12 +1193,20 @@ static PyObject *PyJPClass_array(PyJPClass *self, PyObject *item)
 		for (; i < dims; ++i)
 		{
 			PyObject* t = PyTuple_GetItem(item, i);
-			if (PyIndex_Check(t) && PyLong_AsLong(t) > 0)
-			{
-				defined++;
-				sz.push_back(PyLong_AsLong(t));
-			} else
+			if (!PyIndex_Check(t))
 				break;
+			Py_ssize_t n = PyNumber_AsSsize_t(t, PyExc_ValueError);
+			if (n == -1 && PyErr_Occurred())
+				return nullptr;
+			if (n > (std::numeric_limits<jint>::max)())
+			{
+				PyErr_SetString(PyExc_ValueError, "array size is too large for Java");
+				return nullptr;
+			}
+			if (n <= 0)
+				break;
+			defined++;
+			sz.push_back((int) n);
 		}
 		for (; i < dims; ++i)
 			if (PySlice_CheckFull(PyTuple_GetItem(item, i)))
