@@ -1,0 +1,1 @@
+Fixed a numpy object array (``dtype=object``) failing to convert to a Java primitive array where the same list converts, and a ctypes ``py_object`` array crashing; such arrays are now matched and converted as a list is.
