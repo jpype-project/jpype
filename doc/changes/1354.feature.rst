@@ -1,0 +1,6 @@
+A class attribute name with a leading ``.`` reaches what is stored under the
+name directly, bypassing the Java descriptor: ``getattr(cls, ".name")`` returns
+the stored field or method object (inherited ones too),
+``setattr(cls, ".name", value)`` stores a value under ``name`` and
+``delattr(cls, ".name")`` removes it.  This can alias or replace a static field
+or method for Python callers of that class; Java code does not see the change.
