@@ -535,6 +535,24 @@ static  PyObject *PyJPChar_floordiv(PyObject *first, PyObject *second)
 	JP_PY_CATCH(nullptr);  // GCOVR_EXCL_LINE
 }
 
+static  PyObject *PyJPChar_truediv(PyObject *first, PyObject *second)
+{
+	JP_PY_TRY("PyJPChar_truediv");
+	return apply(first, second, PyNumber_TrueDivide);
+	JP_PY_CATCH(nullptr);  // GCOVR_EXCL_LINE
+}
+
+static  PyObject *PyJPChar_mod(PyObject *first, PyObject *second)
+{
+	JP_PY_TRY("PyJPChar_mod");
+	// JChar is a str subclass, so for "%s" % c CPython tries this slot
+	// before str's.  Leave string formatting to str.
+	if (charOperandClass(first) == nullptr && PyUnicode_Check(first))
+		Py_RETURN_NOTIMPLEMENTED;
+	return apply(first, second, PyNumber_Remainder);
+	JP_PY_CATCH(nullptr);  // GCOVR_EXCL_LINE
+}
+
 static  PyObject *PyJPChar_divmod(PyObject *first, PyObject *second)
 {
 	JP_PY_TRY("PyJPChar_divmod");
@@ -692,7 +710,10 @@ static PyType_Slot charSlots[] = {
 	{Py_nb_positive,  (void*) PyJPChar_pos},
 	{Py_nb_invert,    (void*) PyJPChar_inv},
 	{Py_nb_floor_divide, (void*) PyJPChar_floordiv},
+	{Py_nb_true_divide, (void*) PyJPChar_truediv},
 	{Py_nb_divmod, (void*) PyJPChar_divmod},
+	// Without this slot % would fall through to str formatting.
+	{Py_nb_remainder, (void*) PyJPChar_mod},
 	{Py_tp_getattro,  (void*) PyJPValue_getattro},
 	{Py_tp_setattro,  (void*) PyJPValue_setattro},
 	{ Py_sq_length,   (void*) PyJPChar_len},

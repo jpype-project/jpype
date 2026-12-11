@@ -23,7 +23,7 @@ from . import _jcustomizer
 __all__ = ['JString']
 
 
-class JString(_jpype._JObject, internal=True):  # type: ignore[call-arg]
+class JString(_jpype._JObject, internal=True):
     """ Base class for ``java.lang.String`` objects
 
     When called as a function, this class will produce a ``java.lang.String``
@@ -31,7 +31,8 @@ class JString(_jpype._JObject, internal=True):  # type: ignore[call-arg]
     using ``isinstance(obj, JString)``.
 
     """
-    def __new__(cls, *args, **kwargs):
+    # Returns a java.lang.String instance.
+    def __new__(cls, *args, **kwargs) -> typing.Any:
         if cls != JString:
             raise TypeError("JString factory cannot be used as base class")
         cls = _jpype.JClass("java.lang.String")
