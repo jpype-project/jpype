@@ -210,7 +210,7 @@ static PyObject *PyJPMethod_getName(PyJPMethod *self, void *ctxt)
 {
 	JP_PY_TRY("PyJPMethod_getName");
 	PyJPModule_getContext();
-	return JPPyString::fromStringUTF8(self->m_Method->getName()).keep();
+	return JPPyString::fromNameUTF8(self->m_Method->getName()).keep();
 	JP_PY_CATCH(nullptr); // GCOVR_EXCL_LINE
 }
 

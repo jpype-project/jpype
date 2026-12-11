@@ -304,6 +304,21 @@ JPPyObject JPPyString::fromStringUTF8(const string& str)
 	return JPPyObject::call(PyUnicode_FromEncodedObject(bytes.get(), "UTF-8", "strict"));
 }
 
+/** Create a string for a Java name or exception message.
+ *
+ * Java names (legal in class files and in StackTraceElement) and exception
+ * messages may hold unpaired surrogates, which arrive here as 3-byte
+ * sequences that strict UTF-8 rejects.  They are decoded with surrogatepass,
+ * so one bad name cannot make a whole class unusable and converting an
+ * exception cannot fail.  Ordinary string conversion stays strict.
+ */
+JPPyObject JPPyString::fromNameUTF8(const string& str)
+{
+	auto len = static_cast<Py_ssize_t>(str.size());
+	JPPyObject bytes = JPPyObject::call(PyBytes_FromStringAndSize(str.c_str(), len));
+	return JPPyObject::call(PyUnicode_FromEncodedObject(bytes.get(), "UTF-8", "surrogatepass"));
+}
+
 string JPPyString::asStringUTF8(PyObject* pyobj)
 {
 	JP_TRACE_IN("JPPyUnicode::asStringUTF8");

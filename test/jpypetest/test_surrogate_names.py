@@ -1,0 +1,146 @@
+# *****************************************************************************
+#
+#   Licensed under the Apache License, Version 2.0 (the "License");
+#   you may not use this file except in compliance with the License.
+#   You may obtain a copy of the License at
+#
+#       http://www.apache.org/licenses/LICENSE-2.0
+#
+#   Unless required by applicable law or agreed to in writing, software
+#   distributed under the License is distributed on an "AS IS" BASIS,
+#   WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+#   See the License for the specific language governing permissions and
+#   limitations under the License.
+#
+#   See NOTICE file for details.
+#
+# *****************************************************************************
+"""Unpaired UTF-16 surrogates in Java names (legal in class files and in
+StackTraceElement) must not make a class unloadable or drop traceback frames.
+"""
+import pathlib
+import shutil
+import tempfile
+import traceback
+import unittest
+
+import jpype
+from jpype.types import *
+import common
+
+
+def _jstr(s):
+    # Built from a char[] so the lone surrogate survives the trip into Java.
+    return JClass("java.lang.String")(JArray(JChar)(list(s)))
+
+
+class SurrogateNamesTestCase(common.JPypeTestCase):
+
+    def _throwWithFrames(self, names):
+        ex = JClass("java.lang.RuntimeException")("boom")
+        STE = JClass("java.lang.StackTraceElement")
+        ex.setStackTrace(JArray(STE)(
+            [STE("Outer", n, "Outer.java", i + 1) for i, n in enumerate(names)]))
+        return ex
+
+    def _frames(self, names):
+        Supplier = JClass("java.util.function.Supplier")
+        Optional = JClass("java.util.Optional")
+        with self.assertRaises(JClass("java.lang.RuntimeException")) as cm:
+            Optional.empty().orElseThrow(
+                Supplier @ (lambda: self._throwWithFrames(names)))
+        tb = cm.exception.__cause__.__traceback__
+        return [f.name for f in traceback.extract_tb(tb)]
+
+    def testFramesBaseline(self):
+        self.assertEqual(self._frames(["a", "b", "c", "d"]),
+                         ["Outer.d", "Outer.c", "Outer.b", "Outer.a"])
+
+    def testBadFrameKeepsOthers(self):
+        bad = r"\ud83dX"
+        self.assertEqual(self._frames([_jstr("a\ud83dX"), "b", "c", "d"]),
+                         ["Outer.d", "Outer.c", "Outer.b", "Outer.a" + bad])
+        self.assertEqual(self._frames(["a", "b", _jstr("c\ud83dX"), "d"]),
+                         ["Outer.d", "Outer.c" + bad, "Outer.b", "Outer.a"])
+        self.assertEqual(self._frames(["a", "b", "c", _jstr("d\ud83dX")]),
+                         ["Outer.d" + bad, "Outer.c", "Outer.b", "Outer.a"])
+
+    def testExceptionMessageWithSurrogate(self):
+        # Converting this exception used to abort the process with
+        # "Fatal error in exception handling".
+        NFE = JClass("java.lang.NumberFormatException")
+        with self.assertRaises(NFE) as cm:
+            JClass("java.lang.Integer").parseInt(_jstr("\ud83dX"))
+        self.assertIn("\ud83dX", str(cm.exception))
+        # The message is an ordinary Java string, so converting it with
+        # str() is strict and rejects the unpaired surrogate.
+        with self.assertRaises(UnicodeDecodeError):
+            str(cm.exception.getMessage())
+        # Formatting the traceback must not fail on the message either.
+        text = "".join(traceback.format_exception(
+            type(cm.exception), cm.exception, cm.exception.__traceback__))
+        self.assertIn("NumberFormatException", text)
+
+    def surrogateClass(self, name, source):
+        """ Compile source, whose method is named m followed by a CJK
+        character, and load it with that character replaced by an unpaired
+        surrogate (legal in a class file, not in Java source). """
+        # Compile with the running JVM's own compiler, so the class file is
+        # one this JVM can load whatever javac is on PATH.
+        compiler = JClass("javax.tools.ToolProvider").getSystemJavaCompiler()
+        if compiler is None:
+            self.skipTest("no system Java compiler")
+        tmp = pathlib.Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp, True)
+        src = tmp / (name + ".java")
+        src.write_text(source, encoding="utf-8")
+        rc = compiler.run(None, None, None, JArray(JString)(
+            ["-encoding", "UTF-8", "-d", str(tmp), str(src)]))
+        self.assertEqual(rc, 0)
+        # Same length in modified UTF-8, so the class file stays valid.
+        cls = tmp / (name + ".class")
+        data = cls.read_bytes()
+        self.assertIn("中".encode(), data)
+        cls.write_bytes(data.replace("中".encode(), b"\xed\xa0\xbd"))
+        url = JClass("java.io.File")(str(tmp)).toURI().toURL()
+        loader = JClass("java.net.URLClassLoader")(JArray(JClass("java.net.URL"))([url]))
+        return JClass(name, loader=loader)
+
+    def testClassWithSurrogateMethodName(self):
+        C = self.surrogateClass("SurrogateName", (
+            "public class SurrogateName {\n"
+            "  public static int m中() { return 7; }\n"
+            "  public static int other() { return 3; }\n"
+            "}\n"))
+        # One bad member does not hide the rest of the class.
+        self.assertEqual(C.other(), 3)
+        self.assertEqual(getattr(C, "m\ud83d")(), 7)
+
+    def testSurrogateMethodOverloadError(self):
+        C = self.surrogateClass("SurrogateArgs", (
+            "public class SurrogateArgs {\n"
+            "  public static int m中(int x) { return x; }\n"
+            "}\n"))
+        # The message names the method, so it carries the surrogate; it must
+        # still be the TypeError a bad call gets, not a decoding error.
+        with self.assertRaises(TypeError) as cm:
+            getattr(C, "m\ud83d")("not an int")
+        self.assertIn("m\ud83d", str(cm.exception))
+
+    def testSetAttributeWithSurrogateName(self):
+        C = self.surrogateClass("SurrogateSet", (
+            "public class SurrogateSet {\n"
+            "  public static int m中() { return 1; }\n"
+            "}\n"))
+        # A name that is not a field used to crash formatting the error.
+        with self.assertRaises(AttributeError):
+            setattr(C, "x\ud83d", 1)
+
+    def testProxyImplementsSurrogateMethodName(self):
+        I = self.surrogateClass("SurrogateIface", (
+            "public interface SurrogateIface {\n"
+            "  int m中();\n"
+            "}\n"))
+        proxy = jpype.JProxy(I, dict={"m\ud83d": lambda: 5})
+        method = I.class_.getMethods()[0]
+        self.assertEqual(method.invoke(proxy), 5)
