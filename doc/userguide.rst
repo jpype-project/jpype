@@ -1569,7 +1569,13 @@ Get attribute
   fields will produce a function that can be applied to a Java object to
   execute that method or access the field.  Function accessors are
   non-virtual and thus they can provide access to behaviors that have been
-  hidden by a derived class.
+  hidden by a derived class.  The exceptions are abstract methods and
+  methods declared by an interface, including an interface default method
+  that a class inherits, which are always called virtually.  For those,
+  ``I.m(obj)`` and ``K.m(obj)`` run the implementation that ``obj``
+  actually uses, which is the override if ``obj``'s class overrides the
+  default method.  This has been the behaviour since 1.8.0; earlier
+  versions called the default method's own body.
 
 Set attribute
   In general, JPype only allows the setting of public non-final fields.  If you
