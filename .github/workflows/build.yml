@@ -11,6 +11,10 @@
 # - Alpine (musl) is tested on x86_64 and aarch64 with the oldest and the
 #   newest Python, in a docker container (the alpine job).
 # - We only test against LTS JDK releases.
+# - All legs use the HotSpot VM (Temurin) except the Semeru leg, which runs
+#   the OpenJ9 VM: its own JNI implementation, garbage collector and signal
+#   handling.  It is non-blocking (experimental) until the suite is known to
+#   pass on it.
 # - Fast tests are enabled on macOS to avoid long build times, especially for
 #   tests with high overhead (e.g., leak checkers).
 # - Documentation is built only on Ubuntu, since documentation generation is
@@ -195,6 +199,8 @@ jobs:
       id-token: write  # Codecov upload (OIDC)
     runs-on: ${{ matrix.os || 'ubuntu-24.04' }}
     timeout-minutes: 60
+    # An experimental leg reports its failures but does not fail the run.
+    continue-on-error: ${{ matrix.experimental || false }}
     strategy:
       fail-fast: false
       matrix:
@@ -210,6 +216,7 @@ jobs:
           - {name: linux_py314_jdk11, python: "3.14", jdk: "11"}
           - {name: linux_py313_jdk25, python: "3.13", jdk: "25"}
           - {name: linux_py315_jdk25, python: "3.15", jdk: "25"}
+          - {name: linux_py311_semeru21, python: "3.11", jdk: "21", distribution: semeru, experimental: true}
           # Windows
           - {name: windows_py38_jdk11, os: windows-2022, python: "3.8", jdk: "11"}
           - {name: windows_py311_jdk17, os: windows-2022, python: "3.11", jdk: "17"}
@@ -220,7 +227,7 @@ jobs:
           - {name: mac_py315_jdk25, os: macos-15, arch: arm64, python: "3.15", jdk: "25", fast: true}
     env:
       # Codecov flags as on Azure ($(Agent.OS)), so the flag history continues.
-      CODECOV_FLAG: ${{ matrix.os == 'windows-2022' && 'Windows_NT' || startsWith(matrix.os, 'macos') && 'Darwin' || 'Linux' }}-py${{ matrix.python }}-jdk${{ matrix.jdk }}
+      CODECOV_FLAG: ${{ matrix.os == 'windows-2022' && 'Windows_NT' || startsWith(matrix.os, 'macos') && 'Darwin' || 'Linux' }}-py${{ matrix.python }}-jdk${{ matrix.jdk }}${{ matrix.distribution && format('-{0}', matrix.distribution) || '' }}
     steps:
       - uses: actions/checkout@v6
       - uses: ./.github/actions/setup-python
@@ -229,7 +236,7 @@ jobs:
           architecture: ${{ matrix.arch || 'x64' }}
       - uses: actions/setup-java@v5
         with:
-          distribution: temurin
+          distribution: ${{ matrix.distribution || 'temurin' }}
           java-version: ${{ matrix.jdk }}
       - uses: ./.github/actions/test-jars
       - uses: actions/download-artifact@v8
