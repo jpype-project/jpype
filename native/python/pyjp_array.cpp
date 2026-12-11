@@ -60,6 +60,11 @@ static int PyJPArray_init(PyObject *self, PyObject *args, PyObject *kwargs)
 	PyObject* v;
 	if (!PyArg_ParseTuple(args, "O", &v))
 		return -1;
+	if (kwargs != nullptr && PyDict_Size(kwargs) > 0)
+	{
+		PyErr_Format(PyExc_TypeError, "%s() takes no keyword arguments", Py_TYPE(self)->tp_name);
+		return -1;
+	}
 
 	// Calling __init__ again would replace the array without releasing it.
 	if (((PyJPArray*) self)->m_Array != nullptr)
