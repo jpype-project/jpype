@@ -3,6 +3,7 @@ import decimal
 import threading
 import time
 import typing
+import warnings
 
 import _jpype
 
@@ -478,16 +479,20 @@ def connect(dsn, *, driver=None, driver_args=None,
             info.setProperty(k, v)
         connection = DM.getConnection(dsn, info)
 
-    # User supplied nothing
+    # User supplied nothing: use the kwargs, if any, as the driver properties
     elif driver_args is None:
-        connection = DM.getConnection(dsn)
+        if kwargs:
+            info = Properties()
+            for k, v in kwargs.items():
+                info.setProperty(k, v)
+            connection = DM.getConnection(dsn, info)
+        else:
+            connection = DM.getConnection(dsn)
 
-    # Otherwise use the kwargs
     else:
-        info = Properties()
-        for k, v in kwargs.items():
-            info.setProperty(k, v)
-        connection = DM.getConnection(None, info)
+        raise _UnsupportedTypeError(
+            "driver_args must be a mapping or java.util.Properties, not '%s'"
+            % type(driver_args).__name__)
 
     return Connection(connection, adapters, converters, setters, getters)
 
@@ -782,6 +787,8 @@ class Cursor(object):
         self._setters = None
         self._converters = None
         self._columnTypes = None
+        # types= given to a fetch call; they stick until the next result set
+        self._typesGiven = False
         self._code = None
         self._adapters = None
 
@@ -845,6 +852,21 @@ class Cursor(object):
         self._resultSetMeta = meta
         self._resultSetCount = meta.getColumnCount()
         self._columnTypes = None
+        self._typesGiven = False
+
+    def _useTypes(self, types):
+        # Until JPype 1.9 the types= of a fetch call stick to later fetches
+        # from the same result set.  Warn when a fetch relies on that.
+        if types is not None:
+            self._columnTypes = types
+            self._typesGiven = True
+        elif self._typesGiven:
+            self._typesGiven = False
+            warnings.warn(
+                "the types= given to an earlier fetch*() call are applied to "
+                "this fetch as well; from JPype 1.9 types= applies to that "
+                "call only, pass types= to each fetch*() call that needs them",
+                FutureWarning, stacklevel=3)
 
     def _fetchRow(self, converters):
         cx = self._connection
@@ -880,7 +902,7 @@ class Cursor(object):
                     row.append(converter(value))
                 else:
                     # find the column converter by type
-                    converter = cx._converters.get(type(value), _nop)
+                    converter = converters.get(type(value), _nop)
                     row.append(converter(value))
             return row
         except TypeError as ex:
@@ -1267,8 +1289,7 @@ class Cursor(object):
         self._check_executed()
         if not self._resultSet.next():
             return None
-        if types is not None:
-            self._columnTypes = types
+        self._useTypes(types)
         return self._fetchRow(converters)
 
     def fetchmany(self, size=None, *, types=None, converters=_default):
@@ -1295,18 +1316,19 @@ class Cursor(object):
         self._check_executed()
         if size is None:
             size = self._arraysize
-        # Set a fetch size
+        # Set a fetch size, remembering the one the user had
+        oldSize = self._resultSet.getFetchSize()
         self._resultSet.setFetchSize(size)
         rows = []
-        if types is not None:
-            self._columnTypes = types
-        for i in range(size):
-            if not self._resultSet.next():
-                break
-            row = self._fetchRow(converters)
-            rows.append(row)
-        # Restore the default fetch size
-        self._resultSet.setFetchSize(0)
+        self._useTypes(types)
+        try:
+            for i in range(size):
+                if not self._resultSet.next():
+                    break
+                row = self._fetchRow(converters)
+                rows.append(row)
+        finally:
+            self._resultSet.setFetchSize(oldSize)
         return rows
 
     def fetchall(self, *, types=None, converters=_default):
@@ -1320,8 +1342,7 @@ class Cursor(object):
         self._check_executed()
         # Set a fetch size
         rows = []
-        if types is not None:
-            self._columnTypes = types
+        self._useTypes(types)
         while self._resultSet.next():
             row = self._fetchRow(converters)
             rows.append(row)
@@ -1331,7 +1352,7 @@ class Cursor(object):
         """ (extension) Iterate through a cursor one record at a time.
         """
         self._check_executed()
-        # Set a fetch size
+        self._useTypes(None)
         while self._resultSet.next():
             yield self._fetchRow(_default)
 
@@ -1350,7 +1371,11 @@ class Cursor(object):
         An Error (or subclass) exception is raised if the previous call to
         ``.execute*()`` did not produce any result set or no call was issued yet.
         """
-        self._resultSet.close()
+        self._validate()
+        if self._statement is None:
+            raise ProgrammingError("execute() first")
+        if self._resultSet is not None:
+            self._resultSet.close()
         if self._statement.getMoreResults():  # pragma: no cover
             self._onResultSet(self._statement.getResultSet())
             return True
@@ -1386,6 +1411,8 @@ class Cursor(object):
         """
         if self._last is not None:
             return self._last
+        if self._statement is None:
+            raise ProgrammingError("execute() first")
         with self._statement.getGeneratedKeys() as rs:
             if rs.isClosed():
                 return self._last
@@ -1584,4 +1611,16 @@ def _populateTypes():
 
 
 _jcustomizer.getClassHints("java.sql.SQLException").registerClassBase(Error)
+# The JDBC 4 subclasses of SQLException are also the matching DB-API
+# exceptions, so a driver's exception is caught both as the Java class and
+# as e.g. IntegrityError.
+for _jname, _base in (
+        ("java.sql.SQLIntegrityConstraintViolationException", IntegrityError),
+        ("java.sql.SQLDataException", DataError),
+        ("java.sql.SQLFeatureNotSupportedException", NotSupportedError),
+        ("java.sql.SQLNonTransientConnectionException", OperationalError),
+        ("java.sql.SQLTransientConnectionException", OperationalError),
+        ("java.sql.SQLTimeoutException", OperationalError)):
+    _jcustomizer.getClassHints(_jname).registerClassBase(_base)
+del _jname, _base
 _jinit.registerJVMInitializer(_populateTypes)
