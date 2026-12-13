@@ -26,6 +26,16 @@ class HtmlTestCase(common.JPypeTestCase):
     def setUp(self):
         common.JPypeTestCase.setUp(self)
 
+    def testSingleQuotedAttributes(self):
+        html = JClass("org.jpype.html.Html")
+        doc = html.newParser().parse(
+            """<a id="a" href='link' title='say "hello"' lang="en">text</a>""")
+        anchor = doc.getElementsByTagName("a").item(0)
+        self.assertEqual(str(anchor.getAttribute("id")), "a")
+        self.assertEqual(str(anchor.getAttribute("href")), "link")
+        self.assertEqual(str(anchor.getAttribute("title")), 'say "hello"')
+        self.assertEqual(str(anchor.getAttribute("lang")), "en")
+
     def testEntities(self):
         html = JClass("org.jpype.html.Html")
         for k, v in html.ENTITIES.items():

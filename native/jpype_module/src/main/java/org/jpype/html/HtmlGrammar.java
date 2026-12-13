@@ -661,7 +661,7 @@ public class HtmlGrammar implements Parser.Grammar
         return false;
       parser.stack.removeLast();
       Entity last = parser.stack.getLast();
-      promote(last).append('"');
+      promote(last).append(entity.toString());
       parser.state = state;
       return true;
     }
