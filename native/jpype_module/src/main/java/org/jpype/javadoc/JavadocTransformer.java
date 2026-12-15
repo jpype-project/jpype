@@ -41,11 +41,24 @@ public class JavadocTransformer
 
   final static Pattern ARGS_PATTERN = Pattern.compile(".*\\((.*)\\).*");
 
+  private static void unwrapScrollContainer(Node node)
+  {
+    // Newer doclets wrap the signature, description and notes in a single
+    // scroll container. The transformer handles these as sibling sections.
+    DomUtilities.traverseChildren(node, child ->
+    {
+      if ("div".equals(child.getNodeName())
+              && "horizontal-scroll".equals(((Element) child).getAttribute("class")))
+        DomUtilities.mergeNode(node, child);
+    }, Node.ELEMENT_NODE);
+  }
+
   public Node transformDescription(Class cls, Node node)
   {
     try
     {
       Workspace ws = new Workspace(cls);
+      unwrapScrollContainer(node);
       DomUtilities.traverseDFS(node, this::fixEntities, Node.TEXT_NODE);
       DomUtilities.traverseChildren(node, this::handleDescription, Node.ELEMENT_NODE, ws);
       DomUtilities.traverseDFS(node, this::pass1, Node.ELEMENT_NODE, ws);
@@ -69,6 +82,7 @@ public class JavadocTransformer
     try
     {
       Workspace ws = new Workspace(cls);
+      unwrapScrollContainer(node);
       DomUtilities.traverseDFS(node, this::fixEntities, Node.TEXT_NODE);
       DomUtilities.traverseChildren(node, this::handleMembers, Node.ELEMENT_NODE, ws);
       DomUtilities.traverseDFS(node, this::pass1, Node.ELEMENT_NODE, ws);
@@ -381,6 +395,13 @@ public class JavadocTransformer
       return;
     }
 
+    // A modifier span can end with the only space between "class" and its name.
+    if (name.equals("span") && parent.getNodeName().equals("signature"))
+    {
+      DomUtilities.mergeNode(parent, node);
+      return;
+    }
+
     // Apply inline transformations.
     for (int i = 0; i < PASS1.length; i += 2)
     {
@@ -417,6 +438,9 @@ public class JavadocTransformer
    */
   private String formatLink(Workspace ws, String content, String href)
   {
+    // A type parameter links to its declaration, not a method.
+    if (href.startsWith("#type-param-"))
+      return content;
     if (href.startsWith("http:") || href.startsWith("https:"))
       return String.format("`%s <%s>`", content, href);
     String ref = this.toReference(ws, href);
