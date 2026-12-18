@@ -194,13 +194,20 @@ public class JPypeContext
       }
 
       // Execute any used defined shutdown hooks registered with JPype.
-      if (!this.shutdownHooks.isEmpty())
+      // Work on a copy: hooks can be added from other threads while this runs,
+      // and the lock must not be held while the hooks are joined.
+      List<Thread> hooks;
+      synchronized (this)
       {
-        for (Thread thread : this.shutdownHooks)
+        hooks = new ArrayList<>(this.shutdownHooks);
+      }
+      if (!hooks.isEmpty())
+      {
+        for (Thread thread : hooks)
         {
           thread.start();
         }
-        for (Thread thread : this.shutdownHooks)
+        for (Thread thread : hooks)
         {
           try
           {
@@ -270,12 +277,12 @@ public class JPypeContext
 
   private static native void onShutdown(long ctxt);
 
-  public void addShutdownHook(Thread th)
+  public synchronized void addShutdownHook(Thread th)
   {
     this.shutdownHooks.add(th);
   }
 
-  public boolean removeShutdownHook(Thread th)
+  public synchronized boolean removeShutdownHook(Thread th)
   {
     if (this.shutdownHooks.contains(th))
     {
