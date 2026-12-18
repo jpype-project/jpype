@@ -300,6 +300,11 @@ jvalue JPProxy::getProxy()
 	JP_TRACE_IN("JPProxy::getProxy");
 	JPJavaFrame frame = JPJavaFrame::inner();
 
+	// Check and create must be one step: threads converting the same proxy for
+	// the first time would otherwise each create a Java object and overwrite
+	// m_Ref, so one Python proxy would be several Java objects.  Proxy.newInstance
+	// does not call back into Python, so holding the lock across it is safe.
+	std::lock_guard<std::mutex> guard(m_Lock);
 	jobject instance = nullptr;
 	if (m_Ref != nullptr)
 	{

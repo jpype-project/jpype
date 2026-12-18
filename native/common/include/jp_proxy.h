@@ -15,6 +15,7 @@
  *****************************************************************************/
 #ifndef _JPPROXY_H_
 #define _JPPROXY_H_
+#include <mutex>
 
 struct PyJPProxy;
 class JPProxy;
@@ -46,6 +47,7 @@ public:
 	JPObjectRef   m_Proxy;
 	JPClassList   m_InterfaceClasses;
 	jweak         m_Ref;
+	std::mutex    m_Lock;  // serializes getProxy(), which creates the Java object once
 } ;
 
 class JPProxyDirect : public JPProxy
