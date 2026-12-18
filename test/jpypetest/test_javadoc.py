@@ -112,6 +112,33 @@ class HtmlParserTestCase(common.JPypeTestCase):
     def parse(self, text):
         return JClass("org.jpype.html.Html").newParser().parse(text)
 
+    def testModernJavadocSections(self):
+        # Recent doclets wrap both kinds of signature and their notes in
+        # a horizontal-scroll div. The original, unwrapped layout still works.
+        extractor = JClass("org.jpype.javadoc.JavadocExtractor")
+        for wrapper in ('<div class="horizontal-scroll">%s</div>', '%s'):
+            with self.subTest(wrapper=wrapper):
+                description = wrapper % (
+                    '<div class="type-signature"><span class="modifiers">public class </span>'
+                    '<span class="element-name type-name-label">Sample&lt;T&gt;</span></div>')
+                member = wrapper % (
+                    '<div class="member-signature"><span class="modifiers">public</span>&nbsp;'
+                    '<span class="element-name">Sample</span><wbr><span class="parameters">'
+                    '(<a href="#type-param-T">T</a>&nbsp;value)</span></div>'
+                    '<div class="block">Create a sample.</div>'
+                    '<dl class="notes"><dt>Parameters:</dt><dd><code>value</code> - the value</dd>'
+                    '<dt>Throws:</dt><dd><code>IllegalArgumentException</code> - if empty</dd></dl>')
+                doc = self.parse(
+                    '<html><body><section class="class-description"><hr>' + description + '</section>'
+                    '<section class="constructor-details"><ul><li><section class="detail">'
+                    '<h3>Sample</h3>' + member + '</section></li></ul></section></body></html>')
+                result = extractor.extractDocument(java.lang.Object.class_, doc)
+                self.assertIn("public class Sample<T>", str(result.description))
+                ctor = str(result.ctors).replace("\u00a0", " ")
+                self.assertIn("public Sample(T value)\n\n    Create a sample.", ctor)
+                self.assertIn("Parameters:\n        value (T): the value", ctor)
+                self.assertIn("Raises:\n        IllegalArgumentException: if empty", ctor)
+
     def testMultiByteAcrossBuffer(self):
         # Text is passed on in 1024-byte parts; a character cut between two
         # of them must still decode.
