@@ -474,15 +474,15 @@ class CustomizerFailedInitTestCase(unittest.TestCase):
                 errors.append(ex)
         self.assertEqual(len(errors), 4)
         first, later = errors[0], errors[1:]
-        for ex in later:
-            self.assertIs(type(ex), type(first))
-            self.assertEqual(str(ex), "customizer failed")
+        for err in later:
+            self.assertIs(type(err), type(first))
+            self.assertEqual(str(err), "customizer failed")
             # A copy, so the stored error's traceback doesn't grow with every
             # lookup; it still shows the frames of the failed customizer.
-            self.assertIsNot(ex, first)
-            self.assertIn("__jclass_init__", self._names(ex))
+            self.assertIsNot(err, first)
+            self.assertIn("__jclass_init__", self._names(err))
         self.assertIn("__jclass_init__", self._names(first))
-        self.assertEqual(len({self._frames(ex) for ex in later}), 1)
+        self.assertEqual(len({self._frames(err) for err in later}), 1)
 
     def testFailedInnerInitializerFailsTheOuterClass(self):
         # The outer class attaches its inner classes, so it fails with the
