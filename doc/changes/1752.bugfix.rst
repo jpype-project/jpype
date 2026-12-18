@@ -1,0 +1,2 @@
+Fixed a race that could drop a customizer registered while a Java class
+wrapper was being created.
