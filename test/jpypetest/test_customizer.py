@@ -21,6 +21,9 @@ from jpype.types import *
 from jpype import java
 import common
 import gc
+from concurrent.futures import ThreadPoolExecutor
+from threading import Event
+from unittest.mock import patch
 import pathlib
 import subrun
 import unittest
@@ -428,6 +431,53 @@ class CustomizerFreshJVMTestCase(unittest.TestCase):
         ArrayDeque = jpype.JClass("java.util.ArrayDeque")
         self.assertIn(ArrayDeque, seen)
         self.assertEqual(failed, [])
+
+
+@subrun.TestCase(individual=True)
+class CustomizerRegistrationTestCase(unittest.TestCase):
+    def testRegistrationAfterPreHookIsApplied(self):
+        jpype.startJVM()
+        name = "java.util.concurrent.Exchanger"
+        hints_type = jpype._jcustomizer.JClassHints
+        original = hints_type.applyInitializer
+        reached_post = Event()
+        resume = Event()
+        initialized = []
+
+        def wait_at_post(hints, cls):
+            if cls.__name__ == name:
+                reached_post.set()
+                self.assertTrue(resume.wait(5), "class creation did not resume")
+            return original(hints, cls)
+
+        def register():
+            @jpype.JImplementationFor(name)
+            class Late:
+                def lateMethod(self):
+                    return "late"
+
+                def __jclass_init__(cls):
+                    initialized.append(cls)
+
+                    @jpype.JImplementationFor(name)
+                    class FromInitializer:
+                        def anotherMethod(self):
+                            return "initialized"
+
+
+        with patch.object(hints_type, 'applyInitializer', wait_at_post):
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                future = pool.submit(jpype.JClass, name)
+                try:
+                    self.assertTrue(reached_post.wait(5), "post hook not reached")
+                    pool.submit(register).result(timeout=5)
+                finally:
+                    resume.set()
+                cls = future.result(timeout=5)
+
+        self.assertEqual(cls().lateMethod(), "late")
+        self.assertEqual(initialized, [cls])
+        self.assertEqual(cls().anotherMethod(), "initialized")
 
 
 @subrun.TestCase(individual=True)
