@@ -363,6 +363,9 @@ class CustomizerTestCase(common.JPypeTestCase):
         self.assertEqual(cls.__dict__["_issue1637"], 1637)
         self.assertNotIn("_issue1637", comp.__dict__)
 
+    # Registers a customizer for java.lang.Number, which is process wide;
+    # each thread would also see the other threads' PythonDefined classes.
+    @common.threadUnsafe
     def testRetroactiveClassInitSeesNoCompanion(self):
         # A __jclass_init__ registered after the JVM started is applied to
         # the existing subclasses, and none of them is a hidden companion
