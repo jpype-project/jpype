@@ -308,6 +308,17 @@ jvalue JPProxy::getProxy()
 
 	if (instance == nullptr)
 	{
+		// The previous instance was collected.  A cleared weak global
+		// reference still holds its JNI handle until it is deleted, so
+		// release it before it is replaced.  Cleared first so that a failure
+		// below cannot leave a deleted handle for the destructor.
+		if (m_Ref != nullptr)
+		{
+			jweak old = m_Ref;
+			m_Ref = nullptr;
+			frame.DeleteWeakGlobalRef(old);
+		}
+
 		// Use the proxy to make an instance
 		JP_TRACE("Create handler");
 		// The matching decref lives in releaseProxyPython, which only
