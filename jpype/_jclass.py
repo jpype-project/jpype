@@ -15,6 +15,8 @@
 #   See NOTICE file for details.
 #
 # *****************************************************************************
+import copy
+
 import _jpype
 from ._pykeywords import pysafe
 from . import _jcustomizer
@@ -154,8 +156,21 @@ def _jclassPost(res, *args):
 
 def _jclassFailed(name):
     # Called when a class that failed to complete is looked up again.
-    raise _failedClasses.get(name) or RuntimeError(
-        "Java class '%s' failed to initialize" % name)
+    first = _failedClasses.get(name)
+    message = "Java class '%s' failed to initialize" % name
+    if first is None:
+        raise RuntimeError(message)
+    # Raise a copy of the first error with its traceback.  Raising the stored
+    # object again would add every lookup to its traceback, and threads
+    # looking the class up at once would all write that one object.
+    try:
+        err = copy.copy(first)
+    except Exception:
+        # Not copyable (e.g. keyword-only constructor arguments).
+        raise RuntimeError(message) from first
+    err.__cause__ = first.__cause__
+    err.__suppress_context__ = first.__suppress_context__
+    raise err.with_traceback(first.__traceback__)
 
 
 def _jclassPostImpl(res):
