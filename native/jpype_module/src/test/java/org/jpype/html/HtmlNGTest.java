@@ -320,10 +320,11 @@ public class HtmlNGTest
     assertEquals(Html.decode("end&"), "end&");
   }
 
-  @Test(expectedExceptions = RuntimeException.class, expectedExceptionsMessageRegExp = "Bad entity bogus")
+  @Test
   public void testDecodeUnknownEntity()
   {
-    Html.decode("a &bogus; b");
+    // An entity that is not in the table is left as written.
+    assertEquals(Html.decode("a &bogus; b"), "a &bogus; b");
   }
 
   @Test
