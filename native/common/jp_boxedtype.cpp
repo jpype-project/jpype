@@ -28,8 +28,14 @@ m_PrimitiveType(primitiveType)
 {
 	if (name != "java.lang.Void")
 	{
-		string s = string("(") + primitiveType->getTypeCode() + ")V";
-		m_CtorID = frame.GetMethodID(clss, "<init>", s.c_str());
+		// Box with valueOf, as Java's autoboxing does, so Boolean gives the
+		// Boolean.TRUE/FALSE singletons and small integers give Java's cached
+		// objects.  Code that compares boxed values by identity relies on it.
+		string s = string("(") + primitiveType->getTypeCode() + ")L" + name + ";";
+		for (char &c : s)
+			if (c == '.')
+				c = '/';
+		m_ValueOfID = frame.GetStaticMethodID(clss, "valueOf", s.c_str());
 	}
 
 	m_DoubleValueID = nullptr;
@@ -101,7 +107,7 @@ void JPBoxedType::getConversionInfo(JPConversionInfo &info)
 
 jobject JPBoxedType::box(JPJavaFrame &frame, jvalue v)
 {
-	return frame.NewObjectA(m_Class.get(), m_CtorID, &v);
+	return frame.CallStaticObjectMethodA(m_Class.get(), m_ValueOfID, &v);
 }
 
 JPPyObject JPBoxedType::convertToPythonObject(JPJavaFrame& frame, jvalue value, bool cast)
@@ -132,17 +138,16 @@ JPPyObject JPBoxedType::convertToPythonObject(JPJavaFrame& frame, jvalue value, 
 	if (cast && value.l == nullptr && PyJPClass_GetJValueFn(wrapperType) != nullptr)
 	{
 		PyObject *nullBoxed = PyJPClass_GetNullBoxed(wrapperType);
-		if (nullBoxed == nullptr)
-		{
-			JPPyObject built;
-			if (this->getPrimitive() == context->_char)
-				built = JPPyObject::call(PyJPChar_Create(wrapperType, 0));
-			else
-				built = PyJPNumber_create(frame, wrapper, JPValue(cls, value));
-			PyJPClass_SetNullBoxed(wrapperType, built.get());
-			nullBoxed = built.get();
-		}
-		return JPPyObject::use(nullBoxed);
+		if (nullBoxed != nullptr)
+			return JPPyObject::use(nullBoxed);
+		JPPyObject built;
+		if (this->getPrimitive() == context->_char)
+			built = JPPyObject::call(PyJPChar_Create(wrapperType, 0));
+		else
+			built = PyJPNumber_create(frame, wrapper, JPValue(cls, value));
+		// Another thread may have installed the singleton while we were
+		// building ours.  Always use the first one published.
+		return JPPyObject::claim(PyJPClass_GetOrSetNullBoxed(wrapperType, built.get()));
 	}
 
 	JPPyObject obj;

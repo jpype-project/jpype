@@ -239,14 +239,14 @@ class JPype1Recipe(IncludedFilesBehaviour, PyProjectRecipe):
             # earlier build hit an ART/CheckJNI startup abort with them
             # present. Root-caused (not a stale build, though one of
             # those - see doc/android_build.rst's "Stale rebuilds"
-            # section - did mask the fix while investigating): a raw JNI
-            # call using a methodID cached from an interface declaration
-            # (or a java.lang.reflect.Proxy class's own getMethods()
-            # result) isn't reliably usable against that specific Proxy
-            # instance on ART's CheckJNI - see native/common/jp_method.cpp's
-            # JPMethod::invoke, the m_ReflectProxyClass check. Fixed
-            # there; the full suite, including test_annotation.py/
-            # test_reflect.py, now runs clean.
+            # section - did mask the fix while investigating): CheckJNI
+            # can't read the return type of a method id taken from a
+            # generated java.lang.reflect.Proxy class's own methods.
+            # TypeManager binds such methods to the id of the method they
+            # implement (the interface's, or Object's for equals/hashCode/
+            # toString) and calls them virtually.  The full suite,
+            # including test_annotation.py, test_proxy_receiver.py and
+            # test_reflect.py, runs clean.
             info('Copying test/harness Java fixtures to classes build dir')
             shprint(sh.rsync, '-a',
                     '--exclude=attr/ClassWithBuffer.java',

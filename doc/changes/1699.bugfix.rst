@@ -1,0 +1,3 @@
+Fixed a crash on a typed null of a Java NIO buffer type, such as
+``JObject(None, java.nio.ByteBuffer)``.  ``memoryview()`` of one now raises
+``ValueError``, as it does for a typed-null array.

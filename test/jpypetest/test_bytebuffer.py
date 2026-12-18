@@ -15,14 +15,15 @@
 #   See NOTICE file for details.
 #
 # *****************************************************************************
+import sys
+import time
 import jpype
+import jpype.nio
 import _jpype
 import common
 
 
 class ByteBufferCase(common.JPypeTestCase):
-    def setUp(self):
-        common.JPypeTestCase.setUp(self)
 
     def testConvertToDirectBuffer(self):
         a = bytearray([0, 0, 0, 0])
@@ -64,3 +65,35 @@ class ByteBufferCase(common.JPypeTestCase):
 
     def testMemoryView(self):
         self.assertEqual(memoryview(jpype.java.nio.ByteBuffer.allocateDirect(100)).nbytes, 100)
+
+
+class DirectBufferExportTestCase(common.JPypeTestCase):
+
+    def testReadOnlyDerivedKeepsExport(self):
+        # A buffer derived from a read-only one keeps the Python buffer
+        # exported after the read-only buffer itself is collected.
+        ba = bytearray(1 << 20)
+        ba[100] = 7
+        ro = memoryview(ba).toreadonly()
+        dup = jpype.nio.convertToDirectBuffer(ro).duplicate()
+        del ro
+        for _ in range(5):
+            jpype.java.lang.System.gc()
+            time.sleep(0.2)
+        with self.assertRaises(BufferError):
+            ba.extend(bytes(16))
+        self.assertEqual(dup.get(100), 7)
+
+    @common.unittest.skipIf(sys.maxsize < 2**32 or sys.platform == "win32",
+                            "needs a lazily allocated 2 GiB mapping")
+    def testFailedConversionReleasesExport(self):
+        # A buffer too large for a Java ByteBuffer is refused, and the
+        # Python buffer is not left exported.
+        import mmap
+        try:
+            m = mmap.mmap(-1, 2**31 + 1)
+        except OSError:
+            raise common.unittest.SkipTest("2 GiB mapping refused")
+        with self.assertRaises(jpype.java.lang.IllegalArgumentException):
+            jpype.nio.convertToDirectBuffer(m)
+        m.close()

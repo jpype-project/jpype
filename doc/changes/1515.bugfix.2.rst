@@ -1,0 +1,6 @@
+Fixed a lock-order inversion between the class-documentation lock and
+the Java type-factory monitor.  The lock is gone: documentation,
+``__annotations__`` and ``__code__`` are computed without holding any
+lock.  Threads that access them for the first time at once may each
+compute the value, but only the first one published is kept, so every
+caller sees the same object.

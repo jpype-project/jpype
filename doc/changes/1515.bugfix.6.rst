@@ -1,0 +1,7 @@
+Serialized JVM start/shutdown from Python, and made ``addClassPath``
+safe against a concurrent start.  Without a lock, free-threaded callers
+could all pass the "already started" check and race inside the native
+startup path, and a path added while ``startJVM`` ran could be recorded
+too late to reach the class loader.  ``addClassPath`` makes no Java calls
+while holding its lock, so a customizer may call it while another thread
+adds a path.

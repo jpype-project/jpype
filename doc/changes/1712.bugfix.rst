@@ -1,0 +1,3 @@
+Javadoc HTML parse errors now report what was wrong instead of the
+placeholder ``bad_token``, and ``startJVM`` reports a JVM that is too old for
+JPype as "older than required Java version 11" instead of "version11".

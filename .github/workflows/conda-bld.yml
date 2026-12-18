@@ -1,55 +1,40 @@
 name: conda-bld
 
+# Builds and tests the conda package from project/conda_recipe with
+# rattler-build, for the newest Python in project/conda_recipe/variants.yaml.
 on:
   push:
+    branches: [master, "releases/**"]
+    paths:
+      - .github/workflows/conda-bld.yml
+      - project/conda_recipe/**
+      - pyproject.toml
+      - CMakeLists.txt
+      - jpype/**
+      - native/**
   pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: conda-bld-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   conda_build:
     runs-on: ubuntu-latest
-
-    container:
-      image: mambaorg/micromamba:2.5.0-alpine3.21
-      options: --user root
+    timeout-minutes: 15
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Build conda package
-        shell: bash
-        run: |
-          eval "$(micromamba shell hook --shell bash)"
-          micromamba activate base
-      
-          micromamba install -y -c conda-forge \
-            boa \
-            conda-forge-pinning \
-            conda-verify
-      
-          INTERNAL_PREFIX=$(conda info --base)
-          PINNING="$INTERNAL_PREFIX/conda_build_config.yaml"
-      
-          python3 - "$PINNING" <<'PYEOF'
-          import sys, yaml
-          from conda_build.variants import parse_config_file
-          from conda_build.config import Config
-      
-          pinning_path = sys.argv[1]
-      
-          # parse_config_file resolves platform selectors (# [linux] etc.)
-          # the same way conda-build itself does, unlike plain yaml.safe_load
-          cfg = parse_config_file(pinning_path, Config())
-      
-          zip_group = next(g for g in cfg["zip_keys"] if "python" in g)
-          override = {key: [cfg[key][-1]] for key in zip_group}
-      
-          with open("py-override.yaml", "w") as f:
-              yaml.dump(override, f, default_flow_style=False)
-          PYEOF
-      
-          cat py-override.yaml
-      
-          conda mambabuild project/conda_recipe/ \
-            -c conda-forge \
-            --variant-config-files "$PINNING" \
-            --variant-config-files py-override.yaml
+      - name: Build and test conda package
+        uses: prefix-dev/rattler-build-action@1ca5f45832f419a46d1326ccc5861d7e14d67c44 # v0.2.39
+        with:
+          rattler-build-version: v0.81.0
+          recipe-path: project/conda_recipe/recipe.yaml
+          # --experimental enables load_from_file(), which reads the version from pyproject.toml
+          build-args: --experimental -c conda-forge
+          artifact-name: conda-package

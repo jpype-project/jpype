@@ -15,11 +15,13 @@
 **************************************************************************** */
 package org.jpype.html;
 
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.ByteBuffer;
 import java.nio.channels.Channels;
 import java.nio.channels.ReadableByteChannel;
+import java.nio.charset.StandardCharsets;
 import java.util.LinkedList;
 import java.util.ListIterator;
 
@@ -36,6 +38,9 @@ public class Parser<T>
   public Token last = null;
   public Rule lookahead = null;
   public LinkedList<Entity> stack = new LinkedList<>();
+  // The start of a run longer than the buffer, kept until the run ends so
+  // that the grammar gets it as one token.
+  private final ByteArrayOutputStream run = new ByteArrayOutputStream();
 
   Parser(Grammar grammar)
   {
@@ -48,6 +53,7 @@ public class Parser<T>
     ByteBuffer outgoing = ByteBuffer.allocate(1024);
     ReadableByteChannel channel = Channels.newChannel(is);
     stack.clear();
+    run.reset();
     grammar.start(this);
     try
     {
@@ -70,10 +76,11 @@ public class Parser<T>
 
   public T parse(String str)
   {
-    byte[] b = str.getBytes();
+    byte[] b = str.getBytes(StandardCharsets.UTF_8);
     ByteBuffer incoming = ByteBuffer.wrap(b);
     ByteBuffer outgoing = ByteBuffer.allocate(1024);
     stack.clear();
+    run.reset();
     grammar.start(this);
     process(incoming, outgoing, b.length);
     flushTokens(outgoing);
@@ -101,7 +108,7 @@ public class Parser<T>
         if (last != match)
           flushTokens(outgoing);
         if (!outgoing.hasRemaining())
-          flushTokens(outgoing);
+          flushFull(outgoing);
         outgoing.put(b);
       } else
       {
@@ -118,9 +125,30 @@ public class Parser<T>
    */
   private void flushTokens(ByteBuffer outgoing)
   {
+    if (run.size() > 0)
+    {
+      run.write(outgoing.array(), 0, outgoing.position());
+      outgoing.rewind();
+      byte[] text = run.toByteArray();
+      run.reset();
+      processToken(last, new String(text, StandardCharsets.UTF_8));
+      return;
+    }
     if (outgoing.position() == 0)
       return;
-    processToken(last, new String(outgoing.array(), 0, outgoing.position()));
+    processToken(last, new String(outgoing.array(), 0, outgoing.position(),
+            StandardCharsets.UTF_8));
+    outgoing.rewind();
+  }
+
+  /**
+   * Keeps the buffered part of a run too long for the buffer.  The run is
+   * decoded whole, so a grammar never sees it split, even inside a UTF-8
+   * character.
+   */
+  private void flushFull(ByteBuffer outgoing)
+  {
+    run.write(outgoing.array(), 0, outgoing.position());
     outgoing.rewind();
   }
 
@@ -184,7 +212,7 @@ public class Parser<T>
 
   public void error(String bad_token)
   {
-    throw new RuntimeException("bad_token");
+    throw new RuntimeException(bad_token);
   }
 
   public interface State

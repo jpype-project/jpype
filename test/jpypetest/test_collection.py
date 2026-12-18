@@ -23,9 +23,6 @@ import collections.abc
 
 class CollectionCase(common.JPypeTestCase):
 
-    def setUp(self):
-        common.JPypeTestCase.setUp(self)
-
     @common.requirePythonAfter((3, 6, 0))
     def testCollectionABC(self):
         JCollection = JClass('java.util.Collection')
@@ -54,9 +51,6 @@ class CollectionCase(common.JPypeTestCase):
 
 class CollectionIteratorCase(common.JPypeTestCase):
 
-    def setUp(self):
-        common.JPypeTestCase.setUp(self)
-
     def testIterator(self):
         al = JClass("java.util.ArrayList")()
         itr = al.iterator()
@@ -64,9 +58,6 @@ class CollectionIteratorCase(common.JPypeTestCase):
 
 
 class CollectionListCase(common.JPypeTestCase):
-
-    def setUp(self):
-        common.JPypeTestCase.setUp(self)
 
     def testListAdd(self):
         collection = JClass("java.util.ArrayList")()
@@ -146,11 +137,22 @@ class CollectionListCase(common.JPypeTestCase):
         self.assertIsInstance(al, collections.abc.Iterable)
         self.assertIsInstance(al, collections.abc.Sized)
 
+    def testListCountNull(self):
+        # count() called equals() on each element, which failed on a null.
+        l = ['b', None, 'b', 'c']
+        al = JClass('java.util.ArrayList')(l)
+        self.assertEqual(al.count('b'), l.count('b'))
+        self.assertEqual(al.count(None), l.count(None))
+        self.assertEqual(al.count('x'), l.count('x'))
+
+    def testListCountNumbers(self):
+        l = [1, 2, 2, 3]
+        al = JClass('java.util.ArrayList')(l)
+        self.assertEqual(al.count(2), l.count(2))
+        self.assertEqual(al.count(4), l.count(4))
+
 
 class CollectionMapCase(common.JPypeTestCase):
-
-    def setUp(self):
-        common.JPypeTestCase.setUp(self)
 
     def testIterateMap(self):
         collection = JClass('java.util.HashMap')()
@@ -279,9 +281,6 @@ class CollectionMapCase(common.JPypeTestCase):
 
 
 class CollectionEnumerationCase(common.JPypeTestCase):
-
-    def setUp(self):
-        common.JPypeTestCase.setUp(self)
 
     def testEnumeration(self):
         st = JClass('java.util.StringTokenizer')("this is a test")

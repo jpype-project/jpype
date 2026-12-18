@@ -99,6 +99,12 @@ if(WIN32)
 
     # Ensure /MD and exception model are set
     target_compile_options(_jpype PRIVATE /EHsc /MD)
+
+    # The Visual Studio generator (used by scikit-build-core on Windows)
+    # compiles the files of one target one after another unless cl gets /MP.
+    if(CMAKE_CXX_COMPILER_ID STREQUAL "MSVC")
+        target_compile_options(_jpype PRIVATE /MP)
+    endif()
 elseif(APPLE)
     # 1. Force the compiler to target the native Apple libc++
     target_compile_options(_jpype PRIVATE "-stdlib=libc++")

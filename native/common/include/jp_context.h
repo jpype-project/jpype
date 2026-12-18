@@ -15,6 +15,7 @@
  *****************************************************************************/
 #ifndef JP_CONTEXT_H
 #define JP_CONTEXT_H
+#include <atomic>
 #include <jpype.h>
 #include <list>
 
@@ -208,6 +209,11 @@ private:
 private:
 
 	JavaVM *m_JavaVM{};
+	// Claimed by the first shutdown that destroys the JVM; a later or
+	// concurrent shutdown has nothing to do.  Taken with an exchange so two
+	// threads (an explicit shutdownJVM() and the atexit hook, say) cannot both
+	// call DestroyJavaVM.
+	std::atomic<bool> m_Destroyed{false};
 
 	// Java half
 	JPObjectRef m_JavaContext;
@@ -219,10 +225,6 @@ private:
 public:
 	JPClassRef m_ContextClass;
 	JPClassRef m_RuntimeException;
-	// java.lang.reflect.Proxy - NOT org.jpype.proxy.JPypeProxy (that one's
-	// the unrelated, pre-existing m_ProxyClass below, JPype's own
-	// Python-callback proxy factory).
-	JPClassRef m_ReflectProxyClass;
 
 private:
 	JPClassRef m_Array;
@@ -265,7 +267,8 @@ public:
 	void onShutdown();
 
 private:
-	bool m_Running{};
+	// Cleared by the Java shutdown hook thread and by shutdownJVM().
+	std::atomic<bool> m_Running{false};
 	bool m_ConvertStrings{};
 	bool m_Embedded;
 public:

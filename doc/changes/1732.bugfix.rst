@@ -1,0 +1,1 @@
+Fixed a crash when a primitive Java array was created or filled from a ctypes array, which exports its buffer without strides.

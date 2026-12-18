@@ -1,0 +1,5 @@
+The buffer of a slice of a multidimensional Java array (``numpy.asarray(a[1:])``)
+no longer gives shifted values or reads past its memory.  An index, slice step
+or array size that does not fit a Java ``int`` now raises ``IndexError`` or
+``ValueError`` (or, for a one-element slice step, works) instead of wrapping
+around or crashing.

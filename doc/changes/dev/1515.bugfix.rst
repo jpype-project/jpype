@@ -1,0 +1,3 @@
+The fault-injection code used by instrumented builds is now
+thread-local, so parallel tests can no longer clear or observe another
+thread's injected fault.

@@ -1,0 +1,4 @@
+A Java exception whose causes form a cycle (``a.initCause(b); b.initCause(a)``)
+no longer hangs JPype with growing memory when Java throws it or when
+``_expandStacktrace()`` is called; the Python ``__cause__`` chain stops before
+the exception repeats.

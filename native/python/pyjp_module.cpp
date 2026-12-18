@@ -13,6 +13,7 @@
 
    See NOTICE file for details.
  *****************************************************************************/
+#include <limits>
 #include "jpype.h"
 #include "pyjp.h"
 #include "jp_primitive_accessor.h"
@@ -63,9 +64,13 @@ public:
 
 	~JPViewWrapper()
 	{
+		// Still owned: the Java buffer was not made, so release the export.
+		if (view != nullptr && acquired)
+			PyBuffer_Release(view);
 		delete view;
 	}
 	Py_buffer *view;
+	bool acquired = false;
 } ;
 
 
@@ -74,8 +79,10 @@ PyObject* _JChar = nullptr;
 PyObject* _JObject = nullptr;
 PyObject* _JInterface = nullptr;
 PyObject* _JException = nullptr;
+PyObject* _JDeprecationWarning = nullptr;
 PyObject* _JClassPre = nullptr;
 PyObject* _JClassPost = nullptr;
+PyObject* _JClassFailed = nullptr;
 PyObject* _JClassDoc = nullptr;
 PyObject* _JMethodDoc = nullptr;
 PyObject* _JMethodAnnotations = nullptr;
@@ -112,12 +119,18 @@ void PyJPModule_loadResources(PyObject* module)
 		_JException = PyObject_GetAttrString(module, "JException");
 		JP_PY_CHECK();
 		Py_INCREF(_JException);
+		_JDeprecationWarning = PyObject_GetAttrString(module, "JPypeDeprecationWarning");
+		JP_PY_CHECK();
+		Py_INCREF(_JDeprecationWarning);
 		_JClassPre = PyObject_GetAttrString(module, "_jclassPre");
 		JP_PY_CHECK();
 		Py_INCREF(_JClassPre);
 		_JClassPost = PyObject_GetAttrString(module, "_jclassPost");
 		JP_PY_CHECK();
 		Py_INCREF(_JClassPost);
+		_JClassFailed = PyObject_GetAttrString(module, "_jclassFailed");
+		JP_PY_CHECK();
+		Py_INCREF(_JClassFailed);
 		JP_PY_CHECK();
 		_JClassDoc = PyObject_GetAttrString(module, "_jclassDoc");
 		JP_PY_CHECK();
@@ -445,17 +458,24 @@ static PyObject* PyJPModule_convertToDirectByteBuffer(PyObject* self, PyObject* 
 		JPViewWrapper vw;
 		if (PyObject_GetBuffer(src, vw.view, ro ? 0 : PyBUF_WRITABLE) == -1)
 			return nullptr;
+		vw.acquired = true;
 
 		// Create a byte buffer
 		jvalue v;
 		v.l = frame.NewDirectByteBuffer(vw.view->buf, vw.view->len);
+		if (v.l == nullptr)
+			JP_RAISE(PyExc_BufferError, "Unable to create a direct buffer");
+		bool readonly = vw.view->readonly;
 
-		if (vw.view->readonly)
-			v.l = frame.asReadOnlyBuffer(v.l);
-
-		// Bind lifespan of the view to the java object.
+		// Bind lifespan of the view to the java object.  Every buffer
+		// derived from this one (read-only, duplicate, slice) keeps it
+		// reachable; on current JDKs they do not keep each other, so this
+		// is the one watched.
 		frame.registerRef(v.l, vw.view, &releaseView);
 		vw.view = nullptr;
+
+		if (readonly)
+			v.l = frame.asReadOnlyBuffer(v.l);
 		JPClass *type = frame.findClassForObject(v.l);
 		return type->convertToPythonObject(frame, v, false).keep();
 	}
@@ -513,7 +533,11 @@ PyObject *PyJPModule_getClass(PyObject* module, PyObject *obj)
 		}
 	} else
 	{
-		// From an existing java.lang.Class object
+		// From an existing java.lang.Class object.  A hidden concrete
+		// companion has no Java slot; use the class it stands in for.
+		PyTypeObject *abstractType = PyType_Check(obj) ? PyJPClass_getAbstract((PyTypeObject*) obj) : nullptr;
+		if (abstractType != nullptr)
+			obj = (PyObject*) abstractType;
 		JPClass *valueCls = PyJPValue_getJPClass(obj);
 		if (valueCls == nullptr || valueCls != context->_java_lang_Class)
 		{
@@ -612,8 +636,13 @@ PyObject *PyJPModule_collect(PyObject* module, PyObject *obj)
 	JPContext* context = JPContext_global;
 	if (!context->isRunning())
 		Py_RETURN_NONE;
+	if (!PyTuple_Check(obj) || PyTuple_Size(obj) < 1)
+	{
+		PyErr_SetString(PyExc_TypeError, "_collect requires a phase argument");
+		return nullptr;
+	}
 	PyObject *a1 = PyTuple_GetItem(obj, 0);
-	if (!PyUnicode_Check(a1))
+	if (!PyUnicode_Check(a1) || PyUnicode_GetLength(a1) < 3)
 	{
 		PyErr_SetString(PyExc_TypeError, "Bad callback argument");
 		return nullptr;
@@ -632,6 +661,7 @@ PyObject *PyJPModule_collect(PyObject* module, PyObject *obj)
 
 PyObject *PyJPModule_gcStats(PyObject* module, PyObject *obj)
 {
+	JP_PY_TRY("PyJPModule_gcStats");
 	JPContext *context = PyJPModule_getContext();
 	JPGCStats stats;
 	context->m_GC->getStats(stats);
@@ -650,6 +680,7 @@ PyObject *PyJPModule_gcStats(PyObject* module, PyObject *obj)
 	PyDict_SetItemString(out, "triggered", res = PyLong_FromSsize_t((Py_ssize_t)(stats.python_triggered)));
 	Py_DECREF(res);
 	return out;
+	JP_PY_CATCH(nullptr);
 }
 // GCOVR_EXCL_STOP
 
@@ -754,7 +785,7 @@ static PyObject* PyJPModule_trace(PyObject *module, PyObject *args)
 // GCOVR_EXCL_STOP
 
 #ifdef JP_INSTRUMENTATION
-uint32_t _PyJPModule_fault_code = -1;
+thread_local uint32_t _PyJPModule_fault_code = -1;
 
 static PyObject* PyJPModule_fault(PyObject *module, PyObject *args)
 {
@@ -846,10 +877,11 @@ PyMODINIT_FUNC PyInit__jpype()
 	Py_INCREF(module);
 	PyJPModule = module;
 #ifdef Py_GIL_DISABLED
-    PyUnstable_Module_SetGIL(module, Py_MOD_GIL_NOT_USED);
+	// JPype is safe without the GIL (#1515), so the import leaves it off.
+	PyUnstable_Module_SetGIL(module, Py_MOD_GIL_NOT_USED);
 #endif
 // TODO: we should probably pass the version directly from a scikit-build (cmake) defined macro.
-	PyModule_AddStringConstant(module, "__version__", "1.7.2.dev0");
+	PyModule_AddStringConstant(module, "__version__", "1.8.2.dev0");
 
 	// Our module will be used for PyFrame object and it is a requirement that
 	// we have a builtins in our dictionary.
@@ -986,6 +1018,14 @@ static PyObject *PyJPModule_convertBuffer(JPPyBuffer& buffer, PyObject *dtype, P
 	// the type.
 	auto *pcls = dynamic_cast<JPPrimitiveType *>( cls);
 
+	// A scalar buffer has no axis to index; the conversion below takes the
+	// last dimension as the row length.
+	if (view.ndim < 1)
+	{
+		PyErr_SetString(PyExc_TypeError, "0-dimensional buffers cannot be converted to a Java array");
+		return nullptr;
+	}
+
 	// Convert the shape
 	Py_ssize_t subs = 1;
 	Py_ssize_t base = 1;
@@ -997,7 +1037,15 @@ static PyObject *PyJPModule_convertBuffer(JPPyBuffer& buffer, PyObject *dtype, P
 		jint *a = accessor.get();
 		for (int i = 0; i < view.ndim; ++i)
 		{
-			a[i] = view.shape[i];
+			// A Java array length is an int; a larger dimension must not wrap.
+			// (max) is parenthesized because windows.h defines a max macro.
+			if (view.shape[i] > (std::numeric_limits<jint>::max)())
+			{
+				accessor.abort();
+				PyErr_SetString(PyExc_ValueError, "array size is too large for Java");
+				return nullptr;
+			}
+			a[i] = (jint) view.shape[i];
 		}
 		accessor.commit();
 		for (int i = 0; i < view.ndim - 1; ++i)
@@ -1093,6 +1141,12 @@ void PyJPModule_installGC(PyObject* module)
 
 	// Hook up our callback
 	JPPyObject collect = JPPyObject::call(PyObject_GetAttrString(module, "_collect"));
-	PyList_Append(callbacks.get(), collect.get());
-	JP_PY_CHECK();
+	int installed = PySequence_Contains(callbacks.get(), collect.get());
+	if (installed < 0)
+		JP_PY_CHECK();
+	if (installed == 0)
+	{
+		PyList_Append(callbacks.get(), collect.get());
+		JP_PY_CHECK();
+	}
 }

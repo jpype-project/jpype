@@ -14,8 +14,11 @@
    See NOTICE file for details.
  *****************************************************************************/
 #include <cstddef>
+#include <limits>
+#include <memory>
 #include "jpype.h"
 #include "pyjp.h"
+#include <exception>
 #include "jp_array.h"
 #include "jp_arrayclass.h"
 
@@ -45,6 +48,36 @@ static PyObject *PyJPArray_new(PyTypeObject *type, PyObject *args, PyObject *kwa
 	JP_PY_CATCH(nullptr);
 }
 
+// Attach the array to a new object.  Only the first __init__ of an object may do
+// so: two threads initializing the same object, or a repeated __init__, must not
+// replace an array that is already in use.  The check and both assignments happen
+// together, in the object's critical section.
+static void PyJPArray_adopt(JPJavaFrame &frame, PyObject *self,
+		std::unique_ptr<JPArray> &array, const JPValue &value)
+{
+	auto *arr = (PyJPArray*) self;
+	bool taken = false;
+	std::exception_ptr error;
+	Py_BEGIN_CRITICAL_SECTION(self);
+	try
+	{
+		if (arr->m_Array == nullptr)
+		{
+			PyJPValue_assignJavaSlot(frame, self, value);
+			arr->m_Array = array.release();
+			taken = true;
+		}
+	} catch (...)
+	{
+		error = std::current_exception();
+	}
+	Py_END_CRITICAL_SECTION();
+	if (error)
+		std::rethrow_exception(error);
+	if (!taken)
+		JP_RAISE(PyExc_TypeError, "Java array is already initialized");
+}
+
 static int PyJPArray_init(PyObject *self, PyObject *args, PyObject *kwargs)
 {
 	JP_PY_TRY("PyJPArray_init");
@@ -59,12 +92,16 @@ static int PyJPArray_init(PyObject *self, PyObject *args, PyObject *kwargs)
 	if (!PyArg_ParseTuple(args, "O", &v))
 		return -1;
 
+	// Calling __init__ again would replace the array without releasing it.
+	if (((PyJPArray*) self)->m_Array != nullptr)
+		JP_RAISE(PyExc_TypeError, "Java array is already initialized");
+
+	// The frame first: it raises after shutdownJVM(), which frees the class.
+	JPJavaFrame frame = JPJavaFrame::outer();
 	JPClass *cls = PyJPClass_getJPClass((PyObject*) Py_TYPE(self));
 	auto* arrayClass = dynamic_cast<JPArrayClass*> (cls);
 	if (arrayClass == nullptr)
 		JP_RAISE(PyExc_TypeError, "Class must be array type");
-
-	JPJavaFrame frame = JPJavaFrame::outer();
 
 	JPClass *valueCls = PyJPValue_getJPClass(v);
 	if (valueCls != nullptr)
@@ -74,10 +111,15 @@ static int PyJPArray_init(PyObject *self, PyObject *args, PyObject *kwargs)
 			JP_RAISE(PyExc_TypeError, "Class must be array type");
 		if (arrayClass2 != arrayClass)
 			JP_RAISE(PyExc_TypeError, "Array class mismatch");
+		// A _JArray made with __new__ but never initialized has no array.
+		if (PyObject_IsInstance(v, (PyObject*) PyJPArray_Type) && ((PyJPArray*) v)->m_Array == nullptr)
+			JP_RAISE(PyExc_TypeError, "Java array is not initialized");
 
 		// Check if the input is a PyJPArray and if it's a slice
-		// If so, we need to clone it to get the actual sliced elements
-		if (PyObject_IsInstance(v, (PyObject*) PyJPArray_Type))
+		// If so, we need to clone it to get the actual sliced elements.
+		// A Java array value is always wrapped as a PyJPArray, so the false
+		// branch is unreachable.
+		if (PyObject_TypeCheck(v, PyJPArray_Type)) // GCOVR_EXCL_BR_LINE
 		{
 			JPArray* srcArray = ((PyJPArray*) v)->m_Array;
 			if (srcArray->isSlice())
@@ -85,16 +127,16 @@ static int PyJPArray_init(PyObject *self, PyObject *args, PyObject *kwargs)
 				// Create a new array with the correct length and copy elements
 				jsize sliceLength = srcArray->getLength();
 				JPValue newArray = arrayClass->newArray(frame, sliceLength);
-				((PyJPArray*) self)->m_Array = new JPArray(newArray);
-				((PyJPArray*) self)->m_Array->setRange(0, sliceLength, 1, v);
-				PyJPValue_assignJavaSlot(frame, self, newArray);
+				std::unique_ptr<JPArray> array(new JPArray(newArray));
+				array->setRange(0, sliceLength, 1, v);
+				PyJPArray_adopt(frame, self, array, newArray);
 				return 0;
 			}
 		}
 
 		JPValue value(valueCls, PyJPValue_getJValue(frame, v));
-		reinterpret_cast<PyJPArray *>(self)->m_Array = new JPArray(value);
-		PyJPValue_assignJavaSlot(frame, self, value);
+		std::unique_ptr<JPArray> array(new JPArray(value));
+		PyJPArray_adopt(frame, self, array, value);
 		return 0;
 	}
 
@@ -105,9 +147,11 @@ static int PyJPArray_init(PyObject *self, PyObject *args, PyObject *kwargs)
 		if (length < 0 || length > 2147483647)
 			JP_RAISE(PyExc_ValueError, "Array size invalid");
 		JPValue newArray = arrayClass->newArray(frame, (int) length);
-		((PyJPArray*) self)->m_Array = new JPArray(newArray);
-		((PyJPArray*) self)->m_Array->setRange(0, (jsize) length, 1, v);
-		PyJPValue_assignJavaSlot(frame, self, newArray);
+		// Attach the array only once it is filled, so a failed copy leaves
+		// this object uninitialized rather than half-built.
+		std::unique_ptr<JPArray> array(new JPArray(newArray));
+		array->setRange(0, (jsize) length, 1, v);
+		PyJPArray_adopt(frame, self, array, newArray);
 		return 0;
 	}
 
@@ -118,8 +162,8 @@ static int PyJPArray_init(PyObject *self, PyObject *args, PyObject *kwargs)
 		if (length < 0 || length > 2147483647)
 			JP_RAISE(PyExc_ValueError, "Array size invalid");
 		JPValue newArray = arrayClass->newArray(frame, (int) length);
-		((PyJPArray*) self)->m_Array = new JPArray(newArray);
-		PyJPValue_assignJavaSlot(frame, self, newArray);
+		std::unique_ptr<JPArray> array(new JPArray(newArray));
+		PyJPArray_adopt(frame, self, array, newArray);
 		return 0;
 	}
 
@@ -131,8 +175,13 @@ static int PyJPArray_init(PyObject *self, PyObject *args, PyObject *kwargs)
 static void PyJPArray_dealloc(PyJPArray *self)
 {
 	JP_PY_TRY("PyJPArray_dealloc");
+	PyTypeObject *type = Py_TYPE(self);
 	delete self->m_Array;
-	Py_TYPE(self)->tp_free(self);
+	type->tp_free(self);
+	// Instances of a heap type hold a reference to it, which a custom
+	// dealloc must release.  Every JPype type is created from a spec,
+	// so it is a heap type.
+	Py_DECREF(type);
 	JP_PY_CATCH(); // GCOVR_EXCL_LINE
 }
 
@@ -155,7 +204,10 @@ static Py_ssize_t PyJPArray_len(PyJPArray *self)
 
 static PyObject* PyJPArray_length(PyJPArray *self, PyObject *closure)
 {
-	return PyLong_FromSsize_t(PyJPArray_len(self));
+	Py_ssize_t len = PyJPArray_len(self);
+	if (len < 0)
+		return nullptr;
+	return PyLong_FromSsize_t(len);
 }
 
 static PyObject *PyJPArray_getItem(PyJPArray *self, PyObject *item)
@@ -170,6 +222,9 @@ static PyObject *PyJPArray_getItem(PyJPArray *self, PyObject *item)
 		Py_ssize_t i = PyNumber_AsSsize_t(item, PyExc_IndexError);
 		if (i == -1 && PyErr_Occurred())
 			return nullptr;  // GCOVR_EXCL_LINE
+		// Java indexes with an int; a larger index must not wrap around.
+		if (i > (std::numeric_limits<jsize>::max)() || i < -(Py_ssize_t) (std::numeric_limits<jsize>::max)())
+			JP_RAISE(PyExc_IndexError, "array index out of bounds");
 		return self->m_Array->getItem((jsize) i).keep();
 	}
 
@@ -188,6 +243,12 @@ static PyObject *PyJPArray_getItem(PyJPArray *self, PyObject *item)
 			// This should point to a null array so we don't hold worthless
 			// memory, but this is a low priority
 			start = stop = 0;
+			step = 1;
+		} else if (slicelength == 1)
+		{
+			// One element; the step is unused but could be too large for
+			// a Java int (a[::2**32]).  A longer slice has |step| < length.
+			stop = start + 1;
 			step = 1;
 		}
 
@@ -222,7 +283,7 @@ static int PyJPArray_assignSubscript(PyJPArray *self, PyObject *item, PyObject *
 		JP_RAISE(PyExc_ValueError, "Null array");
 
 	// Watch out for self assignment
-	if (PyObject_IsInstance(value, (PyObject*) PyJPArray_Type))
+	if (PyObject_TypeCheck(value, PyJPArray_Type))
 	{
 		jobject v1 = PyJPValue_getJValue(frame, (PyObject *)self).l;
 		jobject v2 = PyJPValue_getJValue(frame, value).l;
@@ -235,6 +296,9 @@ static int PyJPArray_assignSubscript(PyJPArray *self, PyObject *item, PyObject *
 		Py_ssize_t i = PyNumber_AsSsize_t(item, PyExc_IndexError);
 		if (i == -1 && PyErr_Occurred())
 			return -1;  // GCOVR_EXCL_LINE
+		// Java indexes with an int; a larger index must not wrap around.
+		if (i > (std::numeric_limits<jsize>::max)() || i < -(Py_ssize_t) (std::numeric_limits<jsize>::max)())
+			JP_RAISE(PyExc_IndexError, "java array assignment out of bounds");
 		self->m_Array->setItem((jsize) i, value);
 		return 0;
 	}
@@ -251,6 +315,8 @@ static int PyJPArray_assignSubscript(PyJPArray *self, PyObject *item, PyObject *
 
 		if (slicelength <= 0)
 			return 0;
+		if (slicelength == 1)
+			step = 1;
 
 		self->m_Array->setRange((jsize) start, (jsize) slicelength, (jsize) step,  value);
 		return 0;
@@ -261,26 +327,105 @@ static int PyJPArray_assignSubscript(PyJPArray *self, PyObject *item, PyObject *
 	JP_PY_CATCH(-1);
 }
 
+// The JPArrayView is shared by all buffer exports of an array: it is created by the first export, counts the exports and
+// is destroyed by the last release. That bookkeeping (check, counting, deletion) is one critical section on the array
+// object; without it, concurrent exports create several views, lose counts and delete a view twice.
+//
+// Building a view is expensive (allocation, class lookup, JNI array access for multi-dimensional arrays), so it happens
+// outside the critical section. The first thread to publish wins; the losing view gives its Java elements back and is
+// deleted. The section therefore only guards the pointer and the reference count.
+static void PyJPArray_acquireView(PyJPArray *self, jobject collection, Py_buffer *out)
+{
+	JPArrayView *view = nullptr;
+	{
+		Py_BEGIN_CRITICAL_SECTION(self);
+		view = self->m_View;
+		if (view != nullptr)
+			view->reference();
+		Py_END_CRITICAL_SECTION();
+	}
+
+	if (view == nullptr)
+	{
+		// The array is not exported yet.  Build the view without holding the
+		// per-array lock and publish it only if no other thread won the race.
+		JPArrayView *created = nullptr;
+		if (collection != nullptr)
+			created = new JPArrayView(self->m_Array, collection);
+		else
+			created = new JPArrayView(self->m_Array);
+
+		{
+			Py_BEGIN_CRITICAL_SECTION(self);
+			if (self->m_View == nullptr)
+			{
+				self->m_View = created;
+				created = nullptr;
+			}
+			self->m_View->reference();
+			view = self->m_View;
+			Py_END_CRITICAL_SECTION();
+		}
+		// Another thread published first.  Our view pinned or copied the
+		// Java elements in its constructor; give them back before deleting it.
+		if (created != nullptr)
+		{
+			created->discard();
+			delete created;
+		}
+	}
+	*out = view->m_Buffer;
+}
+
+// Count one export less. Returns the view if this was the last one (it is no longer reachable from the array and
+// must be deleted by the caller), otherwise nullptr. Without a running JVM the Java resources are gone, so nothing is
+// released to it, but the view is shared and still belongs to every export that has not been released yet.
+static JPArrayView *PyJPArray_releaseView(PyJPArray *self, bool running)
+{
+	JPArrayView *dead = nullptr;
+	std::exception_ptr error;
+	Py_BEGIN_CRITICAL_SECTION(self);
+	try
+	{
+		if (self->m_View != nullptr && self->m_View->unreference(running))
+		{
+			dead = self->m_View;
+			self->m_View = nullptr;
+		}
+	} catch (...)
+	{
+		error = std::current_exception();
+	}
+	Py_END_CRITICAL_SECTION();
+	if (error)
+		std::rethrow_exception(error);
+	return dead;
+}
+
 static void PyJPArray_releaseBuffer(PyJPArray *self, Py_buffer *view)
 {
 	JP_PY_TRY("PyJPArrayPrimitive_releaseBuffer");
 	JPContext* context = JPContext_global;
+	JPArrayView *dead;
 	if (context->isRunning())
 	{
 		JPJavaFrame frame = JPJavaFrame::outer();
-		if (self->m_View == nullptr || !self->m_View->unreference())
-			return;
-	}
-	delete self->m_View;
-	self->m_View = nullptr;
-	JP_PY_CATCH(); // GCOVR_EXCL_LINE
+		dead = PyJPArray_releaseView(self, true);
+	} else
+		dead = PyJPArray_releaseView(self, false);
+	delete dead;
+	// bf_releasebuffer returns void, so an error here cannot be reported.
+	// Leaving it set would make the next unrelated C call fail with
+	// "returned a result with an exception set".  Swallow it, as the
+	// deallocators do.
+	JP_PY_CATCH_NONE(); // GCOVR_EXCL_LINE
 }
 
 int PyJPArray_getBuffer(PyJPArray *self, Py_buffer *view, int flags)
 {
 	JP_PY_TRY("PyJPArray_getBuffer");
 	JPJavaFrame frame = JPJavaFrame::outer();
-	if (self->m_Array == nullptr)
+	if (self->m_Array == nullptr || self->m_Array->getJava() == nullptr)
 		JP_RAISE(PyExc_ValueError, "Null array");
 
 	if (!self->m_Array->getClass()->isPrimitiveArray())
@@ -321,11 +466,8 @@ int PyJPArray_getBuffer(PyJPArray *self, Py_buffer *view, int flags)
 	// If it is rectangular so try to create a view
 	try
 	{
-		if (self->m_View == nullptr)
-			self->m_View = new JPArrayView(self->m_Array, result);
+		PyJPArray_acquireView(self, result, view);
 		JP_PY_CHECK();
-		self->m_View->reference();
-		*view = self->m_View->m_Buffer;
 
 		// If strides are not requested and this is a slice then fail
 		if ((flags & PyBUF_STRIDES) != PyBUF_STRIDES)
@@ -361,7 +503,7 @@ int PyJPArrayPrimitive_getBuffer(PyJPArray *self, Py_buffer *view, int flags)
 {
 	JP_PY_TRY("PyJPArrayPrimitive_getBuffer");
 	JPJavaFrame frame = JPJavaFrame::outer();
-	if (self->m_Array == nullptr)
+	if (self->m_Array == nullptr || self->m_Array->getJava() == nullptr)
 		JP_RAISE(PyExc_ValueError, "Null array");
 	try
 	{
@@ -371,12 +513,7 @@ int PyJPArrayPrimitive_getBuffer(PyJPArray *self, Py_buffer *view, int flags)
 			return -1;
 		}
 
-		if (self->m_View == nullptr)
-		{
-			self->m_View = new JPArrayView(self->m_Array);
-		}
-		self->m_View->reference();
-		*view = self->m_View->m_Buffer;
+		PyJPArray_acquireView(self, nullptr, view);
 
 		// We are always contiguous so no need to check that here.
 		view->readonly = 1;

@@ -28,6 +28,8 @@ public class JPypeReferenceSet
   ArrayList<Pool> pools = new ArrayList<>();
   Pool current;
   private int items;
+  // Set by flush(): later references are refused, for the caller to release.
+  private boolean closed;
 
   JPypeReferenceSet()
   {
@@ -44,11 +46,19 @@ public class JPypeReferenceSet
    * This should be O(1).
    *
    * @param ref
+   * @return false if the set was flushed, in which case the caller still
+   * owns the reference and must release it.
    */
-  synchronized void add(JPypeReference ref)
+  synchronized boolean add(JPypeReference ref)
   {
     if (ref.cleanup == 0)
-      return;
+      return true;
+    if (closed)
+    {
+      // Not tracked: the worker must not release it as well.
+      ref.cleanup = 0;
+      return false;
+    }
 
     this.items++;
     if (current == null)
@@ -68,25 +78,38 @@ public class JPypeReferenceSet
         if (pool.tail < SIZE)
         {
           current = pool;
-          return;
+          return true;
         }
       }
     }
+    return true;
+  }
+
+  /**
+   * Accepts references again after a flush().
+   */
+  synchronized void open()
+  {
+    closed = false;
   }
 
   /**
    * Remove a reference from the set.
    *
    * @param ref
+   * @return its cleanup function, which the caller now owns, or 0 if it was
+   * already removed or released by flush().
    */
-  synchronized void remove(JPypeReference ref)
+  synchronized long remove(JPypeReference ref)
   {
-    if (ref.cleanup == 0)
-      return;
+    long cleanup = ref.cleanup;
+    if (cleanup == 0)
+      return 0;
     pools.get(ref.pool).remove(ref);
     this.items--;
     ref.cleanup = 0;
     ref.pool = -1;
+    return cleanup;
   }
 
   /**
@@ -98,23 +121,46 @@ public class JPypeReferenceSet
    */
   void flush()
   {
-    for (Pool pool : pools)
+    // Taken under the lock and released outside it: releasing takes the
+    // GIL, and a Python thread holding the GIL may be waiting in add().
+    // A worker still running releases only what it removes first, so each
+    // reference is released once.  Once flushed the set refuses new
+    // references, so none is left behind.
+    long[] hosts;
+    long[] cleanups;
+    int n = 0;
+    synchronized (this)
     {
-      for (int i = 0; i < pool.tail; ++i)
+      closed = true;
+      hosts = new long[items];
+      cleanups = new long[items];
+      for (Pool pool : pools)
       {
-        JPypeReference ref = pool.entries[i];
-        long hostRef = ref.hostReference;
-        long cleanup = ref.cleanup;
-        // This is a sanity check to prevent calling a cleanup with a null
-        // pointer, it would only occur if we failed to manage a deleted
-        // item.
-        if (cleanup == 0)
-          continue;
-        ref.cleanup = 0;
-        JPypeReferenceNative.removeHostReference(hostRef, cleanup);
+        for (int i = 0; i < pool.tail; ++i)
+        {
+          JPypeReference ref = pool.entries[i];
+          long cleanup = ref.cleanup;
+          // Sanity check to prevent calling cleanup on a null pointer
+          if (cleanup == 0)
+            continue;
+          ref.cleanup = 0;
+          ref.pool = -1;
+          if (n == hosts.length)
+          {
+            hosts = java.util.Arrays.copyOf(hosts, n * 2 + 1);
+            cleanups = java.util.Arrays.copyOf(cleanups, n * 2 + 1);
+          }
+          hosts[n] = ref.hostReference;
+          cleanups[n] = cleanup;
+          n++;
+        }
+        pool.tail = 0;
       }
-      pool.tail = 0;
+      items = 0;
+      current = null;
     }
+    for (int i = 0; i < n; ++i)
+      JPypeReferenceNative.removeHostReference(hosts[i], cleanups[i]);
   }
 
 //<editor-fold desc="internal" defaultstate="collapsed">

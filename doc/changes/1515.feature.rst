@@ -1,0 +1,8 @@
+JPype now supports free-threaded Python (3.14t, 3.15t): ``_jpype`` declares
+again that it is safe without the GIL, so importing JPype no longer turns
+the GIL back on as it did in 1.8.
+
+Documented free-threaded support and the operations that remain
+process-global or serialized, and added the PyPI
+``Programming Language :: Python :: Free Threading :: 3 - Stable``
+classifier.

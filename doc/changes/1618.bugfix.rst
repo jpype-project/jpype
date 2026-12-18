@@ -1,0 +1,1 @@
+``List.count()`` on a Java list no longer raises ``AttributeError`` when the list holds a ``null``, or strings with ``convertStrings=True``; it counts like ``list.count()``, including ``None``.

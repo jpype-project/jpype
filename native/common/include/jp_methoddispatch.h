@@ -17,6 +17,7 @@
 #define _JPMETHODDISPATCH_H_
 
 #include <atomic>
+#include <memory>
 #include "jp_class.h"
 
 class JPMethodDispatch : public JPResource
@@ -83,7 +84,16 @@ private:
 	string        m_Name;
 	JPMethodList  m_Overloads;
 	jlong         m_Modifiers;
-	std::atomic<JPMethod*> m_LastOverload{nullptr};
+
+	// Cache of the last resolved overload.  m_CachedHash[i] holds an
+	// argument hash for which this dispatch chose m_Overloads[i], and
+	// m_LastIndex the overload chosen last.  The cache belongs to the
+	// dispatch: overloads are shared between the dispatches of a class
+	// and its subclasses, which have different candidate sets.  The two
+	// are read separately, but any hash stored for an overload is a valid
+	// result for that overload, so a mixed read is still correct.
+	std::unique_ptr<std::atomic<long>[]> m_CachedHash;
+	std::atomic<int> m_LastIndex{-1};
 } ;
 
 #endif // _JPMETHODDISPATCH_H_

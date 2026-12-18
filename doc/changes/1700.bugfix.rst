@@ -1,0 +1,3 @@
+Fixed a crash when a bound method whose function is not a Python function
+(for example a builtin or a Cython function) is passed where Java expects a
+functional interface.

@@ -1,0 +1,5 @@
+Fixed a race resolving the parameter and return types of a Java method
+lazily. On free-threaded Python, threads could observe a partially
+initialized method type cache and fail overload matching (for example
+reporting that no overload accepts a string). The cache is now published
+atomically only after it is complete.

@@ -17,6 +17,7 @@
 
 #include <Python.h>
 #include "jpype.h"
+#include "jp_boxedtype.h"
 #include "jp_arrayclass.h"
 #include "jp_classhints.h"
 #include "jp_proxy.h"
@@ -101,24 +102,33 @@ JPMethodMatch::JPMethodMatch(JPJavaFrame &frame, JPPyObjectVector& args, bool ca
 }
 
 JPConversion::~JPConversion() = default;
-JPClassHints::JPClassHints()
-{
-	m_ConvertJava = false;
-}
+JPClassHints::JPClassHints() = default;
 
-JPClassHints::~JPClassHints()
+// The conversions and every published list are owned by m_Owned and m_Lists
+// and released with them.  No reader can be active any more: the hints object
+// is dying.
+JPClassHints::~JPClassHints() = default;
+
+template <class Edit>
+void JPClassHints::update(Edit edit)
 {
-	for (auto & conversion : conversions)
-	{
-		delete conversion;
-	}
-	conversions.clear();
+	std::lock_guard<std::mutex> guard(m_Lock);
+	const ConversionList *current = m_Conversions.load(std::memory_order_relaxed);
+	auto next = current ? std::make_unique<ConversionList>(*current)
+			: std::make_unique<ConversionList>();
+	edit(*next);
+	const ConversionList *published = next.get();
+	m_Lists.emplace_back(std::move(next));
+	m_Conversions.store(published, std::memory_order_release);
 }
 
 JPMatch::Type JPClassHints::getConversion(JPMatch& match, JPClass *cls)
 {
 	JPConversion *best = nullptr;
-	for (auto & conversion : conversions)
+	const ConversionList *conversions = snapshot();
+	if (!conversions)
+		return match.type = JPMatch::_none;
+	for (auto & conversion : *conversions)
 	{
 		JPMatch::Type quality = conversion->matches(cls, match);
 		if (quality > JPMatch::_explicit)
@@ -172,6 +182,12 @@ public:
 		{
 			jvalue v = PyJPValue_getJValue(*match.frame, ret.get());
 			JP_TRACE("Value", v.l);
+			// Primitive classes never consult user conversions, so the target
+			// is a reference type and the result must be one too.
+			if (retCls->isPrimitive())
+				JP_RAISE(PyExc_TypeError, "Conversion to a Java object must not return a Java primitive");
+			if (v.l != nullptr && !match.frame->IsInstanceOf(v.l, cls->getJavaClass()))
+				JP_RAISE(PyExc_TypeError, "Conversion returned an object of the wrong Java type");
 			v.l = match.frame->NewLocalRef(v.l);
 			return v;
 		}
@@ -180,6 +196,8 @@ public:
 		{
 			jvalue v = proxy->getProxy();
 			JP_TRACE("Proxy", v.l);
+			if (!match.frame->IsInstanceOf(v.l, cls->getJavaClass()))
+				JP_RAISE(PyExc_TypeError, "Conversion returned a proxy of the wrong Java type");
 			v.l = match.frame->NewLocalRef(v.l);
 			return v;
 		}
@@ -231,7 +249,12 @@ void JPClassHints::addAttributeConversion(const string &attribute, PyObject *con
 {
 	JP_TRACE_IN("JPClassHints::addAttributeConversion", this);
 	JP_TRACE(attribute);
-	conversions.push_back(new JPAttributeConversion(attribute, conversion));
+	auto *created = new JPAttributeConversion(attribute, conversion);
+	update([this, created](ConversionList & list)
+	{
+		m_Owned.emplace_back(created);
+		list.push_back(created);
+	});
 	JP_TRACE_OUT;
 }
 
@@ -316,26 +339,37 @@ private:
 void JPClassHints::addTypeConversion(PyObject *type, PyObject *method, bool exact)
 {
 	JP_TRACE_IN("JPClassHints::addTypeConversion", this);
+	auto *created = new JPTypeConversion(type, method, exact);
+	// Set before publishing, so a reader that finds the conversion also sees the flag.
 	if (PyJPClass_Check(type))
-		m_ConvertJava = true;
-	conversions.push_back(new JPTypeConversion(type, method, exact));
+		m_ConvertJava.store(true, std::memory_order_release);
+	update([this, created](ConversionList & list)
+	{
+		m_Owned.emplace_back(created);
+		list.push_back(created);
+	});
 	JP_TRACE_OUT;
 }
 
 void JPClassHints::excludeConversion(PyObject *type)
 {
 	JP_TRACE_IN("JPClassHints::addTypeConversion", this);
-	conversions.push_front(new JPNoneConversion(type));
+	auto *created = new JPNoneConversion(type);
+	update([this, created](ConversionList & list)
+	{
+		m_Owned.emplace_back(created);
+		list.insert(list.begin(), created);
+	});
 	JP_TRACE_OUT;
 }
 
 void JPClassHints::getInfo(JPClass *cls, JPConversionInfo &info)
 {
-	for (auto iter = conversions.begin();
-			iter != conversions.end(); ++iter)
-	{
-		(*iter)->getInfo(cls, info);
-	}
+	const ConversionList *conversions = snapshot();
+	if (!conversions)
+		return;
+	for (auto conversion : *conversions)
+		conversion->getInfo(cls, info);
 }
 
 class JPHintsConversion : public JPConversion
@@ -398,6 +432,17 @@ public:
 		JPJavaFrame *frame = match.frame;
 		JP_TRACE("char[]");
 		jvalue res;
+
+		// bytes are decoded as UTF-8 here, but JArray(JChar)(b) widens each
+		// byte to one char.  Warn from convert() rather than matches() so
+		// overload resolution does not warn for candidates that lose.
+		if (PyBytes_Check(match.object))
+		{
+			if (PyErr_WarnEx(_JDeprecationWarning,
+					"Implicit conversion of bytes to char[] is deprecated and "
+					"will be removed; pass bytes.decode(<encoding>) instead", 1) < 0)
+				JP_PY_CHECK();
+		}
 
 		// Convert to a string
 		string str = JPPyString::asStringUTF8(match.object);
@@ -780,8 +825,24 @@ public:
 	jvalue convert(JPMatch &match) override
 	{
 		jvalue res;
-		JPPyObjectVector args(match.object, nullptr);
 		auto *cls = (JPClass*) match.closure;
+		// Box with valueOf, as Java's autoboxing does (Boolean.TRUE/FALSE,
+		// Java's cached small integers), rather than the boxed constructors,
+		// which are deprecated for removal.
+		auto *boxed = dynamic_cast<JPBoxedType*>(cls);
+		if (boxed != nullptr)
+		{
+			JPMatch prim(match.frame, match.object);
+			boxed->getPrimitive()->findJavaConversion(prim);
+			// Implicit or better only, as the constructor overload resolution
+			// it replaces would accept: JObject(1.5, Integer) must still fail.
+			if (prim.type >= JPMatch::_implicit)
+			{
+				res.l = boxed->box(*match.frame, prim.convert());
+				return res;
+			}
+		}
+		JPPyObjectVector args(match.object, nullptr);
 		JPValue pobj = cls->newInstance(*match.frame, args);
 		res.l = pobj.getJavaObject();
 		return res;
@@ -1008,7 +1069,16 @@ public:
 	jvalue convert(JPMatch &match) override
 	{
 		auto *cls = (JPClass*) match.closure;
-		return cls->getValueFromObject(*match.frame, JPValue(match.getJPClass(), match.getJValue()));
+		JPJavaFrame &frame = *match.frame;
+		// A typed null such as JObject(None, JInt) matches by its class, but
+		// has nothing to unbox; throw as Java does.
+		if (match.getJValue().l == nullptr)
+		{
+			frame.ThrowNew(frame.FindClass("java/lang/NullPointerException"),
+					"Cannot unbox a null value");
+			frame.check();
+		}
+		return cls->getValueFromObject(frame, JPValue(match.getJPClass(), match.getJValue()));
 	}
 } _unboxConversion;
 

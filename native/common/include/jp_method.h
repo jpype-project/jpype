@@ -15,6 +15,7 @@
  *****************************************************************************/
 #ifndef _JPMETHOD_H_
 #define _JPMETHOD_H_
+#include <atomic>
 #include "jp_modifier.h"
 class JPMethod;
 
@@ -37,6 +38,17 @@ public:
 			JPClass *returnType,
 			JPClassList&& parameterTypes);
 
+	/** Check if the return and parameter types have been resolved.
+	 *
+	 * Type resolution is lazy and happens on the first call. Several
+	 * threads may reach a method at the same time, so the flag is
+	 * published with release/acquire ordering after the types are set.
+	 */
+	bool hasParameters() const
+	{
+		return m_ParametersReady.load(std::memory_order_acquire);
+	}
+
 	/** Check to see if this overload matches the argument list.
 	 *
 	 * @param frame is the scope to hold Java local variables.
@@ -50,11 +62,17 @@ public:
 	JPMatch::Type matches(JPJavaFrame &frame, JPMethodMatch& match, bool isInstance, JPPyObjectVector& args);
 	JPPyObject invoke(JPJavaFrame &frame, JPMethodMatch& match, JPPyObjectVector& arg, bool instance);
 	JPPyObject invokeCallerSensitive(JPMethodMatch& match, JPPyObjectVector& arg, bool instance);
+	jobject getReceiver(JPJavaFrame& frame, JPMethodMatch& match);
 	JPValue invokeConstructor(JPJavaFrame &frame, JPMethodMatch& match, JPPyObjectVector& arg);
 
 	bool isAbstract() const
 	{
 		return JPModifier::isAbstract(m_Modifiers);
+	}
+
+	bool isProxy() const
+	{
+		return JPModifier::isProxy(m_Modifiers);
 	}
 
 	bool isConstructor() const
@@ -112,9 +130,9 @@ private:
 	jmethodID                m_MethodID{};
 	JPClass*                 m_ReturnType{};
 	JPClassList              m_ParameterTypes;
+	std::atomic<bool>        m_ParametersReady{false};
 	JPMethodList             m_MoreSpecificOverloads;
 	jint                     m_Modifiers{};
-	long                     m_Hash{-1};
 } ;
 
 #endif // _JPMETHOD_H_

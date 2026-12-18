@@ -1,0 +1,5 @@
+Fixed a race creating the null singleton of the reconstructing boxed
+types (``Boolean``, ``Byte``, ``Short``, ``Integer``, ``Long`` and
+``Character``). Concurrent casts of ``None`` could replace the cached
+instance, so null-ness checks based on singleton identity and comparisons
+such as ``!= 0`` could fail. The first published singleton is now kept.

@@ -20,6 +20,7 @@ import sys
 import unittest
 import jpype
 import subrun
+import common
 
 
 @subrun.TestCase
@@ -46,6 +47,61 @@ class ShutdownSignalRestoreTest(unittest.TestCase):
 
 
 class ShutdownSignalWarningTest(unittest.TestCase):
+
+    def testNoWarningAfterShutdown(self):
+        # The atexit hook shuts down again after an explicit shutdownJVM();
+        # that second shutdown must do nothing (#1697).  So must calling
+        # shutdownJVM() twice.  The warning only exists on POSIX; elsewhere
+        # this checks that the repeated shutdowns are harmless.
+        script = (
+            "import jpype\n"
+            "jpype.startJVM(convertStrings=False)\n"
+            "jpype.shutdownJVM()\n"
+            "jpype.shutdownJVM()\n"
+            "print('done')\n"
+        )
+        result = subprocess.run([sys.executable, "-c", script],
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                timeout=120)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(b"done", result.stdout)
+        self.assertNotIn(b"signal handlers were replaced", result.stderr)
+
+    # Starts its own threads; parallel copies only add JVM subprocesses.
+    @common.threadUnsafe
+    def testConcurrentShutdown(self):
+        # Several threads destroying the JVM at once must destroy it once:
+        # the claim is taken before DestroyJavaVM, which runs with the GIL
+        # released, so a second caller returns instead of destroying it
+        # again.  jpype.shutdownJVM() only runs on the main thread and holds
+        # a lock, so the threads call the native shutdown directly.  The main
+        # thread detaches first: DestroyJavaVM waits for every attached
+        # non-daemon thread, and the main thread is waiting in join().
+        # Without the claim the second DestroyJavaVM never returns.
+        script = (
+            "import threading, jpype, _jpype\n"
+            "jpype.startJVM(convertStrings=False)\n"
+            "jpype.JClass('java.lang.Thread').detach()\n"
+            "barrier = threading.Barrier(6)\n"
+            "errors = []\n"
+            "def work():\n"
+            "    barrier.wait()\n"
+            "    try:\n"
+            "        _jpype.shutdown(True, False)\n"
+            "    except Exception as ex:\n"
+            "        errors.append(repr(ex))\n"
+            "threads = [threading.Thread(target=work) for _ in range(6)]\n"
+            "for t in threads: t.start()\n"
+            "for t in threads: t.join()\n"
+            "print('errors', errors, 'started', jpype.isJVMStarted())\n"
+        )
+        for _ in range(3):
+            result = subprocess.run([sys.executable, "-c", script],
+                                    stdout=subprocess.PIPE,
+                                    stderr=subprocess.PIPE, timeout=60)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn(b"errors [] started False", result.stdout,
+                          result.stdout + result.stderr)
 
     def testRestoreWarning(self):
         if sys.platform == "win32":
@@ -250,6 +306,15 @@ class ShutdownTest(unittest.TestCase):
         cls.jobj = jpype.java.lang.Object()
         cls.jcls = jpype.JClass("java.lang.String")
         cls.jarray = jpype.JArray(jpype.JInt)([1, 2, 3, 4])
+        cls.jobjarray = jpype.JArray(jpype.JString)(["a", "b"])
+        cls.jobjiter = iter(cls.jobjarray)
+        cls.IntArray = jpype.JArray(jpype.JInt)
+        cls.jchar = jpype.JChar("a")
+        cls.jcharBoxed = jpype.java.lang.Character("b")
+        cls.jbool = jpype.JBoolean(True)
+        cls.jboolBoxed = jpype.java.lang.Boolean(True)
+        cls.jint = jpype.JInt(5)
+        cls.jdouble = jpype.JDouble(1.5)
 
         # Then blow everything up
         jpype.shutdownJVM()
@@ -293,3 +358,76 @@ class ShutdownTest(unittest.TestCase):
     def testStringStr(self):
         with self.assertRaises(jpype.JVMNotRunning):
             str(type(self).jstr)
+
+    # Values whose class shutdownJVM() frees.
+    def testArrayCtor(self):
+        with self.assertRaises(jpype.JVMNotRunning):
+            type(self).IntArray([1, 2])
+
+    def testObjectArrayCtor(self):
+        with self.assertRaises(jpype.JVMNotRunning):
+            type(type(self).jobjarray)(["x"])
+
+    # These already raised; kept so that later changes keep raising.
+    def testObjectArrayGet(self):
+        with self.assertRaises(jpype.JVMNotRunning):
+            type(self).jobjarray[0]
+
+    def testObjectArrayIter(self):
+        with self.assertRaises(jpype.JVMNotRunning):
+            next(type(self).jobjiter)
+
+    def testCharCtor(self):
+        with self.assertRaises(jpype.JVMNotRunning):
+            jpype.JChar("x")
+
+    # The char and boolean slots.
+    def testCharStr(self):
+        with self.assertRaises(jpype.JVMNotRunning):
+            str(type(self).jchar)
+
+    def testCharRepr(self):
+        with self.assertRaises(jpype.JVMNotRunning):
+            repr(type(self).jchar)
+
+    def testCharHash(self):
+        with self.assertRaises(jpype.JVMNotRunning):
+            hash(type(self).jchar)
+
+    def testCharCompare(self):
+        with self.assertRaises(jpype.JVMNotRunning):
+            type(self).jchar == "a"
+
+    def testCharAdd(self):
+        with self.assertRaises(jpype.JVMNotRunning):
+            type(self).jchar + 1
+
+    def testCharBool(self):
+        with self.assertRaises(jpype.JVMNotRunning):
+            bool(type(self).jchar)
+
+    def testBoxedCharStr(self):
+        with self.assertRaises(jpype.JVMNotRunning):
+            str(type(self).jcharBoxed)
+
+    def testBooleanStr(self):
+        with self.assertRaises(jpype.JVMNotRunning):
+            str(type(self).jbool)
+
+    def testBoxedBooleanRepr(self):
+        with self.assertRaises(jpype.JVMNotRunning):
+            repr(type(self).jboolBoxed)
+
+    # A hash slot reports its error as an error, not as a hash of 0.
+    def testIntHash(self):
+        with self.assertRaises(jpype.JVMNotRunning):
+            hash(type(self).jint)
+
+    def testDoubleHash(self):
+        with self.assertRaises(jpype.JVMNotRunning):
+            hash(type(self).jdouble)
+
+    def testObjectHash(self):
+        with self.assertRaises(jpype.JVMNotRunning):
+            hash(type(self).jobj)
+

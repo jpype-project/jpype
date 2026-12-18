@@ -1,0 +1,5 @@
+Fixed a race in exported array buffers on free-threaded Python.
+Concurrent exports of the same array could each create a separate
+internal view, corrupt the export reference count, and free the view
+twice. The view's creation, reference counting, and destruction are
+now serialized through a critical section on the array object.

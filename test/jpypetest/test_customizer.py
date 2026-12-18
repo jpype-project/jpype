@@ -20,6 +20,10 @@ import jpype
 from jpype.types import *
 from jpype import java
 import common
+import gc
+import pathlib
+import subrun
+import unittest
 try:
     import numpy as np
 except ImportError:
@@ -31,6 +35,7 @@ class CustomizerTestCase(common.JPypeTestCase):
         common.JPypeTestCase.setUp(self)
         self.fixture = JClass('jpype.common.Fixture')()
 
+    @common.threadUnsafe
     def testSticky(self):
         @jpype.JImplementationFor("jpype.override.A")
         class _A:
@@ -45,6 +50,7 @@ class CustomizerTestCase(common.JPypeTestCase):
         self.assertEqual(str(A.remove_), "jpype.override.A.remove")
         self.assertEqual(str(B.remove_), "jpype.override.B.remove")
 
+    @common.threadUnsafe
     def testStickyInheritanceAndInterfaceDepth(self):
         # General correctness coverage for sticky methods across an
         # inheritance chain and an interface extended farther down than
@@ -119,6 +125,7 @@ class CustomizerTestCase(common.JPypeTestCase):
         self.assertEqual(ISubOverride().remove(None), 100002)
         self.assertEqual(str(ISubOverride.remove_), "jpype.override.Overrides.ISubOverride.remove")
 
+    @common.threadUnsafe
     def testStickyMismatchedRenameStack(self):
         # Three sticky customizers stacked on the same target, the last
         # using a *different* rename than the first two. The first two
@@ -159,6 +166,7 @@ class CustomizerTestCase(common.JPypeTestCase):
         with self.assertRaises(AttributeError):
             IStackImpl().remove(None)
 
+    @common.threadUnsafe
     def testRetroactiveCustomizerComposition(self):
         # https://github.com/jpype-project/jpype/issues/1476
         #
@@ -216,3 +224,271 @@ class CustomizerTestCase(common.JPypeTestCase):
         # fix this was never set at all for a class created after the
         # retroactive registration.
         self.assertEqual(str(IRetroSub.removeA_), "jpype.override.Overrides.IRetroSub.remove")
+
+    @staticmethod
+    def _splitSubclasses(found):
+        # Classes defined in Python with a Java base ("class Sub(Number,
+        # internal=True)", as other tests do) have no Java class of their
+        # own, as in 1.7.1.  Everything else in the walk is a Java class.
+        java, python = [], []
+        for cls in found:
+            try:
+                cls.class_
+                java.append(cls)
+            except AttributeError:
+                python.append(cls)
+        return java, python
+
+    def assertNoCompanion(self, python):
+        # The hidden companions were named after their only base and
+        # defined in jpype's own modules; a class defined in Python code
+        # has its own name and the module it was written in.
+        for cls in python:
+            self.assertNotEqual([base.__name__ for base in cls.__bases__],
+                                [cls.__name__], cls)
+            self.assertNotIn(cls.__module__.split(".")[0], ("jpype", "_jpype"), cls)
+
+    def testSubclassesHaveJavaSlot(self):
+        # Every Java type reachable through __subclasses__() is a real Java
+        # class, so class_ works on each one (#1637).
+        jpype.JClass("java.lang.Thread")
+        # An anonymous Java subclass gets a shared "$Anonymous" type that
+        # stands in for its parent class.
+        jpype.JClass("jpype.types.VirtualTest").getCharAnonExtends()
+
+        class PythonDefined(jpype.JClass("java.lang.Number"), internal=True):
+            pass
+        todo, found = [jpype.JClass("java.lang.Object")], set()
+        while todo:
+            for sub in todo.pop().__subclasses__():
+                if sub not in found:
+                    found.add(sub)
+                    todo.append(sub)
+        java, python = self._splitSubclasses(found)
+        self.assertIn(PythonDefined, python)
+        self.assertNoCompanion(python)
+        names = [cls.__name__ for cls in java]
+        self.assertIn("java.lang.Number", names)
+        self.assertEqual(len(names), len(set(names)))
+        anonymous = [cls for cls in java if cls.__name__.endswith("$Anonymous")]
+        self.assertIn("jpype.types.VirtualTest.ClassCharSupplier$Anonymous",
+                      [cls.__name__ for cls in anonymous])
+        for cls in java:
+            if cls in anonymous:
+                self.assertEqual(cls.__bases__, (jpype.JClass(cls.class_),))
+            else:
+                self.assertIs(jpype.JClass(cls.class_), cls)
+        # The hidden types JPype builds instances with are left out above,
+        # but class_ still names the class they stand in for.
+
+    # One class of each kind.  The first group is given a hidden concrete
+    # companion type used to create instances; the second is not.
+    WITH_COMPANION = [
+        "java.lang.Object",                     # root
+        "java.lang.String",                     # final class
+        "java.util.ArrayList",                  # ordinary class
+        "java.lang.Number",                     # abstract class
+        "java.lang.Runnable",                   # interface
+        "java.util.List",                       # interface with a customizer
+        "java.util.concurrent.TimeUnit",        # enum
+        "java.lang.Thread$State",               # nested enum
+        "java.lang.Character$UnicodeBlock",     # nested class
+        "jpype.common.Fixture",                 # harness class
+    ]
+    WITHOUT_COMPANION = [
+        "java.lang.Integer",                    # boxed
+        "java.lang.Throwable",                  # throwable
+        "java.lang.IllegalArgumentException",   # exception
+        "[Ljava.lang.Object;",                  # object array
+        "[I",                                   # primitive array
+    ]
+
+    @staticmethod
+    def _companions(cls):
+        return [sub for sub in type.__subclasses__(cls)
+                if sub.__name__ == cls.__name__ and sub.__bases__ == (cls,)]
+
+    def testCompanionPerKind(self):
+        # Each kind is checked separately, so a kind that builds its
+        # companion differently can't hide behind another (#1637).
+        def set_class(comp, cls):
+            with self.assertRaises(AttributeError):
+                comp.class_ = cls.class_
+
+        checks = {
+            "__subclasses__": lambda comp, cls: self.assertNotIn(comp, cls.__subclasses__()),
+            "__name__": lambda comp, cls: self.assertEqual(comp.__name__, cls.__name__),
+            "class_": lambda comp, cls: self.assertEqual(comp.class_, cls.class_),
+            "JClass": lambda comp, cls: self.assertIs(jpype.JClass(comp), cls),
+            "_hints": lambda comp, cls: self.assertIs(comp._hints, cls._hints),
+            "__doc__": lambda comp, cls: self.assertEqual(comp.__doc__, cls.__doc__),
+            "[:]": lambda comp, cls: self.assertEqual(comp[:], cls[:]),
+            "[n]": lambda comp, cls: self.assertIs(type(comp[2]), type(cls[2])),
+            "issubclass": lambda comp, cls: self.assertTrue(issubclass(comp, cls)),
+            "_canConvertToJava": lambda comp, cls: self.assertEqual(
+                comp._canConvertToJava(None), cls._canConvertToJava(None)),
+            "_canCast": lambda comp, cls: self.assertEqual(comp._canCast(None), cls._canCast(None)),
+            "_convertToJava": lambda comp, cls: self.assertIs(
+                type(comp._convertToJava(None)), type(cls._convertToJava(None))),
+            "_cast": lambda comp, cls: self.assertIs(type(comp._cast(None)), type(cls._cast(None))),
+            # Last: on a broken build this assigns the missing slot and would
+            # hide failures in the checks above.
+            "class_ setter": set_class,
+        }
+        for name in self.WITH_COMPANION:
+            cls = jpype.JClass(name)
+            hidden = self._companions(cls)
+            with self.subTest(name=name):
+                self.assertEqual(len(hidden), 1)
+            for comp in hidden:
+                for check, test in checks.items():
+                    # Rendering java.lang.Object's javadoc changes what is
+                    # rendered for classes read later, which test_javadoc
+                    # depends on.
+                    if check == "__doc__" and name == "java.lang.Object":
+                        continue
+                    with self.subTest(name=name, check=check):
+                        test(comp, cls)
+        for name in self.WITHOUT_COMPANION:
+            with self.subTest(name=name):
+                cls = jpype.JClass(name)
+                self.assertEqual(self._companions(cls), [])
+                for sub in cls.__subclasses__():
+                    self.assertIs(jpype.JClass(sub.class_), sub)
+
+    def testCompanionCustomizeReachesClass(self):
+        cls = jpype.JClass("jpype.common.Fixture")
+        comp = self._companions(cls)[0]
+        comp._customize("_issue1637", 1637)
+        self.assertEqual(cls.__dict__["_issue1637"], 1637)
+        self.assertNotIn("_issue1637", comp.__dict__)
+
+    # Registers a customizer for java.lang.Number, which is process wide;
+    # each thread would also see the other threads' PythonDefined classes.
+    @common.threadUnsafe
+    def testRetroactiveClassInitSeesNoCompanion(self):
+        # A __jclass_init__ registered after the JVM started is applied to
+        # the existing subclasses, and none of them is a hidden companion
+        # (#1637).
+        jpype.JClass("java.lang.Integer")
+
+        class PythonDefined(jpype.JClass("java.lang.Number"), internal=True):
+            pass
+        seen = []
+
+        @jpype.JImplementationFor("java.lang.Number")
+        class _Probe:
+            def __jclass_init__(self):
+                seen.append(self)
+
+        self.assertIn(jpype.JClass("java.lang.Number"), seen)
+        self.assertIn(jpype.JClass("java.lang.Integer"), seen)
+        java, python = self._splitSubclasses(seen)
+        self.assertIn(PythonDefined, python)
+        self.assertNoCompanion(python)
+        for cls in java:
+            self.assertIs(jpype.JClass(cls.class_), cls)
+
+
+@subrun.TestCase(individual=True)
+class CustomizerFreshJVMTestCase(unittest.TestCase):
+    """ Customizers registered right after startJVM, each test in a new JVM.
+
+    A customizer for java.lang.Object reaches every class created later, so
+    these run outside the shared test JVM (#1637).
+    """
+
+    def setUp(self):
+        jpype.startJVM()
+
+    def testNoNullJavaSlotAmongSubclasses(self):
+        gc.collect()
+        todo, found = [jpype.JClass("java.lang.Object")], set()
+        while todo:
+            for sub in todo.pop().__subclasses__():
+                if sub not in found:
+                    found.add(sub)
+                    todo.append(sub)
+        self.assertTrue(found)
+        null = [sub for sub in found if not hasattr(sub, "class_")]
+        self.assertEqual(null, [])
+
+    def testRetroactiveClassInitOnObject(self):
+        jpype.JClass("java.lang.Thread")
+        failed, seen = [], []
+
+        @jpype.JImplementationFor("java.lang.Object")
+        class _Probe:
+            def __jclass_init__(self):
+                seen.append(self)
+                try:
+                    self.class_
+                except AttributeError as error:
+                    failed.append((self, error))
+
+        self.assertIn(jpype.JClass("java.lang.Object"), seen)
+        self.assertIn(jpype.JClass("java.lang.Thread"), seen)
+        self.assertEqual(len(seen), len(set(seen)))
+        self.assertEqual(failed, [])
+        # The hook also runs for classes created after the registration.
+        seen.clear()
+        ArrayDeque = jpype.JClass("java.util.ArrayDeque")
+        self.assertIn(ArrayDeque, seen)
+        self.assertEqual(failed, [])
+
+
+@subrun.TestCase(individual=True)
+class CustomizerFailedInitTestCase(unittest.TestCase):
+    """ A class whose customizer fails stays failed for the life of the JVM,
+    so each test runs in a new JVM (the class would otherwise show up as a
+    failed subclass in tests that walk every class).
+    """
+
+    def setUp(self):
+        root = pathlib.Path(__file__).parent.resolve()
+        jpype.addClassPath(root / "../classes")
+        jpype.startJVM()
+
+    def testFailedInitializerIsRaisedAgain(self):
+        # A class whose customizer raises is not left half-built: the first
+        # error is kept and raised again by every later lookup.
+        @jpype.JImplementationFor("jpype.customizer.FailedInit.Failing")
+        class _Failing:
+            def __jclass_init__(cls):
+                raise RuntimeError("customizer failed")
+
+        with self.assertRaisesRegex(RuntimeError, "customizer failed") as first:
+            JClass("jpype.customizer.FailedInit$Failing")
+        with self.assertRaises(RuntimeError) as second:
+            JClass("jpype.customizer.FailedInit$Failing")
+        self.assertIs(second.exception, first.exception)
+
+    def testFailedInnerInitializerFailsTheOuterClass(self):
+        # The outer class attaches its inner classes, so it fails with the
+        # same error rather than being built without one of them.
+        @jpype.JImplementationFor("jpype.customizer.FailedInit.Parent.Child")
+        class _Child:
+            def __jclass_init__(cls):
+                raise ValueError("child failed")
+
+        with self.assertRaisesRegex(ValueError, "child failed") as first:
+            JClass("jpype.customizer.FailedInit$Parent")
+        with self.assertRaises(ValueError) as second:
+            JClass("jpype.customizer.FailedInit$Parent")
+        self.assertIs(second.exception, first.exception)
+        with self.assertRaises(ValueError) as third:
+            JClass("jpype.customizer.FailedInit$Parent$Child")
+        self.assertIs(third.exception, first.exception)
+
+    def testFailedClassIsSkippedInOverloads(self):
+        # A failed class can't be converted to, so a call that matches another
+        # overload still works.
+        @jpype.JImplementationFor("jpype.customizer.FailedInit.Candidate")
+        class _Candidate:
+            def __jclass_init__(cls):
+                raise RuntimeError("candidate failed")
+
+        with self.assertRaisesRegex(RuntimeError, "candidate failed"):
+            JClass("jpype.customizer.FailedInit$Candidate")
+        User = JClass("jpype.customizer.FailedInitUser")
+        self.assertEqual(str(User.pick("x")), "object")

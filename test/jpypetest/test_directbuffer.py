@@ -44,6 +44,15 @@ class JBufferTestCase(common.JPypeTestCase):
         obj = self.cls.allocateDirect(10)
         memoryview(obj)
 
+    def testTypedNull(self):
+        # A typed null of a buffer type has no buffer to describe (#1695).
+        for name in ("Byte", "Char", "Short", "Int", "Long", "Float", "Double"):
+            with self.subTest(buffer=name):
+                obj = JObject(None, JClass("java.nio.%sBuffer" % name))
+                with self.assertRaisesRegex(ValueError, "Null buffer"):
+                    memoryview(obj)
+                self.assertTrue(java.util.Objects.isNull(obj))
+
     def testReadOnly(self):
         obj = self.cls.allocateDirect(10).asReadOnlyBuffer()
         mv = memoryview(obj)

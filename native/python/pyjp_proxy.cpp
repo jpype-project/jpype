@@ -28,9 +28,6 @@ extern "C"
 static PyObject *PyJPProxy_new(PyTypeObject *type, PyObject *args, PyObject *kwargs)
 {
 	JP_PY_TRY("PyJPProxy_new");
-	auto *self = (PyJPProxy*) type->tp_alloc(type, 0);
-	JP_PY_CHECK();
-
 	// Parse arguments
 	PyObject *instance;
 	PyObject *dispatch;
@@ -64,10 +61,23 @@ static PyObject *PyJPProxy_new(PyTypeObject *type, PyObject *args, PyObject *kwa
 		interfaces.push_back(cls);
 	}
 
-	if (dispatch == Py_None)
-		self->m_Proxy = new JPProxyDirect(self, interfaces);
-	else
-		self->m_Proxy = new JPProxyIndirect(self, interfaces);
+	// Allocate only after every argument has been validated so the error
+	// paths above have nothing to release.
+	auto *self = (PyJPProxy*) type->tp_alloc(type, 0);
+	JP_PY_CHECK();
+
+	try
+	{
+		if (dispatch == Py_None)
+			self->m_Proxy = new JPProxyDirect(self, interfaces);
+		else
+			self->m_Proxy = new JPProxyIndirect(self, interfaces);
+	} catch (...)
+	{
+		// dealloc tolerates a null m_Proxy/m_Target/m_Dispatch
+		Py_DECREF(self);
+		throw;
+	}
 	self->m_Target = instance;
 	self->m_Dispatch = dispatch;
 	self->m_Convert = (convert != 0);
@@ -122,9 +132,11 @@ void PyJPProxy_dealloc(PyJPProxy* self)
 
 static PyObject *PyJPProxy_class(PyJPProxy *self, void *context)
 {
+	JP_PY_TRY("PyJPProxy_class");
 	JPJavaFrame frame = JPJavaFrame::outer();
 	JPClass* cls = self->m_Proxy->getInterfaces()[0];
 	return PyJPClass_create(frame, cls).keep();
+	JP_PY_CATCH(nullptr);
 }
 
 static PyObject *PyJPProxy_inst(PyJPProxy *self, void *context)
@@ -143,9 +155,11 @@ static PyObject *PyJPProxy_equals(PyJPProxy *self, PyObject *other)
 
 static PyObject *PyJPProxy_hash(PyJPProxy *self)
 {
-	if (self->m_Target != Py_None)
-		return PyLong_FromLong((int) PyObject_Hash(self->m_Target));
-	return PyLong_FromLong((int) PyObject_Hash((PyObject*) self));
+	PyObject *target = (self->m_Target != Py_None) ? self->m_Target : (PyObject*) self;
+	Py_hash_t h = PyObject_Hash(target);
+	if (h == -1 && PyErr_Occurred())
+		return nullptr;
+	return PyLong_FromLong((int) h);
 }
 
 static PyObject *PyJPProxy_toString(PyJPProxy *self)
@@ -202,7 +216,7 @@ void PyJPProxy_initType(PyObject* module)
 
 JPProxy *PyJPProxy_getJPProxy(PyObject* obj)
 {
-	if (PyObject_IsInstance(obj, (PyObject*) PyJPProxy_Type))
+	if (PyObject_TypeCheck(obj, PyJPProxy_Type))
 		return ((PyJPProxy*) obj)->m_Proxy;
 	return nullptr;
 }

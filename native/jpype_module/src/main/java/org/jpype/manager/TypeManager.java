@@ -25,6 +25,7 @@ import java.lang.reflect.Member;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.lang.reflect.Proxy;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.nio.Buffer;
 import java.util.HashMap;
@@ -128,7 +129,10 @@ public class TypeManager
       return 0;
 
     long out;
-    if (cls.isSynthetic() && cls.getSimpleName().contains("$Lambda$"))
+    // Lambda classes are named Outer$$Lambda$N/0x... up to JDK 20 and
+    // Outer$$Lambda/0x... from JDK 21, so only match the common "$$Lambda".
+    if (cls.isSynthetic() && cls.getName().contains("$$Lambda")
+            && cls.getInterfaces().length > 0)
     {
       // If is it lambda, we need a special wrapper
       // we don't want to create a class each time in that case.
@@ -237,22 +241,18 @@ public class TypeManager
       {
         sb.append(".");
         sb.append(parts[i]);
-        // The 1-arg Class.forName forces a full class load (runs static
-        // initializers) as a needed side effect before the nested-class
-        // scan below can proceed correctly - the returned Class<?> itself
-        // is not what's needed here, and neither is the exception path
-        // alone. Do not "simplify" this to a bare Class.forName(...) call:
-        // this exact line has been caught between two static checkers
-        // before - one flags the unused variable, the other flags a call
-        // whose result isn't captured. Suppressed, not fixed, deliberately.
-        // codeql[java/local-variable-is-never-read]
-        Class<?> cls = Class.forName(sb.toString());
+        // Probe whether the prefix names a class; a ClassNotFoundException
+        // moves on to the next, longer prefix. The JPype class loader must
+        // be named explicitly: the one-argument form only searches the
+        // system loader, so classes added with addClassPath() after startup
+        // would not be found.
+        Class.forName(sb.toString(), true, classLoader);
         for (int j = i + 1; j < parts.length; ++j)
         {
           sb.append("$");
           sb.append(parts[j]);
         }
-        return Class.forName(sb.toString());
+        return Class.forName(sb.toString(), true, classLoader);
       } catch (ClassNotFoundException ex)
       {
       }
@@ -700,6 +700,42 @@ public class TypeManager
     }
   }
 
+  /**
+   * Find the method a proxy class method implements: java.lang.Object's for
+   * equals, hashCode and toString (as Proxy does), otherwise an interface
+   * method with the same name, parameters and return type.
+   *
+   * A proxy class declares one method for each distinct return type when its
+   * interfaces declare a method with different (covariant) return types. The
+   * return type selects which of them a call reaches, and that method chooses
+   * the Method its InvocationHandler receives.
+   */
+  static Method proxyTarget(Class<?> cls, Method method)
+  {
+    Method target = findPublicMethod(Object.class, method);
+    if (target != null)
+      return target;
+    for (Class<?> intf : cls.getInterfaces())
+    {
+      target = findPublicMethod(intf, method);
+      if (target != null)
+        return target;
+    }
+    return method;
+  }
+
+  private static Method findPublicMethod(Class<?> cls, Method method)
+  {
+    for (Method m : cls.getMethods())
+    {
+      if (m.getName().equals(method.getName())
+              && m.getReturnType() == method.getReturnType()
+              && Arrays.equals(m.getParameterTypes(), method.getParameterTypes()))
+        return m;
+    }
+    return null;
+  }
+
   private long createMethodDispatch(
           ClassDescriptor desc,
           String key,
@@ -787,13 +823,22 @@ public class TypeManager
         modifiers |= ModifierCode.BEAN_MUTATOR.value;
       if (isBeanAccessor(method))
         modifiers |= ModifierCode.BEAN_ACCESSOR.value;
-      if (isCallerSensitive(method))
+      // A method generated on a proxy class is called through the id of
+      // the method it implements; ART rejects JNI calls through the ids of
+      // proxy methods.
+      Method target = method;
+      if (Proxy.isProxyClass(desc.cls))
+      {
+        target = proxyTarget(desc.cls, method);
+        modifiers |= ModifierCode.PROXY.value;
+      }
+      if (isCallerSensitive(target))
         modifiers |= ModifierCode.CALLER_SENSITIVE.value;
 
       ov.ptr = typeFactory.defineMethod(context,
               desc.classPtr,
               method.toString(),
-              method,
+              target,
               precedencePtrs,
               modifiers);
       overloadPtrs[--n] = ov.ptr;
@@ -892,10 +937,16 @@ public class TypeManager
    */
   public static LinkedList<Method> filterOverridden(Class<?> cls, Method[] methods)
   {
+    HashMap<String, List<Method>> byName = new HashMap<>();
+    for (Method m : cls.getMethods())
+    {
+      byName.computeIfAbsent(m.getName(), k -> new ArrayList<>()).add(m);
+    }
     LinkedList<Method> out = new LinkedList<>();
     for (Method method : methods)
     {
-      if (!Modifier.isPublic(method.getModifiers()) || isOverridden(cls, method))
+      if (!Modifier.isPublic(method.getModifiers())
+              || isOverridden(cls, method, byName.get(method.getName())))
         continue;
       out.add(method);
     }
@@ -913,13 +964,44 @@ public class TypeManager
    */
   public static boolean isOverridden(Class<?> cls, Method method)
   {
+    return isOverridden(cls, method, Arrays.asList(cls.getMethods()));
+  }
+
+  static boolean isOverridden(Class<?> cls, Method method, List<Method> sameName)
+  {
     try
     {
-      return !method.equals(cls.getMethod(method.getName(), method.getParameterTypes()));
+      Method chosen = cls.getMethod(method.getName(), method.getParameterTypes());
+      return !method.equals(narrowestReturn(chosen, sameName));
     } catch (NoSuchMethodException | SecurityException ex)
     {
       return false;
     }
+  }
+
+  /**
+   * A class can declare several public methods with the same name and
+   * parameters but different return types, such as a proxy whose interfaces
+   * declare a method with covariant return types, or a covariant override
+   * and its bridge. Of these, choose the one with the most specific return
+   * type, as Java does. HotSpot's Class.getMethod makes this choice, but not
+   * every JVM's does (Android's runtime can return another). Methods
+   * declared by other classes are left to Class.getMethod.
+   */
+  static Method narrowestReturn(Method chosen, List<Method> candidates)
+  {
+    if (candidates == null)
+      return chosen;
+    for (Method m : candidates)
+    {
+      if (m.getDeclaringClass() == chosen.getDeclaringClass()
+              && m.getName().equals(chosen.getName())
+              && m.getReturnType() != chosen.getReturnType()
+              && chosen.getReturnType().isAssignableFrom(m.getReturnType())
+              && Arrays.equals(m.getParameterTypes(), chosen.getParameterTypes()))
+        chosen = m;
+    }
+    return chosen;
   }
 
   /**

@@ -1,0 +1,8 @@
+Fixed several test-isolation problems in the free-threaded parallel test
+suite: the shutdown hook test is marked thread-unsafe, tests using
+``unittest.subTest`` no longer do so when they run concurrently, and the
+pickle tests use a private temporary file per thread instead of one
+shared ``test.pic``.  The field-attribute tests now use a per-thread
+fixture object and serialize only their writes to Java static fields, so
+they run concurrently again instead of being marked thread-unsafe.
+Static-field writes in the remaining tests take the same lock.

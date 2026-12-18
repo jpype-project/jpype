@@ -1,0 +1,3 @@
+Assigning ``__class__`` on a Java object now raises ``TypeError``. Relabelling an
+object with another Java type with the same layout let Java write past the end
+of an array.

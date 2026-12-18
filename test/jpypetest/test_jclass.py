@@ -31,9 +31,6 @@ class JClassTestCase(common.JPypeTestCase):
     - ``mro``
     """
 
-    def setUp(self):
-        common.JPypeTestCase.setUp(self)
-
     def testGetAttrPyMethod(self):
         cls = JClass('java.util.Iterator')
         obj = JClass('java.util.ArrayList')()
@@ -87,12 +84,14 @@ class JClassTestCase(common.JPypeTestCase):
 
     def testGetAttrStaticField_2(self):
         cls = JClass('jpype.common.Fixture')
-        cls.static_object_field = "fred"
-        self.assertEqual(cls.static_object_field, "fred")
+        with common.staticFixtureLock:
+            cls.static_object_field = "fred"
+            self.assertEqual(cls.static_object_field, "fred")
 
     def testSetAttrStaticField_3(self):
         cls = JClass('jpype.common.Fixture')
-        cls.static_object_field = "fred"
+        with common.staticFixtureLock:
+            cls.static_object_field = "fred"
 
     def testGetAttrField(self):
         cls = JClass('jpype.common.Fixture')
@@ -282,3 +281,119 @@ class JClassTestCase(common.JPypeTestCase):
         # failures.  A partial loaded class can lead to crashes.
         with self.assertRaises(JClass("java.lang.NoClassDefFoundError")):
             JClass("org.jpype.unsatisfied.TestClass")
+
+
+class JClassLambdaTestCase(common.JPypeTestCase):
+    """ A lambda is wrapped as its functional interface, not as the hidden
+    synthetic class the JVM generates for it. """
+
+    def testLambdaIsItsInterface(self):
+        Function = jpype.JClass("java.util.function.Function")
+        f = Function.identity()
+        self.assertIs(type(f), Function)
+        self.assertNotIn("Lambda", type(f).__name__)
+
+    def testDifferentLambdasShareOneType(self):
+        Function = jpype.JClass("java.util.function.Function")
+        UnaryOperator = jpype.JClass("java.util.function.UnaryOperator")
+        self.assertIs(type(Function.identity()), type(Function.identity()))
+        self.assertIs(type(UnaryOperator.identity()), UnaryOperator)
+
+    def testLambdaStillWorks(self):
+        Function = jpype.JClass("java.util.function.Function")
+        f = Function.identity()
+        self.assertEqual(f.apply("x"), "x")
+        self.assertIsInstance(f, Function)
+
+    def testRegularClassesUnaffected(self):
+        # A synthetic or hidden-looking name must not matter for ordinary
+        # classes, only for lambda proxies.
+        ArrayList = jpype.JClass("java.util.ArrayList")
+        self.assertIs(type(ArrayList()), ArrayList)
+
+
+class JClassFinalTestCase(common.JPypeTestCase):
+
+    def testExtendFinalClass(self):
+        # java.lang.String is final: creating a subclass must fail rather
+        # than silently produce a class whose Java base cannot be extended.
+        String = jpype.JClass("java.lang.String")
+        with self.assertRaisesRegex(TypeError, "Cannot extend final class"):
+            class Sub(String, internal=True):
+                pass
+
+    def testExtendFinalBoxedClass(self):
+        with self.assertRaisesRegex(TypeError, "Cannot extend final class"):
+            class Sub(jpype.JClass("java.lang.Integer"), internal=True):
+                pass
+
+    def testExtendNonFinalClass(self):
+        # A non-final class is still a valid base.
+        Base = jpype.JClass("java.lang.Number")
+        class Sub(Base, internal=True):
+            pass
+        self.assertIn(Base, Sub.__mro__)
+
+
+class JClassGenericWrapperTestCase(common.JPypeTestCase):
+    # JInterface, JArray and JException stand for a group of Java classes
+    # and have no single Java class behind them.  The class methods
+    # used to dereference that missing class and crash the process.
+
+    def testNoJavaClass(self):
+        for cls in (jpype.JInterface, jpype.JArray, jpype.JException):
+            with self.subTest(cls=cls.__name__):
+                with self.assertRaisesRegex(AttributeError, "not a specific Java class"):
+                    cls._hints
+                self.assertFalse(hasattr(cls, "_hints"))
+                for method in (cls._cast, cls._canCast,
+                               cls._canConvertToJava, cls._convertToJava):
+                    with self.assertRaisesRegex(TypeError, "not a specific Java class"):
+                        method(1)
+                with self.assertRaisesRegex(TypeError, "not a specific Java class"):
+                    cls @ 1
+
+    def testSetHints(self):
+        # AttributeError, as for a class whose hints are already set.
+        for cls in (jpype.JInterface, jpype.JArray, jpype.JException):
+            with self.subTest(cls=cls.__name__):
+                with self.assertRaisesRegex(AttributeError, "not a specific Java class"):
+                    cls._hints = None
+
+    def testValueBeforeClass(self):
+        # "value @ cls" reaches the cast slot with the value first.
+        for cls in (jpype.JObject, JClass("java.lang.String"), jpype.JInterface):
+            with self.subTest(cls=cls.__name__):
+                with self.assertRaisesRegex(TypeError, "unsupported operand"):
+                    1 @ cls
+                with self.assertRaisesRegex(TypeError, "unsupported operand"):
+                    "a" @ cls
+
+    def testValueBeforePackage(self):
+        # The package "@" slot had the same reversed-operand crash.
+        java = jpype.JPackage("java")
+        for value in (1, "a", []):
+            with self.assertRaisesRegex(TypeError, "unsupported operand"):
+                value @ java
+
+    def testCastStillWorks(self):
+        self.assertEqual(JClass("java.lang.Object") @ JString("a"), "a")
+        self.assertIsInstance(jpype.JObject @ JString("a"), jpype.JObject)
+        self.assertIsNotNone(jpype.JObject._hints)
+
+    @common.threadUnsafe  # other threads move the reference count
+    def testIndexKeepsReference(self):
+        # Indexing a wrapper with no Java class released the index object,
+        # so repeating JArray[JInt] eventually freed JInt.
+        import sys
+        item = JClass("java.lang.String")
+        before = sys.getrefcount(item)
+        for _ in range(100):
+            jpype.JArray[item]
+        for cls in (jpype.JInterface, jpype.JException):
+            for _ in range(100):
+                try:
+                    cls[item]
+                except (AttributeError, TypeError):
+                    pass
+        self.assertEqual(sys.getrefcount(item), before)

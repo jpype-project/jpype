@@ -60,3 +60,14 @@ class FunctionalTestCase(common.JPypeTestCase):
         Predicate = jpype.JClass("java.util.function.Predicate")
         fun = Predicate @ (lambda x: True)
         self.assertTrue(fun.test(fun))
+
+    def testBoundNonPythonFunction(self):
+        # A bound method whose function is not a Python function (here a
+        # method descriptor; also a builtin or Cython function) is accepted
+        # as a plain callable, without counting its arguments (#1696).
+        import types
+        seen = []
+        bound = types.MethodType(list.append, seen)
+        ArrayList = jpype.JClass("java.util.ArrayList")
+        ArrayList([1, 2]).forEach(bound)
+        self.assertEqual(seen, [1, 2])

@@ -1,0 +1,1 @@
+``jpype.nio.convertToDirectBuffer()`` keeps a read-only source exported while buffers derived from the result (``duplicate()``, ``slice()``) still use it, and releases the export when the direct buffer cannot be created, so the source can be closed or resized again.

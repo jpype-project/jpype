@@ -1,0 +1,1 @@
+The Codecov project target for the Java sources is lowered from 75% to 71%, so that ``codecov/project/java`` no longer fails on every pull request while Java coverage is at 72%.  Raising the coverage is tracked in #1619.

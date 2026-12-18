@@ -46,8 +46,8 @@ LLNL-CODE- 812311
 .. _PypiVersion: https://badge.fury.io/py/JPype1
 .. |Conda| image:: https://img.shields.io/conda/v/conda-forge/jpype1.svg
 .. _Conda: https://anaconda.org/conda-forge/jpype1
-.. |TestsCI| image:: https://dev.azure.com/jpype-project/jpype/_apis/build/status/jpype-project.jpype?branchName=master
-.. _TestsCI: https://dev.azure.com/jpype-project/jpype/_build/latest?definitionId=1&branchName=master
+.. |TestsCI| image:: https://github.com/jpype-project/jpype/actions/workflows/build.yml/badge.svg?branch=master
+.. _TestsCI: https://github.com/jpype-project/jpype/actions/workflows/build.yml?query=branch%3Amaster
 .. |Docs| image:: https://img.shields.io/readthedocs/jpype.svg
 .. _Docs: http://jpype.readthedocs.org/en/latest/
 .. |Codecov| image:: https://codecov.io/gh/jpype-project/jpype/branch/master/graph/badge.svg

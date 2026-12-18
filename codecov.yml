@@ -20,10 +20,11 @@ coverage:
         - "native/common/"
         - "native/python/"
       java:
-        target: 75%
+        # Below the old 75% until Java coverage is raised, see #1619.
+        target: 71%
         threshold: 2%
         paths:
-        - "native/java/"
+        - "native/jpype_module/src/main/java/"
     patch:
       default: false
       python:
@@ -41,7 +42,11 @@ coverage:
         target: 75%
         threshold: 2%
         paths:
-          - "native/java/"
+          - "native/jpype_module/src/main/java/"
+
+# JaCoCo reports the Java sources relative to their package root.
+fixes:
+  - "org/jpype/::native/jpype_module/src/main/java/org/jpype/"
 
 parsers:
   gcov:

@@ -27,7 +27,11 @@ public:
 	JPArrayView(JPArray* array, jobject collection);
 	~JPArrayView();
 	void reference();
-	bool unreference();
+	bool unreference(bool release = true);
+	// Release the Java elements of a view that was never published (it lost
+	// the race to become the array's export).  Its reference count is still
+	// zero, so unreference() would never release them.
+	void discard();
 public:
 	JPArray *m_Array;
 	void *m_Memory{};

@@ -1,0 +1,4 @@
+A weak reference to a bound Java method no longer points at freed memory once
+the method is gone, attributes set on a bound method are released, and Java
+arrays, buffers, bound methods and ``synchronized()`` monitors no longer leak a
+reference to their Python type.

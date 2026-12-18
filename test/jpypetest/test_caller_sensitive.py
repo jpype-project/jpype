@@ -15,6 +15,7 @@
 #   See NOTICE file for details.
 #
 # *****************************************************************************
+import _jpype
 import jpype
 import common
 
@@ -110,3 +111,135 @@ class JCallerSensitiveCase(common.JPypeTestCase):
     def testStackWalker2(self):
         self.assertEqual(self.obj.callStackWalker2(), jpype.JClass(
             jpype.java.lang.Class.forName("org.jpype.Reflector0")).class_)
+
+    PRIMITIVES = [
+        ("callBoolean", True, False),
+        ("callByte", 5, 6),
+        ("callChar", "a", "b"),
+        ("callShort", 300, 301),
+        ("callArg1", 41, 41),
+        ("callLong", 2**40, 2**40 + 1),
+        ("callFloat", 1.5, 3.0),
+        ("callDouble", 0.25, 0.5),
+    ]
+
+    def testPrimitiveKinds(self):
+        for method, value, expected in self.PRIMITIVES:
+            with self.subTest(method=method, receiver="bound"):
+                self.assertEqual(getattr(self.obj, method)(value), expected)
+            with self.subTest(method=method, receiver="class"):
+                self.assertEqual(getattr(self.Class, method)(self.obj, value), expected)
+
+    def testStaticPrimitive(self):
+        self.assertEqual(self.Class.callLongStatic(2**40), 2**40 + 1)
+        self.assertEqual(self.obj.callLongStatic(2**40), 2**40 + 1)
+
+    def testArray(self):
+        self.assertEqual(list(self.obj.callArray([1, 2, 3])), [1, 2, 3])
+
+    def testVarArgsEmpty(self):
+        self.assertEqual(tuple(self.obj.callVarArgs(1)), ())
+
+    def testThrows(self):
+        with self.assertRaisesRegex(jpype.JClass("java.lang.IllegalStateException"), "boom"):
+            self.obj.callThrows("boom")
+
+    @common.requireInstrumentation
+    def testReflectivePath(self):
+        # Entering the reflective call raises while this fault is set.
+        self.addCleanup(_jpype.fault, None)
+        calls = [
+            ("static", lambda: self.Class.callLongStatic(1)),
+            ("static as member", lambda: self.obj.callLongStatic(1)),
+            ("bound", lambda: self.obj.callLong(1)),
+            ("class", lambda: self.Class.callLong(self.obj, 1)),
+            ("null", lambda: self.Class.callLong(None, 1)),
+        ]
+        for name, call in calls:
+            with self.subTest(call=name):
+                _jpype.fault("JPMethod::invokeCallerSensitive")
+                with self.assertRaisesRegex(SystemError, "fault"):
+                    call()
+
+    def testNullReceiver(self):
+        # The same errors as a call made directly through JNI.
+        NPE = jpype.JClass("java.lang.NullPointerException")
+        for receiver in (None, jpype.JObject(None, self.Class)):
+            with self.subTest(receiver=receiver):
+                with self.assertRaises(NPE):
+                    self.Class.callIntegerMember(receiver)
+                with self.assertRaises(NPE):
+                    self.Class.callVoidMember(receiver)
+                with self.assertRaises(NPE):
+                    self.Class.callLong(receiver, 1)
+                with self.assertRaisesRegex(ValueError, "null object"):
+                    self.Class.callObjectMember(receiver)
+
+
+class JCallerSensitiveInterfaceCase(common.JPypeTestCase):
+    """A Python implementation of an interface whose methods are caller
+    sensitive, called bound and with the Python object as the receiver of
+    an unbound call (#1639)."""
+
+    def setUp(self):
+        common.JPypeTestCase.setUp(self)
+        if not jpype.getJVMVersion() > (1, 8, 0):
+            raise common.unittest.SkipTest
+        self.Intf = Intf = jpype.JClass("jpype.method.CallerInterface")
+
+        @jpype.JImplements(Intf)
+        class Impl:
+            def __init__(self):
+                self.voids = 0
+
+            @jpype.JOverride
+            def callInt(self, v):
+                return v + 1
+
+            @jpype.JOverride
+            def callObject(self, v):
+                return "<%s>" % v
+
+            @jpype.JOverride
+            def callVoid(self):
+                self.voids += 1
+
+        self.impl = Impl()
+
+    def receivers(self):
+        Intf = self.Intf
+        for name, recv in (("python object", self.impl),
+                           ("JProxy", jpype.JProxy(Intf, inst=self.impl))):
+            yield name, lambda method, *args, r=recv: getattr(Intf, method)(r, *args)
+        bound = jpype.JObject(self.impl, Intf)
+        yield "bound", lambda method, *args: getattr(bound, method)(*args)
+
+    @common.requireInstrumentation
+    def testReflectivePath(self):
+        # Entering the reflective call raises while this fault is set.
+        self.addCleanup(_jpype.fault, None)
+        for name, call in self.receivers():
+            for method, args in (("callInt", (1,)), ("callDefault", (1,))):
+                with self.subTest(receiver=name, method=method):
+                    _jpype.fault("JPMethod::invokeCallerSensitive")
+                    with self.assertRaisesRegex(SystemError, "fault"):
+                        call(method, *args)
+        with self.assertRaisesRegex(SystemError, "fault"):
+            _jpype.fault("JPMethod::invokeCallerSensitive")
+            self.Intf.callInt(None, 1)
+
+    def testValues(self):
+        for name, call in self.receivers():
+            with self.subTest(receiver=name):
+                self.assertEqual(call("callInt", 41), 42)
+                self.assertEqual(call("callObject", "x"), "<x>")
+                self.assertEqual(call("callDefault", 1), 3)
+                before = self.impl.voids
+                self.assertIsNone(call("callVoid"))
+                self.assertEqual(self.impl.voids, before + 1)
+
+    def testNullReceiver(self):
+        with self.assertRaises(jpype.JClass("java.lang.NullPointerException")):
+            self.Intf.callInt(None, 1)
+        with self.assertRaisesRegex(ValueError, "null object"):
+            self.Intf.callObject(None, "x")
