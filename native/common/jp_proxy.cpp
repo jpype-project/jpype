@@ -302,8 +302,11 @@ jvalue JPProxy::getProxy()
 
 	// Check and create must be one step: threads converting the same proxy for
 	// the first time would otherwise each create a Java object and overwrite
-	// m_Ref, so one Python proxy would be several Java objects.  Proxy.newInstance
-	// does not call back into Python, so holding the lock across it is safe.
+	// m_Ref, so one Python proxy would be several Java objects.  Nothing under the
+	// lock can reach getProxy again or wait on another thread's lock: the one
+	// call into Python is releaseProxyPython, when a stopped reference queue
+	// releases a reference immediately, and it only drops a reference the
+	// caller still holds.
 	std::lock_guard<std::mutex> guard(m_Lock);
 	jobject instance = nullptr;
 	if (m_Ref != nullptr)

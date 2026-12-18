@@ -17,8 +17,8 @@
 # *****************************************************************************
 """Setting an attribute while the class attribute is being replaced.
 
-PyJPValue_setattro and PyJPClass_setattro look the descriptor up with
-PyJP_GetAttrDescriptor, which takes a borrowed reference from the type
+PyJPValue_setattro (and PyJPClass_setattro, which is not exercised here) look
+the descriptor up with PyJP_GetAttrDescriptor, which takes a borrowed reference from the type
 dictionary (PyDict_GetItem) and increments it afterwards.  Without a GIL,
 another thread replacing that dictionary entry (``cls._customize``, a
 retroactive customizer, or a plain class attribute assignment) can free the
@@ -40,6 +40,9 @@ cls = jpype.JClass("java.util.ArrayList")
 obj = cls()
 stop = threading.Event()
 errors = []
+# The attribute must exist before the assigning threads start, or one of them
+# can run first and fail with a missing field.
+cls._customize("ftprop", property(lambda self: 1, lambda self, value: None))
 
 def replace():
     def fset(self, value):
