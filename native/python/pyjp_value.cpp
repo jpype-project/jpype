@@ -175,17 +175,20 @@ PyObject* PyJPValue_str(PyObject* self)
 		JPPyObject dict = JPPyObject::accept(PyObject_GenericGetDict(self, nullptr));
 		if (!dict.isNull())
 		{
-			cache = PyDict_GetItemString(dict.get(), "_jstr");
+			// A strong reference, and a single winner when several threads
+			// convert the same string at once: a borrowed lookup can be freed by
+			// another thread's store before it is incremented.
+			JPPyObject key = JPPyObject::call(PyUnicode_FromString("_jstr"));
+			if (PyDict_GetItemRef(dict.get(), key.get(), &cache) < 0)
+				return nullptr;
 			if (cache)
-			{
-				Py_INCREF(cache);
 				return cache;
-			}
 			auto jstr = (jstring) value.l;
 			string str;
 			str = frame.toStringUTF8(jstr);
-			cache = JPPyString::fromStringUTF8(str).keep();
-			PyDict_SetItemString(dict.get(), "_jstr", cache);
+			JPPyObject computed = JPPyString::fromStringUTF8(str);
+			if (PyDict_SetDefaultRef(dict.get(), key.get(), computed.get(), &cache) < 0)
+				return nullptr;
 			return cache;
 		}
 	}
