@@ -20,6 +20,7 @@ import sys
 import unittest
 import jpype
 import subrun
+import common
 
 
 @subrun.TestCase
@@ -66,33 +67,41 @@ class ShutdownSignalWarningTest(unittest.TestCase):
         self.assertIn(b"done", result.stdout)
         self.assertNotIn(b"signal handlers were replaced", result.stderr)
 
+    # Starts its own threads; parallel copies only add JVM subprocesses.
+    @common.threadUnsafe
     def testConcurrentShutdown(self):
-        # Several threads calling shutdownJVM() at once must destroy the JVM
-        # once: the claim is taken before DestroyJavaVM, which runs with the
-        # GIL released, so a second caller returns instead of destroying it
-        # again.
+        # Several threads destroying the JVM at once must destroy it once:
+        # the claim is taken before DestroyJavaVM, which runs with the GIL
+        # released, so a second caller returns instead of destroying it
+        # again.  jpype.shutdownJVM() only runs on the main thread and holds
+        # a lock, so the threads call the native shutdown directly.  The main
+        # thread detaches first: DestroyJavaVM waits for every attached
+        # non-daemon thread, and the main thread is waiting in join().
+        # Without the claim the second DestroyJavaVM never returns.
         script = (
-            "import threading, jpype\n"
+            "import threading, jpype, _jpype\n"
             "jpype.startJVM(convertStrings=False)\n"
+            "jpype.JClass('java.lang.Thread').detach()\n"
             "barrier = threading.Barrier(6)\n"
             "errors = []\n"
             "def work():\n"
             "    barrier.wait()\n"
             "    try:\n"
-            "        jpype.shutdownJVM()\n"
+            "        _jpype.shutdown(True, False)\n"
             "    except Exception as ex:\n"
-            "        errors.append(ex)\n"
+            "        errors.append(repr(ex))\n"
             "threads = [threading.Thread(target=work) for _ in range(6)]\n"
             "for t in threads: t.start()\n"
             "for t in threads: t.join()\n"
-            "print('done', len(errors))\n"
+            "print('errors', errors, 'started', jpype.isJVMStarted())\n"
         )
-        for _ in range(5):
+        for _ in range(3):
             result = subprocess.run([sys.executable, "-c", script],
                                     stdout=subprocess.PIPE,
-                                    stderr=subprocess.PIPE, timeout=120)
+                                    stderr=subprocess.PIPE, timeout=60)
             self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertIn(b"done", result.stdout)
+            self.assertIn(b"errors [] started False", result.stdout,
+                          result.stdout + result.stderr)
 
     def testRestoreWarning(self):
         if sys.platform == "win32":

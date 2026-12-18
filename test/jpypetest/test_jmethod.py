@@ -345,6 +345,9 @@ class JMethodTestCase(common.JPypeTestCase):
 
 class JMethodCodeTestCase(common.JPypeTestCase):
 
+    # The recursion limit is process wide; threads restoring each other's
+    # 150 would leave it there for later tests.
+    @common.threadUnsafe
     def testCodeAtRecursionLimit(self):
         # Building the code object can fail at the recursion limit; that
         # error is raised, and a later access works.

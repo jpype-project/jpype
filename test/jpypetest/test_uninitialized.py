@@ -50,6 +50,7 @@ class UninitializedObjectTestCase(common.JPypeTestCase):
         self.assertIsInstance(String.__doc__, str)
         self.assertIsInstance(String.length.__doc__, str)
 
+    @common.threadUnsafe  # edits the shared jpype package's __name__
     def testPackageWithoutName(self):
         pkg = jpype.JPackage("jpype")
         d = vars(pkg)
@@ -80,6 +81,7 @@ class UninitializedObjectTestCase(common.JPypeTestCase):
         a = IntArray([1, 2, 3])
         self.assertEqual(list(IntArray(a)), [1, 2, 3])
 
+    @common.threadUnsafe  # edits a shared package's __name__
     def testPackageWithoutNameNotLoaded(self):
         # A package whose Java package was never looked up goes through
         # getPackage, as dir() does.

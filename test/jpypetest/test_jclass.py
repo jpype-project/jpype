@@ -381,6 +381,7 @@ class JClassGenericWrapperTestCase(common.JPypeTestCase):
         self.assertIsInstance(jpype.JObject @ JString("a"), jpype.JObject)
         self.assertIsNotNone(jpype.JObject._hints)
 
+    @common.threadUnsafe  # other threads move the reference count
     def testIndexKeepsReference(self):
         # Indexing a wrapper with no Java class released the index object,
         # so repeating JArray[JInt] eventually freed JInt.
