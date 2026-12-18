@@ -1,0 +1,3 @@
+Listing Java packages from several threads at once no longer fails with
+``FileSystemAlreadyExistsException`` or ``ClosedFileSystemException`` on
+free-threaded Python.

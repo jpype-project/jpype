@@ -148,3 +148,51 @@ class JPackageKeywordNameTestCase(common.JPypeTestCase):
         from kwpkg import pass_, lambda_  # type: ignore
         self.assertEqual(pass_.v(), 1)
         self.assertEqual(lambda_.v(), 2)
+
+
+def _makeScanJars(count):
+    """Write ``count`` jars, each holding its own package with one subpackage."""
+    import os
+    import tempfile
+    import zipfile
+    # Left in place: the JVM keeps the jars open, so Windows can't delete them.
+    root = tempfile.mkdtemp(prefix="jpype-scan-")
+    names = []
+    for i in range(count):
+        name = "jpypescan%d" % i
+        jar = os.path.join(root, name + ".jar")
+        with zipfile.ZipFile(jar, "w") as z:
+            z.writestr(name + "/", "")
+            z.writestr(name + "/inner/", "")
+            z.writestr(name + "/inner/data.txt", "x")
+        jpype.addClassPath(jar)
+        names.append(name)
+    return names
+
+
+@common.threadUnsafe  # starts its own threads
+class JPackageConcurrentScanTestCase(common.JPypeTestCase):
+    """Listing packages from many jars in several threads at once.
+
+    Package scans open a file system per jar and close the oldest once more
+    than 8 are open.  A path one thread obtained must stay valid until it has
+    read it, and two threads must not open the same jar's file system twice.
+    """
+
+    names = None
+
+    def setUp(self):
+        common.JPypeTestCase.setUp(self)
+        if JPackageConcurrentScanTestCase.names is None:
+            JPackageConcurrentScanTestCase.names = _makeScanJars(12)
+
+    def testConcurrentPackageScan(self):
+        names = self.names
+
+        def worker(index):
+            for k in range(40):
+                name = names[(index * 5 + k) % len(names)]
+                self.assertIn("inner", dir(JPackage(name)))
+            return True
+
+        self.assertTrue(all(common.runConcurrently(worker, 8)))
