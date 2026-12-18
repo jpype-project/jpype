@@ -1760,6 +1760,16 @@ JPPyObject PyJPClass_getBases(JPJavaFrame &frame, JPClass* cls)
  * @param cls
  * @return
  */
+static void PyJPClass_raiseFailed(JPClass *cls)
+{
+	JPPyObject name = JPPyString::fromStringUTF8(cls->getCanonicalName());
+	JPPyObject args = JPPyTuple_Pack(name.get());
+	// _jclassFailed always raises the recorded error.
+	JPPyObject::call(PyObject_Call(_JClassFailed, args.get(), nullptr));
+	JP_RAISE(PyExc_RuntimeError,
+			"Java class '" + cls->getCanonicalName() + "' failed to initialize");
+}
+
 JPPyObject PyJPClass_create(JPJavaFrame &frame, JPClass* cls)
 {
 	JP_TRACE_IN("PyJPClass_create", cls);
@@ -1771,6 +1781,10 @@ JPPyObject PyJPClass_create(JPJavaFrame &frame, JPClass* cls)
 		frame.newWrapper(cls);
 		host = (PyObject*) cls->getHost();
 	}
+	// A class whose customizers failed is never handed out; the first
+	// failure is raised again.
+	if (cls->isHostFailed())
+		PyJPClass_raiseFailed(cls);
 	return JPPyObject::use(host);
 	JP_TRACE_OUT;
 }
@@ -1840,5 +1854,14 @@ void PyJPClass_hook(JPJavaFrame &frame, JPClass* cls)
 	// Call the post load routine to attach inner classes
 	JP_TRACE("call post");
 	args = JPPyTuple_Pack(self);
-	JPPyObject rc2 = JPPyObject::call(PyObject_Call(_JClassPost, args.get(), nullptr));
+	try
+	{
+		JPPyObject rc2 = JPPyObject::call(PyObject_Call(_JClassPost, args.get(), nullptr));
+	} catch (...)
+	{
+		// The wrapper is cached and cannot be withdrawn, so mark it failed
+		// for every later lookup.
+		cls->setHostFailed();
+		throw;
+	}
 }

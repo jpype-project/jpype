@@ -106,7 +106,6 @@ struct PyJPArray
 {
 	PyObject_HEAD
 	JPArray *m_Array;
-	JPArrayView *m_View;
 	// Fixed-offset Java-value slot (see PyJPClass_FromSpecWithBases in
 	// pyjp.h/pyjp_class.cpp) -- Array is always single-inheritance below
 	// Object, so it can go straight to concrete like Exception. A bare
@@ -176,6 +175,7 @@ extern PyObject *_JException;
 extern PyObject *_JDeprecationWarning;
 extern PyObject *_JClassPre;
 extern PyObject *_JClassPost;
+extern PyObject *_JClassFailed;
 extern PyObject *_JClassDoc;
 extern PyObject *_JMethodDoc;
 extern PyObject *_JMethodAnnotations;
