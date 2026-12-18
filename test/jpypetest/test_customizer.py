@@ -21,6 +21,7 @@ from jpype.types import *
 from jpype import java
 import common
 import gc
+import pathlib
 import subrun
 import unittest
 try:
@@ -427,3 +428,104 @@ class CustomizerFreshJVMTestCase(unittest.TestCase):
         ArrayDeque = jpype.JClass("java.util.ArrayDeque")
         self.assertIn(ArrayDeque, seen)
         self.assertEqual(failed, [])
+
+
+@subrun.TestCase(individual=True)
+class CustomizerFailedInitTestCase(unittest.TestCase):
+    """ A class whose customizer fails stays failed for the life of the JVM,
+    so each test runs in a new JVM (the class would otherwise show up as a
+    failed subclass in tests that walk every class).
+    """
+
+    def setUp(self):
+        root = pathlib.Path(__file__).parent.resolve()
+        jpype.addClassPath(root / "../classes")
+        jpype.startJVM()
+
+    @staticmethod
+    def _frames(ex):
+        n, tb = 0, ex.__traceback__
+        while tb is not None:
+            n, tb = n + 1, tb.tb_next
+        return n
+
+    @staticmethod
+    def _names(ex):
+        names, tb = [], ex.__traceback__
+        while tb is not None:
+            names.append(tb.tb_frame.f_code.co_name)
+            tb = tb.tb_next
+        return names
+
+    def testFailedInitializerIsRaisedAgain(self):
+        # A class whose customizer raises is not left half-built: the first
+        # error is kept and raised again by every later lookup.
+        @jpype.JImplementationFor("jpype.customizer.FailedInit.Failing")
+        class _Failing:
+            def __jclass_init__(cls):
+                raise RuntimeError("customizer failed")
+
+        # Caught by hand: assertRaises drops the traceback.
+        errors = []
+        for _ in range(4):
+            try:
+                JClass("jpype.customizer.FailedInit$Failing")
+            except RuntimeError as ex:
+                errors.append(ex)
+        self.assertEqual(len(errors), 4)
+        first, later = errors[0], errors[1:]
+        for err in later:
+            self.assertIs(type(err), type(first))
+            self.assertEqual(str(err), "customizer failed")
+            # A copy, so the stored error's traceback doesn't grow with every
+            # lookup; it still shows the frames of the failed customizer.
+            self.assertIsNot(err, first)
+            self.assertIn("__jclass_init__", self._names(err))
+        self.assertIn("__jclass_init__", self._names(first))
+        self.assertEqual(len({self._frames(err) for err in later}), 1)
+
+    def testFailedInnerInitializerFailsTheOuterClass(self):
+        # The outer class attaches its inner classes, so it fails with the
+        # same error rather than being built without one of them.
+        @jpype.JImplementationFor("jpype.customizer.FailedInit.Parent.Child")
+        class _Child:
+            def __jclass_init__(cls):
+                raise ValueError("child failed")
+
+        with self.assertRaisesRegex(ValueError, "child failed") as first:
+            JClass("jpype.customizer.FailedInit$Parent")
+        with self.assertRaisesRegex(ValueError, "child failed"):
+            JClass("jpype.customizer.FailedInit$Parent")
+        with self.assertRaisesRegex(ValueError, "child failed"):
+            JClass("jpype.customizer.FailedInit$Parent$Child")
+
+    def testFailedInitializerNotCopyable(self):
+        # An error that can't be copied is raised as a RuntimeError chained
+        # to it.
+        class KeywordOnly(Exception):
+            def __init__(self, *, code):
+                Exception.__init__(self, "code %d" % code)
+
+        @jpype.JImplementationFor("jpype.customizer.FailedInit.Failing")
+        class _Failing:
+            def __jclass_init__(cls):
+                raise KeywordOnly(code=3)
+
+        with self.assertRaises(KeywordOnly) as first:
+            JClass("jpype.customizer.FailedInit$Failing")
+        with self.assertRaisesRegex(RuntimeError, "failed to initialize") as second:
+            JClass("jpype.customizer.FailedInit$Failing")
+        self.assertIs(second.exception.__cause__, first.exception)
+
+    def testFailedClassIsSkippedInOverloads(self):
+        # A failed class can't be converted to, so a call that matches another
+        # overload still works.
+        @jpype.JImplementationFor("jpype.customizer.FailedInit.Candidate")
+        class _Candidate:
+            def __jclass_init__(cls):
+                raise RuntimeError("candidate failed")
+
+        with self.assertRaisesRegex(RuntimeError, "candidate failed"):
+            JClass("jpype.customizer.FailedInit$Candidate")
+        User = JClass("jpype.customizer.FailedInitUser")
+        self.assertEqual(str(User.pick("x")), "object")
