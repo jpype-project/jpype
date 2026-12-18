@@ -50,9 +50,15 @@ static PyObject *PyJPPackage_new(PyTypeObject *type, PyObject *args, PyObject *k
 		return nullptr;
 	}
 
-	// Place in cache
-	PyDict_SetItem(PyJPPackage_Dict, name, self);
-	return self;
+	// Place in cache, keeping the object of a faster thread
+	PyObject *winner = nullptr;
+	if (PyDict_SetDefaultRef(PyJPPackage_Dict, name, self, &winner) < 0)
+	{
+		Py_DECREF(self);
+		return nullptr;
+	}
+	Py_DECREF(self);
+	return winner;
 	JP_PY_CATCH(nullptr); // GCOVR_EXCL_LINE
 }
 
@@ -130,12 +136,11 @@ static PyObject *PyJPPackage_getattro(PyObject *self, PyObject *attr)
 	if (dict != nullptr)
 	{
 		// Check the cache
-		PyObject *out = PyDict_GetItem(PyModule_GetDict(self), attr);
+		PyObject *out = nullptr;
+		if (PyDict_GetItemRef(dict, attr, &out) < 0)
+			return nullptr;
 		if (out != nullptr)
-		{
-			Py_INCREF(out);
 			return out;
-		}
 	}
 
 	string attrName = JPPyString::asStringUTF8(attr).c_str();
