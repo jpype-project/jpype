@@ -219,22 +219,20 @@ PyObject* PyJP_GetAttrDescriptor(PyTypeObject *type, PyObject *attr_name)
 		if (type2->tp_dict == NULL)
 			continue;
 
-		PyObject *res = PyDict_GetItem(type2->tp_dict, attr_name);
+		PyObject *res = nullptr;
+		if (PyDict_GetItemRef(type2->tp_dict, attr_name, &res) < 0)
+			return nullptr;
 		if (res)
-		{
-			Py_INCREF(res);
 			return res;
-		}
 	}
 
 	// Last check is id in the parent
 	{
-		PyObject *res = PyDict_GetItem(Py_TYPE(type)->tp_dict, attr_name);
+		PyObject *res = nullptr;
+		if (PyDict_GetItemRef(Py_TYPE(type)->tp_dict, attr_name, &res) < 0)
+			return nullptr;
 		if (res)
-		{
-			Py_INCREF(res);
 			return res;
-		}
 	}
 
 	return nullptr;

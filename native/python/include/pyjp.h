@@ -41,6 +41,48 @@
 #endif
 #endif
 
+// PyDict_GetItemRef and PyDict_SetDefaultRef (CPython 3.13) return a strong reference, so a concurrent writer cannot free
+// the value between the lookup and the caller's use (PyDict_GetItem returns a borrowed reference).  Older versions always
+// hold the global interpreter lock across these calls, so the plain lookup followed by an incref is equivalent.
+#if PY_VERSION_HEX < 0x030D0000
+static inline int PyDict_GetItemRef(PyObject *mp, PyObject *key, PyObject **result)
+{
+	PyObject *value = PyDict_GetItemWithError(mp, key);
+	if (value == nullptr)
+	{
+		*result = nullptr;
+		return PyErr_Occurred() ? -1 : 0;
+	}
+	Py_INCREF(value);
+	*result = value;
+	return 1;
+}
+
+static inline int PyDict_SetDefaultRef(PyObject *mp, PyObject *key, PyObject *defaultValue, PyObject **result)
+{
+	PyObject *present = PyDict_GetItemWithError(mp, key);
+	if (present == nullptr && PyErr_Occurred())
+	{
+		*result = nullptr;
+		return -1;
+	}
+	if (present != nullptr)
+	{
+		Py_INCREF(present);
+		*result = present;
+		return 1;
+	}
+	if (PyDict_SetItem(mp, key, defaultValue) < 0)
+	{
+		*result = nullptr;
+		return -1;
+	}
+	Py_INCREF(defaultValue);
+	*result = defaultValue;
+	return 0;
+}
+#endif
+
 // ---------------------------------------------------------------------------------------------------------------------
 // Lazily filled slots of Python objects (documentation, annotations, ...), shared by all threads.
 //
