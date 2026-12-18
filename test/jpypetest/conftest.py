@@ -46,9 +46,27 @@ def pytest_addoption(parser):
                           "may be repeated")
 
 
+def _usesSubTest(code):
+    """Whether a code object, or one nested in it, refers to ``subTest``."""
+    if "subTest" in code.co_names:
+        return True
+    return any(_usesSubTest(c) for c in code.co_consts
+               if isinstance(c, type(code)))
+
+
 def pytest_collection_modifyitems(config, items):
     if config.getoption("--fast"):
         common.fast = True
+    # unittest's subTest keeps its state on the TestCase, which
+    # pytest-run-parallel shares between the threads of one test, so a
+    # concurrent subTest fails at exit with "'NoneType' object has no
+    # attribute 'test_case'".  Run such tests in one thread.
+    for item in items if common.threadUnsafeMark else ():
+        func = getattr(getattr(item, "obj", None), "__func__",
+                       getattr(item, "obj", None))
+        code = getattr(func, "__code__", None)
+        if code is not None and _usesSubTest(code):
+            item.add_marker(pytest.mark.thread_unsafe(reason="uses subTest"))
 
 convertStrings = None
 
