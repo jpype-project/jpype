@@ -54,6 +54,56 @@ class PackageFirstUseTest(common.JPypeTestCase):
                          "(trial, distinct objects)")
 
 
+class PackageReinitTest(common.JPypeTestCase):
+
+    def testLookupKeepsPackageState(self):
+        # The cached package is returned by JPackage(name); the inherited
+        # module.__init__ must not run on it again and reset what was set.
+        name = "ftreinit%d" % next(_names)
+        pkg = _jpype._JPackage(name)
+        pkg.__doc__ = "kept"
+        self.assertIs(_jpype._JPackage(name), pkg)
+        self.assertEqual(pkg.__doc__, "kept")
+
+
+_REINIT_SCRIPT = r'''
+import sys, threading, time, _jpype
+stop = threading.Event()
+
+def lookup():
+    while not stop.is_set():
+        # A fresh str each time, so the name is not an interned constant.
+        _jpype._JPackage("".join(["java.", "util"]))
+
+threads = [threading.Thread(target=lookup) for _ in range(3)]
+for t in threads:
+    t.start()
+time.sleep(float(sys.argv[1]))
+stop.set()
+for t in threads:
+    t.join(30)
+print("NO CRASH", flush=True)
+'''
+
+
+class PackageConcurrentLookupTest(unittest.TestCase):
+    """Looking up one cached package from several threads.
+
+    Runs in its own interpreter: the expected failure mode is a crash.
+    """
+
+    def testConcurrentLookupOfCachedPackage(self):
+        env = dict(os.environ)
+        env.pop("CLASSPATH", None)
+        result = subprocess.run(
+            [sys.executable, "-c", _REINIT_SCRIPT, "4"],
+            capture_output=True, text=True, timeout=120, env=env)
+        output = (result.stdout + result.stderr)[-3000:]
+        self.assertEqual(result.returncode, 0,
+                         "crashed or failed (rc=%d):\n%s" % (result.returncode, output))
+        self.assertIn("NO CRASH", result.stdout, output)
+
+
 _ATTR_SCRIPT = r'''
 import sys, threading, time, jpype, _jpype
 jpype.startJVM()

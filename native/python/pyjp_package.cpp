@@ -25,6 +25,16 @@ extern "C"
 PyTypeObject *PyJPPackage_Type = nullptr;
 static PyObject *PyJPPackage_Dict = nullptr;
 
+// The type inherits module.__init__, which type_call would run again on the
+// cached object every time JPackage(name) returns it: that resets __doc__,
+// __loader__ and __spec__ of a package someone is using, and on a free-threaded
+// build concurrent calls crash inside module.__init__.  PyJPPackage_new
+// initializes a new object itself, so there is nothing left to do here.
+static int PyJPPackage_init(PyObject *self, PyObject *args, PyObject *kwargs)
+{
+	return 0;
+}
+
 static PyObject *PyJPPackage_new(PyTypeObject *type, PyObject *args, PyObject *kwargs)
 {
 	JP_PY_TRY("PyJPPackage_new");
@@ -33,12 +43,11 @@ static PyObject *PyJPPackage_new(PyTypeObject *type, PyObject *args, PyObject *k
 		return nullptr;
 
 	// Check the cache
-	PyObject *obj = PyDict_GetItem(PyJPPackage_Dict, name);
+	PyObject *obj = nullptr;
+	if (PyDict_GetItemRef(PyJPPackage_Dict, name, &obj) < 0)
+		return nullptr;
 	if (obj != nullptr)
-	{
-		Py_INCREF(obj);
 		return obj;
-	}
 
 	// Otherwise create a new object
 	PyObject *self = PyModule_Type.tp_new(PyJPPackage_Type, args, nullptr);
@@ -355,6 +364,7 @@ static PyGetSetDef packageGetSets[] = {
 
 static PyType_Slot packageSlots[] = {
 	{Py_tp_new,      (void*) PyJPPackage_new},
+	{Py_tp_init,     (void*) PyJPPackage_init},
 	{Py_tp_traverse, (void*) PyJPPackage_traverse},
 	{Py_tp_clear,    (void*) PyJPPackage_clear},
 	{Py_tp_getattro, (void*) PyJPPackage_getattro},
