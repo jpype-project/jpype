@@ -33,6 +33,17 @@ def pytest_addoption(parser):
                      default=False, help="Enable JNI checking")
     parser.addoption('--fast', action="store_true",
                      default=False, help="Skip subrun tests")
+    # Run the whole suite under other startup settings, to find behaviour
+    # that depends on them; CI does so via option_sets in
+    # .github/workflows/build.yml.
+    parser.addoption('--interrupt', action="store", default=None,
+                     choices=("true", "false"),
+                     help="Pass interrupt=True/False to startJVM "
+                          "(default: let JPype decide)")
+    parser.addoption('--jvm-arg', action="append", default=[],
+                     dest="jvm_args", metavar="ARG",
+                     help="Extra JVM argument for startJVM, e.g. -Xrs; "
+                          "may be repeated")
 
 
 def pytest_collection_modifyitems(config, items):
@@ -65,6 +76,8 @@ def jvm_session(request):
     convertStrings = request.config.getoption("--convertStrings")
     jacoco = request.config.getoption("--jacoco")
     checkjni = request.config.getoption("--checkjni")
+    interrupt = request.config.getoption("--interrupt")
+    jvm_args = request.config.getoption("jvm_args")
 
     root = Path(__file__).parent.resolve()
     classes = root / '../classes'
@@ -89,14 +102,27 @@ def jvm_session(request):
         assert lib_dir.exists()
         jar = (lib_dir / "org.jacoco.agent-0.8.5-runtime.jar").absolute()
         assert jar.exists()
+        # JPypeClassLoader defines some classes (Reflector0) from bytes with no
+        # code source location, which JaCoCo skips unless told otherwise.
         args.append(
-            f"-javaagent:{jar}=destfile=build/coverage/jacoco.exec,includes=org.jpype.*")
+            f"-javaagent:{jar}=destfile=build/coverage/jacoco.exec,includes=org.jpype.*,inclnolocationclasses=true")
         warnings.warn("using JaCoCo")
 
     jpype.addClassPath(root / "../../lib/*")  # jars downloaded by ivy to root lib directory.
     jpype.addClassPath(root / "../jar/*")  # jars in test directory.
     classpath_arg %= jpype.getClassPath()
     args.append(classpath_arg)
+    args.extend(jvm_args)
+    kwargs = {"convertStrings": convertStrings}
+    if interrupt is not None:
+        kwargs["interrupt"] = interrupt == "true"
+    if jvm_args or interrupt is not None:
+        logger.info("Extra startup settings: jvm args %s, interrupt=%s",
+                    jvm_args, interrupt)
     _jpype.enableStacktraces(True)
-    jpype.startJVM(jvm_path, *args,
-                   convertStrings=convertStrings)
+    jpype.startJVM(jvm_path, *args, **kwargs)
+    if jacoco:
+        # Write the coverage data again after JPype's shutdown, which runs
+        # concurrently with the agent's own exit hook.
+        jpype.JClass("org.jpype.JPypeContext").getInstance()._addPost(
+            jpype.JClass("jpype.coverage.JacocoDump")())

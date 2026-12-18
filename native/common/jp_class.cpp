@@ -359,16 +359,10 @@ JPPyObject JPClass::convertToPythonObject(JPJavaFrame& frame, jvalue value, bool
 			tuple0 = JPPyObject::call(PyTuple_New(0));
 		} else
 		{
-			jstring m = frame.getMessage((jthrowable) value.l);
-			if (m != nullptr)
-			{
-				tuple0 = JPPyTuple_Pack(
-						JPPyString::fromStringUTF8(frame.toStringUTF8(m)).get());
-			} else
-			{
-				tuple0 = JPPyTuple_Pack(
-						JPPyString::fromStringUTF8(frame.toString(value.l)).get());
-			}
+			// The Java methods called here may throw; this may be building the
+			// Python form of an exception that is being reported.
+			tuple0 = JPPyTuple_Pack(JPPyString::fromStringUTF8(
+					frame.describeMessage((jthrowable) value.l)).get());
 		}
 		JPPyObject tuple1 = JPPyTuple_Pack(_JObjectKey, tuple0.get());
 		// Exceptions need new and init

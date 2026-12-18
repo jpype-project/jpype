@@ -52,7 +52,7 @@ public:
 protected:
 	JPPrimitiveType* m_PrimitiveType;
 public:
-	jmethodID        m_CtorID;
+	jmethodID        m_ValueOfID{};
 	jmethodID        m_DoubleValueID;
 	jmethodID        m_FloatValueID;
 	jmethodID        m_IntValueID;

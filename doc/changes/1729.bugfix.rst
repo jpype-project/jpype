@@ -1,0 +1,1 @@
+Fixed ``JPickler`` failing to load every Java object pickled after a dump that failed, and ``JUnpickler`` not finding classes added with ``addClassPath()`` after the JVM started.

@@ -208,6 +208,8 @@ private:
 private:
 
 	JavaVM *m_JavaVM{};
+	// Set once DestroyJavaVM has run; a later shutdown has nothing to do.
+	bool m_Destroyed = false;
 
 	// Java half
 	JPObjectRef m_JavaContext;
@@ -219,10 +221,6 @@ private:
 public:
 	JPClassRef m_ContextClass;
 	JPClassRef m_RuntimeException;
-	// java.lang.reflect.Proxy - NOT org.jpype.proxy.JPypeProxy (that one's
-	// the unrelated, pre-existing m_ProxyClass below, JPype's own
-	// Python-callback proxy factory).
-	JPClassRef m_ReflectProxyClass;
 
 private:
 	JPClassRef m_Array;

@@ -226,7 +226,8 @@ void JPDoubleType::setArrayRange(JPJavaFrame& frame, jarray a,
 			if (view.ndim != 1)
 				JP_RAISE(PyExc_TypeError, "buffer dims incorrect");
 			Py_ssize_t vshape = view.shape[0];
-			Py_ssize_t vstep = view.strides[0];
+			// No strides (ctypes gives none) means C contiguous.
+			Py_ssize_t vstep = view.strides != nullptr ? view.strides[0] : view.itemsize;
 			if (vshape != length)
 				JP_RAISE(PyExc_ValueError, "mismatched size");
 

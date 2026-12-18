@@ -132,9 +132,11 @@ void PyJPProxy_dealloc(PyJPProxy* self)
 
 static PyObject *PyJPProxy_class(PyJPProxy *self, void *context)
 {
+	JP_PY_TRY("PyJPProxy_class");
 	JPJavaFrame frame = JPJavaFrame::outer();
 	JPClass* cls = self->m_Proxy->getInterfaces()[0];
 	return PyJPClass_create(frame, cls).keep();
+	JP_PY_CATCH(nullptr);
 }
 
 static PyObject *PyJPProxy_inst(PyJPProxy *self, void *context)
@@ -214,7 +216,7 @@ void PyJPProxy_initType(PyObject* module)
 
 JPProxy *PyJPProxy_getJPProxy(PyObject* obj)
 {
-	if (PyObject_IsInstance(obj, (PyObject*) PyJPProxy_Type))
+	if (PyObject_TypeCheck(obj, PyJPProxy_Type))
 		return ((PyJPProxy*) obj)->m_Proxy;
 	return nullptr;
 }

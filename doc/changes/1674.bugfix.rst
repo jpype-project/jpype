@@ -1,0 +1,2 @@
+Deleting a Java field (``del cls.field``, ``del obj.field``) or ``class_`` on a
+Java class now raises ``AttributeError`` instead of crashing the process.

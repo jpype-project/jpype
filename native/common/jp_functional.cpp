@@ -69,7 +69,12 @@ public:
 			if (args - optional > jargs) 
 				return match.type = JPMatch::_none;
 		}
-		else if (PyMethod_Check(match.object))
+		// A bound method's function need not be a Python function (it may be
+		// a builtin or a Cython function, which PyFunction_GetCode can't read);
+		// count arguments only when it is, and treat the rest as plain
+		// callables.
+		else if (PyMethod_Check(match.object)
+				&& PyFunction_Check(PyMethod_Function(match.object)))
 		{
 			PyObject* func = PyMethod_Function(match.object); // borrowed
 			auto* code = (PyCodeObject*) PyFunction_GetCode(func); // borrowed

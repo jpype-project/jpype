@@ -1,0 +1,3 @@
+Fixed a crash when an instance method is called through its class with a
+JPype primitive as the receiver, such as ``java.lang.Object.toString(JInt(5))``
+or ``java.lang.Integer.intValue(JInt(5))``; the primitive is now boxed.

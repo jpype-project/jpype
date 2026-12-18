@@ -1,0 +1,4 @@
+``_hints``, ``_cast``, ``_canCast``, ``_canConvertToJava``, ``_convertToJava``
+and ``@`` on ``JInterface``, ``JArray`` and ``JException`` now raise instead of
+crashing; ``JArray[x]`` no longer releases a reference to ``x``; and
+``value @ cls`` or ``value @ package`` raises ``TypeError`` instead of crashing.

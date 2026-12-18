@@ -1,0 +1,14 @@
+Fixed calling an interface method through its class with a Python
+implementation as the receiver, such as ``Runnable.run(task)`` for an
+``@JImplements`` class or ``Runnable.run(lambda: ...)``, raising
+``RuntimeError: Null object`` since 1.8.0.  Calls on Java proxies no longer
+go through reflection, which had also made every call on a Python
+implemented interface slower.  Methods of a generated proxy class, such as
+an annotation, are now called through the method they implement, which
+Android's CheckJNI accepts.  Calling a method of a Java proxy for a
+non-public interface works again, instead of raising
+``IllegalAccessException``.  ``java.lang.Object.toString(proxy)`` calls
+``Object``'s own method again, as in 1.7.  An instance method called with
+``None`` as the receiver again raises ``NullPointerException`` (or
+``ValueError`` for a method returning an object), now checked before the
+call reaches JNI.

@@ -28,7 +28,9 @@ JPMethodDispatch::JPMethodDispatch(JPClass* clazz,
 	m_Class = clazz;
 	m_Overloads = overloads;
 	m_Modifiers = modifiers;
-	m_LastOverload = nullptr;
+	m_CachedHash.reset(new std::atomic<long>[m_Overloads.size()]);
+	for (size_t i = 0; i < m_Overloads.size(); ++i)
+		m_CachedHash[i].store(-1, std::memory_order_relaxed);
 }
 
 JPMethodDispatch::~JPMethodDispatch()
@@ -52,15 +54,13 @@ bool JPMethodDispatch::findOverload(JPJavaFrame& frame, JPMethodMatch &bestMatch
 	//   Then make sure we don't hit the rare case that the hash was -1 by chance.
 	//   Then make sure it isn't variadic list match, as the hash of an opaque list
 	//   element can't be resolved without going through the resolution process.
-	// 1. Grab the pointer. Relaxed means "give me whatever is there right now."
-	JPMethod* cachedMethod = m_LastOverload.load(std::memory_order_relaxed);
-
-	// 2. Validate using the hash logic you moved into the method/match
-	if (cachedMethod != nullptr && !cachedMethod->isVarArgs()) 
+	// The index is published with release after its hash is stored, so the
+	// hash read here is at least as new as the index.
+	int last = m_LastIndex.load(std::memory_order_acquire);
+	JPMethod* cachedMethod = last >= 0 && bestMatch.m_Hash != -1 ? m_Overloads[last] : nullptr;
+	if (cachedMethod != nullptr && !cachedMethod->isVarArgs())
 	{
-		// bestMatch.m_Hash is the hash of the current arguments.
-		// If we assume the method 'knows' the hash it was last validated with:
-		if (cachedMethod->m_Hash == bestMatch.m_Hash)
+		if (m_CachedHash[last].load(std::memory_order_relaxed) == bestMatch.m_Hash)
 		{
 			bestMatch.m_Overload = cachedMethod;
 			bestMatch.m_Overload->matches(frame, bestMatch, callInstance, arg);
@@ -212,11 +212,16 @@ bool JPMethodDispatch::findOverload(JPJavaFrame& frame, JPMethodMatch &bestMatch
 		JP_RAISE(PyExc_TypeError, ss.str());
 	}
 
-	if (bestMatch.m_Type >= JPMatch::_implicit)
+	if (bestMatch.m_Type >= JPMatch::_implicit && bestMatch.m_Hash != -1)
 	{
-		// Isn't m_Hash a shared resource? 
-		bestMatch.m_Overload->m_Hash = bestMatch.m_Hash;
-		m_LastOverload.store(bestMatch.m_Overload, std::memory_order_relaxed);
+		for (size_t i = 0; i < m_Overloads.size(); ++i)
+		{
+			if (m_Overloads[i] != bestMatch.m_Overload)
+				continue;
+			m_CachedHash[i].store(bestMatch.m_Hash, std::memory_order_relaxed);
+			m_LastIndex.store((int) i, std::memory_order_release);
+			break;
+		}
 	}
 
 	JP_TRACE("Best match", bestMatch.m_Overload->toString());

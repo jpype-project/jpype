@@ -1,0 +1,6 @@
+Fixed the overload chosen for a call depending on calls made through
+other classes.  When a method's overloads are split between a class and its
+subclasses, a match cached by one class's dispatch could be used by
+another's, so for example a subclass could call its base class's
+``g(Object)`` instead of its own ``g(String)``.  The cache now belongs to
+each dispatch, as it did in 1.7.

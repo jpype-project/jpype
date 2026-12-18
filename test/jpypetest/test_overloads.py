@@ -481,7 +481,7 @@ class OverloadTestCase(common.JPypeTestCase):
 
 class OverloadDispatchCacheTestCase(common.JPypeTestCase):
     """Regression tests for JPMethodDispatch::findOverload's single-slot
-    m_LastOverload cache.
+    overload cache.
 
     That cache is keyed only on argument *types* (e.g. "the argument is a
     list"), not content, so a method can be called twice with the same
@@ -512,6 +512,60 @@ class OverloadDispatchCacheTestCase(common.JPypeTestCase):
         with self.assertRaises(TypeError):
             self.Test3.sumIntArray([1, 2, "notanumber", 4])
         self.assertEqual(self.Test3.sumIntArray(list(range(20))), 190)
+
+
+class DispatchCacheHierarchyTestCase(common.JPypeTestCase):
+    """The overload cache belongs to each class's dispatch.  A method is
+    shared by the dispatches of its class and its subclasses, which have
+    different candidates, so a match cached by one must not be used by
+    another (#1641)."""
+
+    def setUp(self):
+        common.JPypeTestCase.setUp(self)
+        self.DC = 'jpype.overloads.DispatchCache$'
+
+    def testStatic(self):
+        Base = JClass(self.DC + 'StaticBase')
+        Sub = JClass(self.DC + 'StaticSub')
+        self.assertEqual(Sub.g("s"), "StaticSub.g(String)")
+        self.assertEqual(Sub.g(1), "StaticBase.g(Object)")
+        self.assertEqual(Base.g("s"), "StaticBase.g(Object)")
+        self.assertEqual(Sub.g("s"), "StaticSub.g(String)")
+        self.assertEqual(Base.g("s"), "StaticBase.g(Object)")
+
+    def testMember(self):
+        Base = JClass(self.DC + 'MemberBase')
+        Sub = JClass(self.DC + 'MemberSub')
+        base, sub = Base(), Sub()
+        # Bound calls: the receiver's type is part of the argument hash.
+        self.assertEqual(sub.f(1), "MemberBase.f(Object)")
+        self.assertEqual(base.f("s"), "MemberBase.f(Object)")
+        self.assertEqual(sub.f("s"), "MemberSub.f(String)")
+        # Called through each class with the same receiver, the arguments
+        # hash the same.
+        self.assertEqual(Sub.f(sub, 1), "MemberBase.f(Object)")
+        self.assertEqual(Base.f(sub, "s"), "MemberBase.f(Object)")
+        self.assertEqual(Sub.f(sub, "s"), "MemberSub.f(String)")
+
+    def testThreeLevels(self):
+        L1 = JClass(self.DC + 'Level1')
+        L2 = JClass(self.DC + 'Level2')
+        L3 = JClass(self.DC + 'Level3')
+        for cls in (L3, L2, L1):
+            cls.h(1)
+        self.assertEqual(L1.h("s"), "Level1.h(Object)")
+        self.assertEqual(L2.h("s"), "Level2.h(CharSequence)")
+        self.assertEqual(L3.h("s"), "Level3.h(String)")
+        self.assertEqual(L1.h("s"), "Level1.h(Object)")
+        self.assertEqual(L3.h("s"), "Level3.h(String)")
+        self.assertEqual(L2.h("s"), "Level2.h(CharSequence)")
+
+    def testInheritedDispatch(self):
+        Base = JClass(self.DC + 'StaticBase')
+        Inherited = JClass(self.DC + 'Inherited')
+        self.assertEqual(Inherited.g(1), "StaticBase.g(Object)")
+        self.assertEqual(Base.g("s"), "StaticBase.g(Object)")
+        self.assertEqual(Inherited.g("s"), "StaticSub.g(String)")
 
 
 class VarArgsHierarchyTestCase(common.JPypeTestCase):

@@ -30,8 +30,47 @@ struct PyJPField
 
 static void PyJPField_dealloc(PyJPField *self)
 {
+	PyTypeObject *type = Py_TYPE(self);
 	self->m_Field = nullptr;
-	Py_TYPE(self)->tp_free(self);
+	type->tp_free(self);
+	// Instances of a heap type hold a reference to it, which a custom
+	// dealloc must release.  Every JPype type is created from a spec,
+	// so it is a heap type.
+	Py_DECREF(type);
+}
+
+// A field cannot be read or written through a null object; raise the
+// NullPointerException that Java itself would.
+static jobject requireInstance(JPJavaFrame &frame, PyObject *obj)
+{
+	jobject inst = PyJPValue_getJValue(frame, obj).l;
+	if (inst == nullptr)
+	{
+		frame.ThrowNew(frame.FindClass("java/lang/NullPointerException"),
+				"Cannot access a field of a null object");
+		frame.check();
+	}
+	return inst;
+}
+
+// JNI does not check that an object holds the field: it reads or writes
+// whatever is at the field's offset, and takes a primitive value for an
+// object reference.  So the object must be an instance of the field's class.
+static void checkInstance(JPJavaFrame &frame, JPField *field, PyObject *obj)
+{
+	JPClass *oc = PyJPValue_getJPClass(obj);
+	if (oc == nullptr || oc == field->getClass())
+		return;
+	if (oc->isPrimitive())
+		JP_RAISE(PyExc_TypeError, "Field requires an object, not a primitive value");
+	jobject inst = PyJPValue_getJValue(frame, obj).l;
+	if (inst != nullptr && !frame.IsInstanceOf(inst, field->getClass()->getJavaClass()))
+	{
+		PyErr_Format(PyExc_TypeError, "Field '%s' requires an instance of '%s', not '%s'",
+				field->getName().c_str(), field->getClass()->getCanonicalName().c_str(),
+				oc->getCanonicalName().c_str());
+		JP_RAISE_PYTHON();
+	}
 }
 
 static PyObject *PyJPField_get(PyJPField *self, PyObject *obj, PyObject *type)
@@ -45,16 +84,24 @@ static PyObject *PyJPField_get(PyJPField *self, PyObject *obj, PyObject *type)
 		return self->m_Field->getStaticField().keep();
 	if (obj == nullptr)
 		JP_RAISE(PyExc_AttributeError, "Field is not static");
+	checkInstance(frame, self->m_Field, obj);
 	if (PyJPValue_getJPClass(obj) == nullptr)
 		JP_RAISE(PyExc_AttributeError, "Field requires instance value");
 
-	return self->m_Field->getField(PyJPValue_getJValue(frame, obj).l).keep();
+	return self->m_Field->getField(requireInstance(frame, obj)).keep();
 	JP_PY_CATCH(nullptr);
 }
 
 static int PyJPField_set(PyJPField *self, PyObject *obj, PyObject *pyvalue)
 {
 	JP_PY_TRY("PyJPField_set");
+	// A delete arrives here with no value; a Java field can't be removed.
+	if (pyvalue == nullptr)
+	{
+		PyErr_Format(PyExc_AttributeError, "Java field '%s' can't be deleted",
+				self->m_Field->getName().c_str());
+		return -1;
+	}
 	JPJavaFrame frame = JPJavaFrame::outer();
 	if (self->m_Field->isFinal())
 	{
@@ -71,12 +118,13 @@ static int PyJPField_set(PyJPField *self, PyObject *obj, PyObject *pyvalue)
 		PyErr_SetString(PyExc_AttributeError, "Field is not static");
 		return -1;
 	}
+	checkInstance(frame, self->m_Field, obj);
 	if (PyJPValue_getJPClass(obj) == nullptr)
 	{
 		PyErr_Format(PyExc_AttributeError, "Field requires instance value, not '%s'", Py_TYPE(obj)->tp_name);
 		return -1;
 	}
-	self->m_Field->setField(PyJPValue_getJValue(frame, obj).l, pyvalue);
+	self->m_Field->setField(requireInstance(frame, obj), pyvalue);
 	return 0;
 	JP_PY_CATCH(-1);
 }
@@ -96,7 +144,16 @@ static PyGetSetDef fieldGetSets[] = {
 	{nullptr}
 };
 
+// Fields are made by JPype for each Java field (PyJPField_create).  Without
+// this, object.__new__ would make one with no field behind it (JField()).
+static PyObject *PyJPField_new(PyTypeObject *type, PyObject *args, PyObject *kwargs)
+{
+	PyErr_Format(PyExc_TypeError, "cannot create '%s' instances", type->tp_name);
+	return nullptr;
+}
+
 static PyType_Slot fieldSlots[] = {
+	{ Py_tp_new,       (void*) PyJPField_new},
 	{ Py_tp_dealloc,   (void*) PyJPField_dealloc},
 	{ Py_tp_descr_get, (void*) PyJPField_get},
 	{ Py_tp_descr_set, (void*) PyJPField_set},

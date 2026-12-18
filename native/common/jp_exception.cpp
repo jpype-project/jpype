@@ -54,7 +54,7 @@ void convertJavaToPython(jthrowable th)
 	// This is condition is only hit if something fails during the initial boot
 	if (context->getJavaContext() == nullptr || context->m_Context_GetExcClassID == nullptr)
 	{
-		PyErr_SetString(PyExc_SystemError, frame.toString(th).c_str());
+		PyErr_SetString(PyExc_SystemError, frame.describeThrowable(th).c_str());
 		return;
 	}
 	// GCOVR_EXCL_STOP
@@ -69,7 +69,7 @@ void convertJavaToPython(jthrowable th)
 	// GCOVR_EXCL_START
 	if (!context->isRunning())
 	{
-		PyErr_SetString(PyExc_RuntimeError, frame.toString((jobject) th).c_str());
+		PyErr_SetString(PyExc_RuntimeError, frame.describeThrowable(th).c_str());
 		return;
 	}
 	// GCOVR_EXCL_STOP
@@ -84,7 +84,7 @@ void convertJavaToPython(jthrowable th)
 	if (cls == nullptr)
 	{
 		// Nope, no class found
-		PyErr_SetString(PyExc_RuntimeError, frame.toString(th).c_str());
+		PyErr_SetString(PyExc_RuntimeError, frame.describeThrowable(th).c_str());
 		return;
 	}
 	// GCOVR_EXCL_STOP
@@ -98,7 +98,7 @@ void convertJavaToPython(jthrowable th)
 	// conversion in some extraordinary way.
 	if (pyvalue.isNull())
 	{
-		PyErr_SetString(PyExc_RuntimeError, frame.toString(th).c_str());
+		PyErr_SetString(PyExc_RuntimeError, frame.describeThrowable(th).c_str());
 		return;
 	}
 	// GCOVR_EXCL_STOP
@@ -156,7 +156,14 @@ void convertPythonToJava(const char* mesg)
 		if (PyJPValue_getJPClass(eframe.m_ExceptionValue.get()) != nullptr)
 		{
 			th = (jthrowable) PyJPValue_getJValue(frame, eframe.m_ExceptionValue.get()).l;
-			JP_TRACE("Throwing Java", frame.toString(th));
+			if (th == nullptr)
+			{
+				// "throw null" is a NullPointerException in Java too.
+				frame.ThrowNew(frame.FindClass("java/lang/NullPointerException"),
+						"Cannot throw a null exception");
+				return;
+			}
+			JP_TRACE("Throwing Java", frame.describeThrowable(th));
 			frame.Throw(th);
 			return;
 		}
