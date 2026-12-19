@@ -424,20 +424,27 @@ void JPPyErr::restore(JPPyObject& exceptionValue)
 // thread without a state calls in, and never pair that call with a
 // PyGILState_Release().  CPython only deletes a state it created when its
 // counter drops to zero, so the state now lives until the thread exits.  A
-// thread_local object then makes the missing Release call.  It is a C++
-// thread_local, not a pthread key, because the C library clears every key
-// before it runs the key destructors, including the one CPython uses to find
-// the state of the current thread; the C++ destructors run first, while the
-// public PyGILState API still works.
+// thread_local object then makes the missing Release call.
+//
+// Whether the public PyGILState API still works at that point depends on the C
+// library.  A C library clears the value of each pthread key just before it
+// runs that key's destructor, in key order, and CPython's key for the state of
+// the current thread was created first.  With glibc the C++ destructors of a
+// thread_local run before any key is processed, so the key is intact and
+// PyGILState_Release() finds the state.  musl has no __cxa_thread_atexit_impl,
+// so libstdc++ runs them from a key of its own, created later than CPython's,
+// and by then CPython's key is already cleared.  PyGILState_Release() would
+// find no state and abort.  The guard therefore remembers the state itself and
+// deletes it directly when the key has been cleared.
 namespace
 {
 	struct KeptState
 	{
-		bool kept = false;
+		PyThreadState* state = nullptr;
 
 		~KeptState()
 		{
-			if (!kept)
+			if (state == nullptr)
 				return;
 
 			// The state is deleted by Py_Finalize() when the interpreter
@@ -454,12 +461,25 @@ namespace
 				return;
 			// GCOVR_EXCL_STOP
 
-			// Attach to the state (waiting for the GIL if needed), drop the
-			// count that kept it alive, and release our own.  The last
-			// release deletes the state.
-			PyGILState_STATE state = PyGILState_Ensure();
-			PyGILState_Release(PyGILState_LOCKED);
-			PyGILState_Release(state);
+			if (PyGILState_GetThisThreadState() == state)
+			{
+				// The key still names the state: attach to it (waiting for
+				// the GIL if needed), drop the count that kept it alive,
+				// and release our own.  The last release deletes the state.
+				PyGILState_STATE held = PyGILState_Ensure();
+				PyGILState_Release(PyGILState_LOCKED);
+				PyGILState_Release(held);
+			}
+			else
+			{
+				// The C library cleared CPython's key first, so the
+				// PyGILState calls cannot find the state.  It is still a
+				// valid, detached state, so take the GIL with it and delete
+				// it directly; the count that kept it alive no longer matters.
+				PyEval_RestoreThread(state);
+				PyThreadState_Clear(state);
+				PyThreadState_DeleteCurrent();
+			}
 		}
 	};
 }
@@ -473,7 +493,7 @@ JPPyCallAcquire::JPPyCallAcquire()
 		// Already holding the GIL, so this only raises the count.
 		PyGILState_Ensure();
 		static thread_local KeptState guard;
-		guard.kept = true;
+		guard.state = PyGILState_GetThisThreadState();
 	}
 }
 
