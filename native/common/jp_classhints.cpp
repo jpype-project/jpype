@@ -112,7 +112,7 @@ JPClassHints::~JPClassHints() = default;
 template <class Edit>
 void JPClassHints::update(Edit edit)
 {
-	std::lock_guard<std::mutex> guard(m_Lock);
+	std::lock_guard<JPMutex> guard(m_Lock);
 	const ConversionList *current = m_Conversions.load(std::memory_order_relaxed);
 	auto next = current ? std::make_unique<ConversionList>(*current)
 			: std::make_unique<ConversionList>();

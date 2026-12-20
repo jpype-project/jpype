@@ -307,7 +307,7 @@ jvalue JPProxy::getProxy()
 	// call into Python is releaseProxyPython, when a stopped reference queue
 	// releases a reference immediately, and it only drops a reference the
 	// caller still holds.
-	std::lock_guard<std::mutex> guard(m_Lock);
+	std::lock_guard<JPMutex> guard(m_Lock);
 	jobject instance = nullptr;
 	if (m_Ref != nullptr)
 	{

@@ -16,7 +16,57 @@
 #ifndef JP_PYTHONTYPES_H_
 #define JP_PYTHONTYPES_H_
 #include <Python.h>
+#include <mutex>
 #include <vector>
+
+/**
+ * A lock that Python threads may wait on, for use with std::lock_guard.
+ *
+ * From Python 3.13 it is a PyMutex, which detaches a waiting thread from the
+ * interpreter: it releases the GIL, and on a free-threaded build lets a
+ * stop-the-world pause (such as a collection) go ahead.  A std::mutex would
+ * keep the GIL while waiting and hold up such pauses.  Before 3.13 it is a
+ * std::mutex.
+ *
+ * Not reentrant.  Never lock it inside Py_BEGIN_CRITICAL_SECTION: detaching
+ * to wait suspends the thread's critical sections, so another thread could
+ * change the object they protect.
+ */
+class JPMutex
+{
+public:
+	JPMutex() = default;
+	JPMutex(const JPMutex&) = delete;
+	JPMutex& operator=(const JPMutex&) = delete;
+
+#if PY_VERSION_HEX >= 0x030D0000
+	void lock()
+	{
+		PyMutex_Lock(&m_Mutex);
+	}
+
+	void unlock()
+	{
+		PyMutex_Unlock(&m_Mutex);
+	}
+
+private:
+	PyMutex m_Mutex{};
+#else
+	void lock()
+	{
+		m_Mutex.lock();
+	}
+
+	void unlock()
+	{
+		m_Mutex.unlock();
+	}
+
+private:
+	std::mutex m_Mutex;
+#endif
+} ;
 
 /**
  * This set of source are mostly sugar with some light weight

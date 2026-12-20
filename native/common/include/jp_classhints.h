@@ -129,7 +129,7 @@ private:
 		return m_Conversions.load(std::memory_order_acquire);
 	}
 
-	std::mutex m_Lock;
+	JPMutex m_Lock;
 	std::vector<std::unique_ptr<JPConversion>> m_Owned;         // owns every conversion, guarded by m_Lock
 	std::vector<std::unique_ptr<const ConversionList>> m_Lists; // every list ever published, guarded by m_Lock
 	std::atomic<const ConversionList*> m_Conversions{nullptr};  // the current list, one of m_Lists
