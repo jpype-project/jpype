@@ -10,6 +10,7 @@ import common
 import datetime
 import decimal
 import threading
+import warnings
 
 java = jpype.java
 
@@ -69,6 +70,23 @@ class ConnectTestCase(common.JPypeTestCase):
         m = {}
         cx = dbapi2.connect(db_name, converters=m)
         self.assertEqual(cx.converters, m)
+
+
+    def testConnectKwargs(self):
+        url = "jdbc:h2:mem:kwtest;DB_CLOSE_DELAY=-1"
+        # The first connection creates the database with these credentials.
+        keep = dbapi2.connect(url, driver_args={"user": "sa", "password": "secret"})
+        try:
+            with dbapi2.connect(url, user="sa", password="secret") as cx:
+                self.assertIsInstance(cx, dbapi2.Connection)
+            with self.assertRaises(dbapi2.Error):
+                dbapi2.connect(url, user="sa", password="wrong")
+        finally:
+            keep.close()
+
+    def testConnectBadDriverArgs(self):
+        with self.assertRaises(dbapi2.InterfaceError):
+            dbapi2.connect(db_name, driver_args=[], user="sa")
 
 
 class ConnectionTestCase(common.JPypeTestCase):
@@ -684,6 +702,51 @@ class CursorTestCase(common.JPypeTestCase):
             if nxt:
                 self.assertEqual(cu.fetchone(), booze)
 
+    def test_javaErrorsAreDbapiErrors(self):
+        # A driver's JDBC 4 exception is both the Java class and the
+        # matching DB-API exception.
+        with dbapi2.connect(db_name) as cx, cx.cursor() as cu:
+            cu.execute("create table uniq (id int primary key)")
+            cu.execute("insert into uniq values (1)")
+            with self.assertRaises(dbapi2.IntegrityError) as ctx:
+                cu.execute("insert into uniq values (1)")
+            self.assertIsInstance(ctx.exception, java.sql.SQLException)
+            self.assertIsInstance(ctx.exception, dbapi2.DatabaseError)
+            with self.assertRaises(java.sql.SQLIntegrityConstraintViolationException):
+                cu.execute("insert into uniq values (1)")
+            with self.assertRaises(dbapi2.DataError) as ctx:
+                cu.execute("insert into uniq values (?)", ("abc",))
+            self.assertIsInstance(ctx.exception, java.sql.SQLDataException)
+
+    def test_stickyFetchTypesWarn(self):
+        with dbapi2.connect(db_name) as cx, cx.cursor() as cu:
+            cu.execute("create table ty (id int)")
+            cu.executemany("insert into ty values (?)", [(i,) for i in range(5)])
+            cu.execute("select id from ty")
+            self.assertEqual(cu.fetchone(types=[dbapi2.STRING]), ["0"])
+            # Still sticky in this release, but announced
+            with self.assertWarns(FutureWarning):
+                self.assertEqual(cu.fetchone(), ["1"])
+            # Passing types= every time does not warn
+            with warnings.catch_warnings():
+                warnings.simplefilter("error")
+                self.assertEqual(cu.fetchmany(1, types=[dbapi2.STRING]), [["2"]])
+                self.assertEqual(cu.fetchall(types=[dbapi2.STRING]), [["3"], ["4"]])
+                # A new result set starts without types
+                cu.execute("select id from ty")
+                self.assertEqual(cu.fetchone(), [0])
+                self.assertEqual(cu.fetchall(), [[1], [2], [3], [4]])
+
+    def test_nextsetFresh(self):
+        with dbapi2.connect(db_name) as cx, cx.cursor() as cu:
+            with self.assertRaises(dbapi2.ProgrammingError):
+                cu.nextset()
+
+    def test_lastrowidFresh(self):
+        with dbapi2.connect(db_name) as cx, cx.cursor() as cu:
+            with self.assertRaises(dbapi2.ProgrammingError):
+                cu.lastrowid
+
     def test_lastrowid(self):
         with dbapi2.connect(db_name) as cx, cx.cursor() as cu:
             cu.execute("create table booze(id identity auto_increment not null, name varchar(255), PRIMARY KEY (id))")
@@ -881,6 +944,14 @@ class ConverterTestCase(common.JPypeTestCase):
             cu.execute("select name from test")
             with self.assertRaises(dbapi2.ProgrammingError):
                 cu.fetchone(converters=[str, str])
+
+    def testConvertersPerCallByType(self):
+        with dbapi2.connect(db_name) as cx, cx.cursor() as cu:
+            cu.execute("create table test(name varchar(20))")
+            cu.executemany("insert into test(name) values(?)", [['a'], ['b']])
+            cu.execute("select name from test")
+            rows = cu.fetchall(converters={java.lang.String: lambda v: "CONVERTED"})
+            self.assertEqual(rows, [["CONVERTED"], ["CONVERTED"]])
 
     def testConvertersNone(self):
         with dbapi2.connect(db_name) as cx, cx.cursor() as cu:
