@@ -1,0 +1,4 @@
+The test suite can run under ``pytest --parallel-threads`` (pytest-run-parallel):
+tests that change process-wide state are marked thread-unsafe, and the
+fault-injection tests run in their own JVM so a fault cannot leave a class
+failed for later tests.
