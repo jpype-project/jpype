@@ -1,0 +1,3 @@
+Reading ``__doc__``, ``__annotations__`` or ``__code__`` of a Java method, or
+``__doc__`` of a Java class, from several threads at once without the GIL
+now gives every thread the same object and no longer reads freed memory.

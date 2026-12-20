@@ -211,9 +211,13 @@ static int PyJPClass_traverse(PyJPClass *self, visitproc visit, void *arg)
 	// outgoing edges from this object while other objects (e.g. the
 	// wrapper_descriptors in tp_dict) still count their incoming edge to
 	// us - causing a gc refcount underflow assertion at shutdown.
-	if (PyType_Type.tp_traverse((PyObject*) self, visit, arg) != 0)
-		return -1; // GCOVR_EXCL_LINE
-	Py_VISIT(self->m_Doc);
+	// tp_traverse must hand the visitor's own result back, not a fixed -1.
+	int r = PyType_Type.tp_traverse((PyObject*) self, visit, arg);
+	if (r != 0)
+		return r; // GCOVR_EXCL_LINE
+	r = PyJPSlot_visit((PyObject*) self, &self->m_Doc, visit, arg);
+	if (r != 0)
+		return r; // GCOVR_EXCL_LINE
 	// self->tp_concrete is the one genuinely OWNED edge in the abstract/
 	// concrete pair (see the struct PyJPClass field comments) -- but is
 	// deliberately not visited here anyway: it is a permanent, JVM-lifetime
@@ -240,7 +244,8 @@ static int PyJPClass_traverse(PyJPClass *self, visitproc visit, void *arg)
 static int PyJPClass_clear(PyJPClass *self)
 {
 	PyType_Type.tp_clear((PyObject*) self);
-	Py_CLEAR(self->m_Doc);
+	PyObject *doc = PyJPSlot_take((PyObject*) self, &self->m_Doc);
+	Py_XDECREF(doc);
 	return 0;
 }
 
@@ -1373,20 +1378,20 @@ static PyObject *PyJPClass_getDoc(PyJPClass *self, void *ctxt)
 	JP_PY_TRY("PyJPMethod_getDoc");
 	self = PyJPClass_real((PyObject*) self);
 	JPJavaFrame frame = JPJavaFrame::outer();
-	if (self->m_Doc)
-	{
-		Py_INCREF(self->m_Doc);
-		return self->m_Doc;
-	}
+	PyObject *cached = PyJPSlot_peek((PyObject*) self, &self->m_Doc);
+	if (cached != nullptr)
+		return cached;
+
+	// Concurrent callers may each build the documentation; the first one published wins (see PyJPSlot_publish).
+	// Waiting for another builder could deadlock: _jclassDoc creates class wrappers (type factory monitor), and the
+	// monitor holder may be running a customizer that reads this __doc__.
 
 	// Pack the arguments
 	{
 		JP_TRACE("Pack arguments");
 		JPPyObject args = JPPyTuple_Pack(self);
 		JP_TRACE("Call Python");
-		self->m_Doc = PyObject_Call(_JClassDoc, args.get(), nullptr);
-		Py_XINCREF(self->m_Doc);
-		return self->m_Doc;
+		return PyJPSlot_publish((PyObject*) self, &self->m_Doc, PyObject_Call(_JClassDoc, args.get(), nullptr));
 	}
 	JP_PY_CATCH(nullptr);
 }
@@ -1395,9 +1400,7 @@ int PyJPClass_setDoc(PyJPClass *self, PyObject *obj, void *ctxt)
 {
 	JP_PY_TRY("PyJPClass_setDoc");
 	self = PyJPClass_real((PyObject*) self);
-	Py_CLEAR(self->m_Doc);
-	self->m_Doc = obj;
-	Py_XINCREF(self->m_Doc);
+	PyJPSlot_replace((PyObject*) self, &self->m_Doc, obj);
 	return 0;
 	JP_PY_CATCH(-1);
 }
