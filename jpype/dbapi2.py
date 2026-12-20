@@ -478,16 +478,20 @@ def connect(dsn, *, driver=None, driver_args=None,
             info.setProperty(k, v)
         connection = DM.getConnection(dsn, info)
 
-    # User supplied nothing
+    # User supplied nothing: use the kwargs, if any, as the driver properties
     elif driver_args is None:
-        connection = DM.getConnection(dsn)
+        if kwargs:
+            info = Properties()
+            for k, v in kwargs.items():
+                info.setProperty(k, v)
+            connection = DM.getConnection(dsn, info)
+        else:
+            connection = DM.getConnection(dsn)
 
-    # Otherwise use the kwargs
     else:
-        info = Properties()
-        for k, v in kwargs.items():
-            info.setProperty(k, v)
-        connection = DM.getConnection(None, info)
+        raise _UnsupportedTypeError(
+            "driver_args must be a mapping or java.util.Properties, not '%s'"
+            % type(driver_args).__name__)
 
     return Connection(connection, adapters, converters, setters, getters)
 
@@ -880,7 +884,7 @@ class Cursor(object):
                     row.append(converter(value))
                 else:
                     # find the column converter by type
-                    converter = cx._converters.get(type(value), _nop)
+                    converter = converters.get(type(value), _nop)
                     row.append(converter(value))
             return row
         except TypeError as ex:
@@ -1295,18 +1299,20 @@ class Cursor(object):
         self._check_executed()
         if size is None:
             size = self._arraysize
-        # Set a fetch size
+        # Set a fetch size, remembering the one the user had
+        oldSize = self._resultSet.getFetchSize()
         self._resultSet.setFetchSize(size)
         rows = []
         if types is not None:
             self._columnTypes = types
-        for i in range(size):
-            if not self._resultSet.next():
-                break
-            row = self._fetchRow(converters)
-            rows.append(row)
-        # Restore the default fetch size
-        self._resultSet.setFetchSize(0)
+        try:
+            for i in range(size):
+                if not self._resultSet.next():
+                    break
+                row = self._fetchRow(converters)
+                rows.append(row)
+        finally:
+            self._resultSet.setFetchSize(oldSize)
         return rows
 
     def fetchall(self, *, types=None, converters=_default):
@@ -1350,7 +1356,11 @@ class Cursor(object):
         An Error (or subclass) exception is raised if the previous call to
         ``.execute*()`` did not produce any result set or no call was issued yet.
         """
-        self._resultSet.close()
+        self._validate()
+        if self._statement is None:
+            raise ProgrammingError("execute() first")
+        if self._resultSet is not None:
+            self._resultSet.close()
         if self._statement.getMoreResults():  # pragma: no cover
             self._onResultSet(self._statement.getResultSet())
             return True
@@ -1386,6 +1396,8 @@ class Cursor(object):
         """
         if self._last is not None:
             return self._last
+        if self._statement is None:
+            raise ProgrammingError("execute() first")
         with self._statement.getGeneratedKeys() as rs:
             if rs.isClosed():
                 return self._last
