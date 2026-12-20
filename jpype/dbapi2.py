@@ -1,5 +1,6 @@
 import datetime
 import decimal
+import functools
 import threading
 import time
 import typing
@@ -53,6 +54,9 @@ class JDBCTypeProtocol(typing.Protocol):
     def set(self, ps, column, value):...
 
 _SQLException = None
+# java.lang.Exception and ClassNotFoundException, set when the JVM starts
+_JavaException = None
+_ClassNotFoundException = None
 # not currently used, kept paired with _SQLException above
 # codeql[py/unused-global-variable]
 _SQLTimeoutException = None
@@ -62,6 +66,260 @@ _types: typing.List[JDBCTypeProtocol] = []
 
 def _nop(x):
     return x
+
+###############################################################################
+# Exceptions
+
+
+class Warning(Exception):
+    """Exception raised for important warnings like data truncations while
+    inserting, etc. """
+    pass
+
+
+class Error(Exception):
+    """Exception that is the base class of all other error exceptions. You can use
+    this to catch all errors with one single except statement. Warnings are not
+    considered errors and thus should not use this class as base.
+
+    (extension) An error raised for a ``java.sql.SQLException`` has the Java
+    exception as its ``__cause__`` and as ``java_exception``, and the
+    exception's SQLState and vendor error code as ``sqlstate`` and
+    ``errorcode``.  These are None for other errors.
+    """
+    sqlstate = None
+    errorcode = None
+    java_exception = None
+
+
+class InterfaceError(Error, TypeError):
+    """ Exception raised for errors that are related to the database interface
+    rather than the database itself."""
+    pass
+
+
+class DatabaseError(Error):
+    """ Exception raised for errors that are related to the database."""
+    pass
+
+
+class DataError(DatabaseError):
+    """ Exception raised for errors that are due to problems with the processed
+    data like division by zero, numeric value out of range, etc."""
+    pass
+
+
+class OperationalError(DatabaseError):
+    """ Exception raised for errors that are related to the database's operation
+    and not necessarily under the control of the programmer, e.g. an unexpected
+    disconnect occurs, the data source name is not found, a transaction could not
+    be processed, a memory allocation error occurred during processing, etc."""
+    pass
+
+
+class IntegrityError(DatabaseError):
+    """ Exception raised when the relational integrity of the database is affected,
+    e.g. a foreign key check fails."""
+    pass
+
+
+class InternalError(DatabaseError):
+    """ Exception raised when the database encounters an internal error, e.g. the
+    cursor is not valid anymore, the transaction is out of sync, etc."""
+    pass
+
+
+class ProgrammingError(DatabaseError):
+    """ Exception raised for programming errors, e.g. table not found or already
+    exists, syntax error in the SQL statement, wrong number of parameters
+    specified, etc."""
+    pass
+
+
+class NotSupportedError(DatabaseError):
+    """ Exception raised in case a method or database API was used which is not
+    supported by the database, e.g. requesting a .rollback() on a connection that
+    does not support transaction or has transactions turned off.
+    """
+    pass
+
+
+class _UnsupportedTypeError(InterfaceError, TypeError):
+    pass
+
+
+# The DB-API exception for each SQLState class (its first two characters).
+# Based on the table psycopg2 uses, which follows the SQL standard classes.
+_SQLSTATE_CLASSES = {
+    "08": OperationalError,   # connection exception
+    "07": ProgrammingError,   # dynamic SQL error (e.g. wrong number of parameters)
+    "0A": NotSupportedError,  # feature not supported
+    "20": ProgrammingError,   # case not found for case statement
+    "21": ProgrammingError,   # cardinality violation
+    "22": DataError,          # data exception
+    "23": IntegrityError,     # integrity constraint violation
+    "24": InternalError,      # invalid cursor state
+    "25": InternalError,      # invalid transaction state
+    "26": OperationalError,   # invalid SQL statement name
+    "27": OperationalError,   # triggered data change violation
+    "28": OperationalError,   # invalid authorization specification
+    "2B": InternalError,      # dependent privilege descriptors still exist
+    "2D": InternalError,      # invalid transaction termination
+    "2F": InternalError,      # SQL routine exception
+    "34": OperationalError,   # invalid cursor name
+    "38": InternalError,      # external routine exception
+    "39": InternalError,      # external routine invocation exception
+    "3B": InternalError,      # savepoint exception
+    "3D": ProgrammingError,   # invalid catalog name
+    "3F": ProgrammingError,   # invalid schema name
+    "40": OperationalError,   # transaction rollback
+    "42": ProgrammingError,   # syntax error or access rule violation
+    "44": ProgrammingError,   # with check option violation
+    "53": OperationalError,   # insufficient resources
+    "54": OperationalError,   # program limit exceeded
+    "55": OperationalError,   # object not in prerequisite state
+    "57": OperationalError,   # operator intervention
+    "58": OperationalError,   # system error
+    "F0": InternalError,      # configuration file error
+    "HV": OperationalError,   # foreign data wrapper error
+    "P0": InternalError,      # procedural language error
+    "XX": InternalError,      # internal error
+}
+
+# Full SQLStates that differ from their class.  Several drivers (H2 among
+# them) use the ODBC "HY" states, which are mostly a general error.
+_SQLSTATE_CODES = {
+    "HYC00": NotSupportedError,  # optional feature not implemented
+    "HYT00": OperationalError,   # timeout expired
+    "HYT01": OperationalError,   # connection timeout expired
+    # ODBC 2 states some older drivers still use
+    "S0001": ProgrammingError,   # table already exists
+    "S0002": ProgrammingError,   # table not found
+    "S0011": ProgrammingError,   # index already exists
+    "S0012": ProgrammingError,   # index not found
+    "S0021": ProgrammingError,   # column already exists
+    "S0022": ProgrammingError,   # column not found
+}
+
+# JDBC 4 subclasses of SQLException and their DB-API exception.  The class a
+# driver chose is checked before the SQLState.
+_JAVA_ERRORS = (
+    ("java.sql.SQLIntegrityConstraintViolationException", IntegrityError),
+    ("java.sql.SQLDataException", DataError),
+    ("java.sql.SQLFeatureNotSupportedException", NotSupportedError),
+    ("java.sql.SQLSyntaxErrorException", ProgrammingError),
+    ("java.sql.SQLInvalidAuthorizationSpecException", OperationalError),
+    ("java.sql.SQLNonTransientConnectionException", OperationalError),
+    ("java.sql.SQLTransientConnectionException", OperationalError),
+    ("java.sql.SQLTimeoutException", OperationalError),
+    ("java.sql.SQLTransactionRollbackException", OperationalError),
+    ("java.sql.SQLRecoverableException", OperationalError),
+)
+_javaErrors: typing.List[typing.Tuple[typing.Any, type]] = []
+
+
+def _classify(ex):
+    """ (internal) Find the DB-API exception for a java.sql.SQLException.
+
+    The exception is checked first, then the exceptions chained to it with
+    getNextException() (a batch update reports the failing statement there)
+    and getCause().  Returns the class and the exception that decided it, or
+    (None, ex) if nothing is recognized.
+    """
+    pending = [ex]
+    # Bounded, in case a driver chains exceptions in a cycle
+    for _ in range(16):
+        if not pending:
+            break
+        e = pending.pop(0)
+        for jcls, cls in _javaErrors:
+            if isinstance(e, jcls):
+                return cls, e
+        if isinstance(e, _SQLException):
+            state = e.getSQLState()
+            if state is not None:
+                state = str(state).upper()
+                cls = _SQLSTATE_CODES.get(state) or _SQLSTATE_CLASSES.get(state[:2])
+                if cls is not None:
+                    return cls, e
+            nxt = e.getNextException()
+            if nxt is not None:
+                pending.append(nxt)
+        cause = e.getCause()
+        if cause is not None:
+            pending.append(cause)
+    return None, ex
+
+
+def _dbapiError(ex, cls=None, message=None, default=DatabaseError):
+    """ (internal) Create the DB-API exception to raise for a Java exception.
+
+    The class is ``cls`` if given, otherwise the one found by ``_classify``,
+    otherwise ``InterfaceError`` for a driver class that cannot be loaded,
+    otherwise ``default``.  Raise the result ``from ex``.
+    """
+    found, source = _classify(ex)
+    if cls is None:
+        cls = found
+    if cls is None:
+        cls = InterfaceError if isinstance(ex, _ClassNotFoundException) else default
+    # Report the exception that decided the class (for a batch, the failing
+    # statement rather than the batch); java_exception keeps the whole chain.
+    if not isinstance(source, _SQLException):
+        source = ex
+    if message is None:
+        message = source.getMessage()
+        message = str(message) if message is not None else str(source.getClass().getName())
+    err = cls(message)
+    if isinstance(source, _SQLException):
+        state = source.getSQLState()
+        err.sqlstate = str(state) if state is not None else None
+        err.errorcode = int(source.getErrorCode())
+    err.java_exception = ex
+    return err
+
+
+class _SQLErrors(object):
+    """ (internal) Raise a Java exception leaving the block as a DB-API exception.
+
+    Every public entry point that calls JDBC goes through this, so the module
+    only raises the PEP 249 exceptions.  Subclasses of java.lang.Exception are
+    translated; a java.lang.Error (such as OutOfMemoryError) is not, as it is
+    not a database error.  ``default`` is used when the
+    exception is not recognized, and ``remap`` replaces a class found for it
+    where the call documents a different one.
+    """
+    __slots__ = ("_default", "_remap")
+
+    def __init__(self, default=DatabaseError, remap=None):
+        self._default = default
+        self._remap = remap
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        if exc is not None and _JavaException is not None and isinstance(exc, _JavaException):
+            cls = None
+            if self._remap:
+                found, _ = _classify(exc)
+                cls = self._remap.get(found)
+            raise _dbapiError(exc, cls, default=self._default) from exc
+        return False
+
+
+def _translated(func):
+    """ (internal) Decorate a public function so it raises DB-API exceptions only. """
+    @functools.wraps(func)
+    def wrapper(*args, **kwargs):
+        try:
+            return func(*args, **kwargs)
+        except Exception as ex:
+            if _JavaException is not None and isinstance(ex, _JavaException):
+                raise _dbapiError(ex) from ex
+            raise
+    return wrapper
+
 
 ###############################################################################
 # Types
@@ -113,9 +371,9 @@ class JDBCType(JDBCTypeProtocol):
             if st:
                 return self._csget(rs, column)
             return self._rsget(rs, column)
-        except _SQLException as ex:
-            raise InterfaceError("Unable to get '%s' using '%s'" %
-                                 (self._name, self._getter)) from ex
+        except _JavaException as ex:
+            raise _dbapiError(ex, message="Unable to get '%s' using '%s'" %
+                              (self._name, self._getter)) from ex
 
     def set(self, ps, column, value):
         """ A method used to set a parameter to a query.
@@ -134,6 +392,8 @@ class JDBCType(JDBCTypeProtocol):
                 return self._psset(ps, column, value)
             # Otherwise, try to set with the generic method
             return ps.setObject(column, value)
+        except _JavaException as ex:
+            raise _dbapiError(ex) from ex
         except TypeError as ex:
             raise InterfaceError("Unable to convert '%s' into '%s'" % (
                 type(value).__name__, self._name)) from ex
@@ -163,9 +423,9 @@ class _JDBCTypePrimitive(JDBCType):
             if rc == 0 and rs.wasNull():
                 return None
             return rc
-        except _SQLException as ex:
-            raise InterfaceError("Unable to get '%s' using '%s'" %
-                                 (self._name, self._getter)) from ex
+        except _JavaException as ex:
+            raise _dbapiError(ex, message="Unable to get '%s' using '%s'" %
+                              (self._name, self._getter)) from ex
 
 
 # From https://www.cis.upenn.edu/~bcpierce/courses/629/jdkdocs/guide/jdbc/getstart/mapping.doc.html
@@ -359,85 +619,12 @@ def GETTERS_BY_NAME(cx, meta, idx):
 
 
 ###############################################################################
-# Exceptions
-
-
-class Warning(Exception):
-    """Exception raised for important warnings like data truncations while
-    inserting, etc. """
-    pass
-
-
-class Error(Exception):
-    """Exception that is the base class of all other error exceptions. You can use
-    this to catch all errors with one single except statement. Warnings are not
-    considered errors and thus should not use this class as base.
-    """
-    pass
-
-
-class InterfaceError(Error, TypeError):
-    """ Exception raised for errors that are related to the database interface
-    rather than the database itself."""
-    pass
-
-
-class DatabaseError(Error):
-    """ Exception raised for errors that are related to the database."""
-    pass
-
-
-class DataError(DatabaseError):
-    """ Exception raised for errors that are due to problems with the processed
-    data like division by zero, numeric value out of range, etc."""
-    pass
-
-
-class OperationalError(DatabaseError):
-    """ Exception raised for errors that are related to the database's operation
-    and not necessarily under the control of the programmer, e.g. an unexpected
-    disconnect occurs, the data source name is not found, a transaction could not
-    be processed, a memory allocation error occurred during processing, etc."""
-    pass
-
-
-class IntegrityError(DatabaseError):
-    """ Exception raised when the relational integrity of the database is affected,
-    e.g. a foreign key check fails."""
-    pass
-
-
-class InternalError(DatabaseError):
-    """ Exception raised when the database encounters an internal error, e.g. the
-    cursor is not valid anymore, the transaction is out of sync, etc."""
-    pass
-
-
-class ProgrammingError(DatabaseError):
-    """ Exception raised for programming errors, e.g. table not found or already
-    exists, syntax error in the SQL statement, wrong number of parameters
-    specified, etc."""
-    pass
-
-
-class NotSupportedError(DatabaseError):
-    """ Exception raised in case a method or database API was used which is not
-    supported by the database, e.g. requesting a .rollback() on a connection that
-    does not support transaction or has transactions turned off.
-    """
-    pass
-
-
-class _UnsupportedTypeError(InterfaceError, TypeError):
-    pass
-
-
-###############################################################################
 # Connection
 
 _default = object()
 
 
+@_translated
 def connect(dsn, *, driver=None, driver_args=None,
             adapters=_default, converters=_default,
             getters=GETTERS_BY_TYPE, setters=SETTERS_BY_TYPE, **kwargs):
@@ -478,16 +665,20 @@ def connect(dsn, *, driver=None, driver_args=None,
             info.setProperty(k, v)
         connection = DM.getConnection(dsn, info)
 
-    # User supplied nothing
+    # User supplied nothing: use the kwargs, if any, as the driver properties
     elif driver_args is None:
-        connection = DM.getConnection(dsn)
+        if kwargs:
+            info = Properties()
+            for k, v in kwargs.items():
+                info.setProperty(k, v)
+            connection = DM.getConnection(dsn, info)
+        else:
+            connection = DM.getConnection(dsn)
 
-    # Otherwise use the kwargs
     else:
-        info = Properties()
-        for k, v in kwargs.items():
-            info.setProperty(k, v)
-        connection = DM.getConnection(None, info)
+        raise _UnsupportedTypeError(
+            "driver_args must be a mapping or java.util.Properties, not '%s'"
+            % type(driver_args).__name__)
 
     return Connection(connection, adapters, converters, setters, getters)
 
@@ -519,9 +710,9 @@ class Connection(object):
             # Some driver do not support this feature.
             # https://github.com/jpype-project/jpype/issues/1003
             self._jcx.setAutoCommit(False)
-        except Exception as ex:
-            if ex.getClass().getSimpleName() != 'SQLFeatureNotSupportedException':
-                raise ex
+        except _SQLException as ex:
+            if not isinstance(ex, _jpype.JClass("java.sql.SQLFeatureNotSupportedException")):
+                raise
 
         # Handle defaults
         if adapters is _default:
@@ -617,6 +808,7 @@ class Connection(object):
     def __enter__(self):
         return self
 
+    @_translated
     def __exit__(self, exception_type, exception_value, traceback):
         self._close()
 
@@ -628,6 +820,7 @@ class Connection(object):
         except Exception:  # pragma: no cover
             pass
 
+    @_translated
     def close(self):
         """ Close the connection immediately (rather than whenever .__del__() is called).
 
@@ -639,6 +832,7 @@ class Connection(object):
         self._validate()
         self._close()
 
+    @_translated
     def commit(self):
         """Commit any pending transaction to the database.
 
@@ -648,11 +842,10 @@ class Connection(object):
         self._validate()
         if self._jcx.getAutoCommit():
             raise NotSupportedError("Autocommit is enabled")
-        try:
+        with _SQLErrors(OperationalError):
             self._jcx.commit()
-        except Exception as ex:  # pragma: no cover
-            raise OperationalError(ex.message()) from ex
 
+    @_translated
     def rollback(self):
         """Rollback the transaction.
 
@@ -668,11 +861,10 @@ class Connection(object):
         self._validate()
         if self._jcx.getAutoCommit():
             raise NotSupportedError("Autocommit is enabled", self.autocommit)
-        try:
+        with _SQLErrors(OperationalError):
             self._jcx.rollback()
-        except Exception as ex:  # pragma: no cover
-            raise OperationalError(ex.message()) from ex
 
+    @_translated
     def cursor(self):
         """ Return a new Cursor Object using the connection. """
         self._validate()
@@ -693,6 +885,7 @@ class Connection(object):
         return self._jcx
 
     @property
+    @_translated
     def autocommit(self):
         """ bool: Property controlling autocommit behavior.
 
@@ -703,11 +896,13 @@ class Connection(object):
         return self._jcx.getAutoCommit()
 
     @autocommit.setter
+    @_translated
     def autocommit(self, enabled):
         self._validate()
         self._jcx.setAutoCommit(enabled)
 
     @property
+    @_translated
     def isolation_level(self):
         """ (extension) Property controlling the transaction isolation level.
 
@@ -721,14 +916,16 @@ class Connection(object):
         return self._jcx.getTransactionIsolation()
 
     @isolation_level.setter
+    @_translated
     def isolation_level(self, level):
         self._validate()
-        try:
+        # An unsupported level is documented as NotSupportedError, whether
+        # the driver reports it as unsupported or as an invalid value.
+        with _SQLErrors(NotSupportedError, remap={DataError: NotSupportedError}):
             self._jcx.setTransactionIsolation(level)
-        except _SQLException as ex:
-            raise NotSupportedError(ex.message()) from ex
 
     @property
+    @_translated
     def typeinfo(self):
         """ list: The list of types that are supported by this driver.
 
@@ -846,7 +1043,7 @@ class Cursor(object):
         self._resultSetCount = meta.getColumnCount()
         self._columnTypes = None
 
-    def _fetchRow(self, converters):
+    def _fetchRow(self, converters, types=None):
         cx = self._connection
         count = self._resultSetCount
         meta = self._resultSetMeta
@@ -859,17 +1056,19 @@ class Cursor(object):
                 raise ProgrammingError("converter list size incorrect")
             byPosition = True
 
-        # Get all the column types
-        if self._columnTypes is None:
-            gk = cx._getters
-            # We need the type information for the columns
-            self._columnTypes = [gk(cx, meta, i) for i in range(count)]
-        if len(self._columnTypes) != count:
+        # types= given to a fetch apply to that call only
+        if types is None:
+            if self._columnTypes is None:
+                gk = cx._getters
+                # We need the type information for the columns
+                self._columnTypes = [gk(cx, meta, i) for i in range(count)]
+            types = self._columnTypes
+        if len(types) != count:
             raise ProgrammingError("incorrect number of columns")
         try:
             row = []
             for idx in range(count):
-                tp = self._columnTypes[idx]
+                tp = types[idx]
                 # Fetch the value
                 value = tp.get(self._resultSet, idx + 1, False)
                 if value is None or converters is None:
@@ -880,9 +1079,12 @@ class Cursor(object):
                     row.append(converter(value))
                 else:
                     # find the column converter by type
-                    converter = cx._converters.get(type(value), _nop)
+                    converter = converters.get(type(value), _nop)
                     row.append(converter(value))
             return row
+        except Error:
+            # Already a DB-API error, e.g. from a getter
+            raise
         except TypeError as ex:
             raise _UnsupportedTypeError(str(ex)) from ex
 
@@ -920,6 +1122,7 @@ class Cursor(object):
         return self._resultSet
 
     @property
+    @_translated
     def parameters(self):
         """ (extension) Parameters is a read-only attribute. It is a sequence
         of 6-item sequences.
@@ -950,6 +1153,7 @@ class Cursor(object):
         return desc
 
     @property
+    @_translated
     def description(self):
         """ Description is a read-only attribute. It is a sequence of 7-item
         sequences.
@@ -999,6 +1203,7 @@ class Cursor(object):
         """
         return self._rowcount
 
+    @_translated
     def close(self):
         """ Close the cursor now (rather than whenever __del__ is called).
 
@@ -1009,6 +1214,7 @@ class Cursor(object):
         self._validate()
         self._close()
 
+    @_translated
     def callproc(self, procname, parameters=(), *, types=None):
         """ Call a stored procedure.
 
@@ -1041,10 +1247,8 @@ class Cursor(object):
                     "parameters must be sequence, not '%s'" % type(procname).__name__)
             query = "{CALL %s(%s)}" % (
                 procname, ",".join("?" * len(parameters)))
-            try:
+            with _SQLErrors(ProgrammingError):
                 self._statement = self._jcx.prepareCall(query)
-            except _SQLException as ex:
-                raise ProgrammingError(ex.message()) from ex
 
             # This is a special one as we need to deal with in and out arguments
             out = list(parameters)
@@ -1121,6 +1325,7 @@ class Cursor(object):
             self._adapters = self._connection._adapters
             self._setters = self._connection._setters
 
+    @_translated
     def execute(self, operation, parameters=None, *, types=None, keys=False):
         """
         Prepare and execute a database operation (query or command).
@@ -1155,17 +1360,19 @@ class Cursor(object):
             raise _UnsupportedTypeError(
                 "parameters are of unsupported type '%s'" % type(parameters).__name__)
         # complete the previous operation
-        try:
-            if keys:
-                self._statement = self._jcx.prepareStatement(operation, 1)
-            else:
-                self._statement = self._jcx.prepareStatement(operation)
-        except TypeError as ex:
-            raise _UnsupportedTypeError(str(ex))
-        except _SQLException as ex:
-            raise ProgrammingError(ex.message()) from ex
+        self._prepare(operation, keys)
         self._executeone(parameters)
         return self
+
+    def _prepare(self, operation, keys):
+        try:
+            with _SQLErrors(ProgrammingError):
+                if keys:
+                    self._statement = self._jcx.prepareStatement(operation, 1)
+                else:
+                    self._statement = self._jcx.prepareStatement(operation)
+        except TypeError as ex:
+            raise _UnsupportedTypeError(str(ex))
 
     def _executeone(self, params):
         self._setParams(params)
@@ -1174,6 +1381,7 @@ class Cursor(object):
         self._rowcount = self._statement.getUpdateCount()
         return self._rowcount
 
+    @_translated
     def executemany(self, operation, seq_of_parameters, *, types=None, keys=False):
         """
         Prepare a database operation (query or command) and then execute it
@@ -1211,33 +1419,27 @@ class Cursor(object):
             seq_of_parameters = ()
         # complete the previous operation
         self._finish()
-        try:
-            if keys:
-                self._statement = self._jcx.prepareStatement(operation, 1)
-            else:
-                self._statement = self._jcx.prepareStatement(operation)
-        except TypeError as ex:
-            raise _UnsupportedTypeError(str(ex))
-        except _SQLException as ex:
-            raise ProgrammingError(
-                "Failed to prepare '%s'" % operation) from ex
+        self._prepare(operation, keys)
         if self._connection._batch:
             return self._executeBatch(seq_of_parameters)
         else:  # pragma: no cover
             return self._executeRepeat(seq_of_parameters)
 
     def _executeBatch(self, seq_of_parameters):
+        added = False
         if isinstance(seq_of_parameters, typing.Iterable):
             for params in seq_of_parameters:
                 self._setParams(params)
                 self._statement.addBatch()
+                added = True
         else:
             raise _UnsupportedTypeError(
                 "'%s' is not supported" % type(seq_of_parameters).__name__)
-        try:
-            counts = self._statement.executeBatch()
-        except _SQLException as ex:  # pragma: no cover
-            raise ProgrammingError(ex.message()) from ex
+        if not added:
+            # Some drivers reject an empty batch; there is nothing to run
+            self._rowcount = 0
+            return self
+        counts = self._statement.executeBatch()
         self._rowcount = sum(counts)
         if self._rowcount < 0:  # pragma: no cover
             self._rowcount = -1
@@ -1256,6 +1458,7 @@ class Cursor(object):
             self._rowcount = -1
         return self
 
+    @_translated
     def fetchone(self, *, types=None, converters=_default):
         """
         Fetch the next row of a query result set, returning a single
@@ -1267,10 +1470,9 @@ class Cursor(object):
         self._check_executed()
         if not self._resultSet.next():
             return None
-        if types is not None:
-            self._columnTypes = types
-        return self._fetchRow(converters)
+        return self._fetchRow(converters, types)
 
+    @_translated
     def fetchmany(self, size=None, *, types=None, converters=_default):
         """ Fetch multiple results.
 
@@ -1295,20 +1497,21 @@ class Cursor(object):
         self._check_executed()
         if size is None:
             size = self._arraysize
-        # Set a fetch size
+        # Set a fetch size, remembering the one the user had
+        oldSize = self._resultSet.getFetchSize()
         self._resultSet.setFetchSize(size)
         rows = []
-        if types is not None:
-            self._columnTypes = types
-        for i in range(size):
-            if not self._resultSet.next():
-                break
-            row = self._fetchRow(converters)
-            rows.append(row)
-        # Restore the default fetch size
-        self._resultSet.setFetchSize(0)
+        try:
+            for i in range(size):
+                if not self._resultSet.next():
+                    break
+                row = self._fetchRow(converters, types)
+                rows.append(row)
+        finally:
+            self._resultSet.setFetchSize(oldSize)
         return rows
 
+    @_translated
     def fetchall(self, *, types=None, converters=_default):
         """ Fetch all (remaining) rows of a query result, returning them as
         a sequence of sequences (e.g. a list of tuples). Note that the cursor's
@@ -1320,21 +1523,21 @@ class Cursor(object):
         self._check_executed()
         # Set a fetch size
         rows = []
-        if types is not None:
-            self._columnTypes = types
         while self._resultSet.next():
-            row = self._fetchRow(converters)
+            row = self._fetchRow(converters, types)
             rows.append(row)
         return rows
 
     def __iter__(self):
         """ (extension) Iterate through a cursor one record at a time.
         """
-        self._check_executed()
-        # Set a fetch size
-        while self._resultSet.next():
-            yield self._fetchRow(_default)
+        # A generator, so the decorator would not see errors from iterating
+        with _SQLErrors():
+            self._check_executed()
+            while self._resultSet.next():
+                yield self._fetchRow(_default)
 
+    @_translated
     def nextset(self):
         """ Get the next result set in this cursor.
 
@@ -1350,7 +1553,11 @@ class Cursor(object):
         An Error (or subclass) exception is raised if the previous call to
         ``.execute*()`` did not produce any result set or no call was issued yet.
         """
-        self._resultSet.close()
+        self._validate()
+        if self._statement is None:
+            raise ProgrammingError("execute() first")
+        if self._resultSet is not None:
+            self._resultSet.close()
         if self._statement.getMoreResults():  # pragma: no cover
             self._onResultSet(self._statement.getResultSet())
             return True
@@ -1374,6 +1581,7 @@ class Cursor(object):
         self._arraysize = sz
 
     @property
+    @_translated
     def lastrowid(self):
         """ Get the id of the last row inserted.
 
@@ -1386,6 +1594,8 @@ class Cursor(object):
         """
         if self._last is not None:
             return self._last
+        if self._statement is None:
+            raise ProgrammingError("execute() first")
         with self._statement.getGeneratedKeys() as rs:
             if rs.isClosed():
                 return self._last
@@ -1438,6 +1648,7 @@ class Cursor(object):
     def __enter__(self):
         return self
 
+    @_translated
     def __exit__(self, exception_type, exception_value, traceback):
         self._close()
 
@@ -1500,8 +1711,11 @@ def Binary(data):
 
 
 def _populateTypes():
-    global _SQLException, _SQLTimeoutException
+    global _SQLException, _SQLTimeoutException, _JavaException, _ClassNotFoundException
     _SQLException = _jpype.JClass("java.sql.SQLException")
+    _JavaException = _jpype.JClass("java.lang.Exception")
+    _ClassNotFoundException = _jpype.JClass("java.lang.ClassNotFoundException")
+    _javaErrors[:] = [(_jpype.JClass(name), cls) for name, cls in _JAVA_ERRORS]
     # codeql[py/unused-global-variable]
     _SQLTimeoutException = _jpype.JClass("java.sql.SQLTimeoutException")
     cs = _jpype.JClass("java.sql.CallableStatement")
@@ -1584,4 +1798,9 @@ def _populateTypes():
 
 
 _jcustomizer.getClassHints("java.sql.SQLException").registerClassBase(Error)
+# The JDBC 4 subclasses of SQLException also have their DB-API exception as a
+# base, for exceptions from Java objects used directly (Connection.connection).
+for _jname, _base in _JAVA_ERRORS:
+    _jcustomizer.getClassHints(_jname).registerClassBase(_base)
+del _jname, _base
 _jinit.registerJVMInitializer(_populateTypes)
