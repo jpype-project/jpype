@@ -116,4 +116,31 @@ public class Overrides
   public static class IRetroSub extends IRetroImpl
   {
   }
+  // Customizer target for a sticky method registered after these classes
+  // already exist (#1644).
+  public interface ILate
+  {
+    int remove(Object o);
+  }
+
+  public static class ILateImpl implements ILate
+  {
+    public int remove(Object o)
+    {
+      return 1;
+    }
+  }
+
+  public static class ILateOverride extends ILateImpl
+  {
+    public int remove(Object o)
+    {
+      return 2;
+    }
+  }
+
+  // Created (in the test) only after the customizer is registered.
+  public static class ILateSub extends ILateImpl
+  {
+  }
 }
