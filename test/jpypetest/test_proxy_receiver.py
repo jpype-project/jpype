@@ -260,6 +260,8 @@ class ProxyCallsTestCase(common.JPypeTestCase):
                     getattr(self.RC, method)(None, *args)
 
 
+# The handlers append to one static log in JavaProxies.
+@common.threadUnsafe
 class JavaProxyTestCase(common.JPypeTestCase):
     """Calls on a proxy created by java.lang.reflect.Proxy reach the proxy
     method with the same signature, which picks the Method its handler
