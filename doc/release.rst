@@ -87,7 +87,7 @@ Release workflow
   (``.github/scripts/run_wheel_tests.py``).  Settings shared by all builds
   are in ``[tool.cibuildwheel]`` in ``pyproject.toml``.  The workflow matrix
   only sets the architectures per runner and the cibuildwheel version: 4.x
-  for current Pythons, 3.4.1 for CPython 3.8 and 3.13t, which cibuildwheel 4
+  for current Pythons, 3.4.1 for CPython 3.13t, which cibuildwheel 4
   dropped.
 - **Checks:** ``twine check --strict``, one version across all files, both
   architectures in each universal2 wheel; before uploading, the version must

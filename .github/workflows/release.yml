@@ -29,7 +29,7 @@ on:
         required: false
         default: ""
       only:
-        description: "Build only the wheels whose cibuildwheel identifiers match these patterns, e.g. '*-macosx_*' or 'cp38-* cp39-*' (empty: all)"
+        description: "Build only the wheels whose cibuildwheel identifiers match these patterns, e.g. '*-macosx_*' or 'cp311-* cp312-*' (empty: all)"
         required: false
         default: ""
       extra_platforms:
@@ -85,10 +85,10 @@ jobs:
           - {os: windows-2022, archs: AMD64}
           - {os: macos-15, archs: universal2}
         cibuildwheel:
-          # CPython 3.9 to 3.15, including 3.14t/3.15t.
+          # CPython 3.11 to 3.15, including 3.14t/3.15t.
           - {version: "4.3.5", build: "cp3*"}
-          # cibuildwheel 4 dropped CPython 3.8 and 3.13t, both shipped with 1.7.1.
-          - {version: "3.4.1", build: "cp38-* cp313t-*", enable: cpython-freethreading}
+          # cibuildwheel 4 dropped CPython 3.13t, shipped with 1.7.1.
+          - {version: "3.4.1", build: "cp313t-*", enable: cpython-freethreading}
     steps:
       - uses: actions/download-artifact@v8
         with:
@@ -198,7 +198,7 @@ jobs:
           - {name: manylinux ppc64le, group: exotic, os: ubuntu-24.04, archs: ppc64le, tag: "manylinux_*", skip: "*-musllinux_*"}
           - {name: manylinux s390x, group: exotic, os: ubuntu-24.04, archs: s390x, tag: "manylinux_*", skip: "*-musllinux_*"}
         # cibuildwheel 4.3.5's Pythons; add new ones here.
-        python: ${{ fromJSON(github.event_name == 'pull_request' && '["cp39", "cp315"]' || '["cp39", "cp310", "cp311", "cp312", "cp313", "cp314", "cp314t", "cp315", "cp315t"]') }}
+        python: ${{ fromJSON(github.event_name == 'pull_request' && '["cp311", "cp315"]' || '["cp311", "cp312", "cp313", "cp314", "cp314t", "cp315", "cp315t"]') }}
     env:
       WANTED: >-
         ${{ github.event_name == 'pull_request' || inputs.extra_platforms == 'all' ||

@@ -26,7 +26,7 @@ Source Install
 Installing from source requires:
 
 Python
-  JPype works with CPython 3.8 or later. Both the runtime and the development
+  JPype works with CPython 3.11 or later. Both the runtime and the development
   package are required.
 
 Java
@@ -176,10 +176,10 @@ Windows
 :::::::
 
 CPython modules must be built with the same C++ compiler used to build Python.
-The tools listed below work for Python 3.8 and later.  Check with `Python dev guide
+The tools listed below work for Python 3.11 and later.  Check with `Python dev guide
 <https://devguide.python.org/setup/>`_ for the latest instructions.
 
-1. Install your desired version of Python (3.8 or higher), e.g., `Miniconda
+1. Install your desired version of Python (3.11 or higher), e.g., `Miniconda
    <https://docs.conda.io/en/latest/miniconda.html#windows-installers>`_ is a good choice for users not yet
    familiar with the language
 2. Install Visual Studio 2017 or later.  `Microsoft Visual Studio Community

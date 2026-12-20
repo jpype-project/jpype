@@ -3,7 +3,7 @@
 # suite with run_wheel_tests.py.  Runs in a python:<version>-alpine container
 # with the checkout as the working directory (the "alpine" job of build.yml):
 #
-#     docker run --rm -v "$PWD:/w" -w /w -e JDK=11 python:3.8-alpine \
+#     docker run --rm -v "$PWD:/w" -w /w -e JDK=11 python:3.11-alpine \
 #         sh .github/scripts/test_alpine.sh [pytest args...]
 #
 # The test jars are expected in lib/ (the test-jars action); otherwise

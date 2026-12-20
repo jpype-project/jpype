@@ -71,7 +71,7 @@ def threadUnsafe(obj):
     path, one shot JVM class initialization, sys.stdout, ...), that share
     mutable Java fixtures through ``self``, or that measure memory must opt
     out.  A no-op where pytest is not available (Android) or where
-    pytest-run-parallel is not installed (Python < 3.10, which runs serially).
+    pytest-run-parallel is not installed (which then runs serially).
     """
     if pytest is not None and importlib.util.find_spec("pytest_run_parallel") is not None:
         return pytest.mark.thread_unsafe(obj)
