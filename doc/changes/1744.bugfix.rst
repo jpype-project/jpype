@@ -1,0 +1,2 @@
+The Javadoc HTML parser now preserves single-quoted attributes and the
+attributes that follow them in a start tag.
