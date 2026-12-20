@@ -1,0 +1,2 @@
+Fixed a leak of one JNI weak global reference each time the Java object of a
+long-lived proxy was collected and recreated.
