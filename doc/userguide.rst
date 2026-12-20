@@ -5593,8 +5593,28 @@ no automatic right answer, so pick one of the two explicitly:
    terminates or parks the thread rather than letting it touch freed JVM
    state.
 
+What a daemon thread sees when it resumes depends on where it was.  A thread
+that was waiting inside Python (for example in a conversion function) and
+then goes on to use Java gets ``JVMNotRunning``, as any thread does that uses
+Java after ``shutdownJVM()``.  A Java call that finished just before shutdown
+can still be reported as ``JVMNotRunning``.  A thread that Java called
+into JPype from (a proxy call, or a callback that JPype made into Java) cannot
+be given an error, because its Java caller is gone; it releases the GIL and is
+stopped for good, so it never calls into the dead JVM or blocks the
+interpreter.  Objects that such a thread still holds are not released, and it
+keeps any lock it holds (a Java monitor, or a Python lock held further up its
+stack).  Dropping the last reference to a Java object after shutdown does
+nothing and does not raise.
+
+This protection covers builds where the GIL is enabled; a free-threaded build
+can still hang in this situation.  It stops threads from calling into the dead
+JVM.  It does not make a resumed thread safe: until it reaches one of these
+checks it can still run native code that touches memory JPype has already
+freed.
+
 If you are unsure which applies, prefer daemon: it is the safer default, and
-getting it wrong now fails safe instead of crashing.
+getting it wrong now ends the thread instead of hanging the interpreter,
+within the limits stated above.
 
 (See `issue #1169 <https://github.com/jpype-project/jpype/issues/1169>`_ for
 the discussion this section is drawn from.)

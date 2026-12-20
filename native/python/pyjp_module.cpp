@@ -787,6 +787,23 @@ static PyObject* PyJPModule_trace(PyObject *module, PyObject *args)
 #ifdef JP_INSTRUMENTATION
 uint32_t _PyJPModule_fault_code = -1;
 
+// Closes the JNI interface with the JVM still running, as the shutdown hook
+// does when it finishes.
+static PyObject* PyJPModule_closeJNIForTest(PyObject*, PyObject*)
+{
+	JP_PY_TRY("PyJPModule_closeJNIForTest");
+	if (JPContext_global == nullptr)
+		JP_RAISE(PyExc_RuntimeError, "no context");
+	JPContext_global->closeJNI();
+	Py_RETURN_NONE;
+	JP_PY_CATCH(nullptr);
+}
+
+static PyObject* PyJPModule_parkedCountForTest(PyObject*, PyObject*)
+{
+	return PyLong_FromLong(JPContext_parkedCount());
+}
+
 static PyObject* PyJPModule_fault(PyObject *module, PyObject *args)
 {
 	if (args == Py_None)
@@ -848,6 +865,8 @@ static PyMethodDef moduleMethods[] = {
 	{"trace", (PyCFunction) PyJPModule_trace, METH_O, ""},
 #ifdef JP_INSTRUMENTATION
 	{"fault", (PyCFunction) PyJPModule_fault, METH_O, ""},
+	{"_closeJNIForTest", (PyCFunction) PyJPModule_closeJNIForTest, METH_NOARGS, ""},
+	{"_parkedCountForTest", (PyCFunction) PyJPModule_parkedCountForTest, METH_NOARGS, ""},
 #endif
 	{"examine", (PyCFunction) examine, METH_O, ""},
 

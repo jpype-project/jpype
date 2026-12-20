@@ -17,6 +17,7 @@
 #define JP_CONTEXT_H
 #include <jpype.h>
 #include <list>
+#include <atomic>
 
 /** JPClass is a bit heavy when we just need to hold a
  * class reference.  It causes issues during bootstrap. Thus we
@@ -262,8 +263,44 @@ public:
 	jmethodID m_Context_GetStackFrameID{};
 	void onShutdown();
 
+	/** Mark the JNI interface as closed.
+	 *
+	 * Called at the end of the Java shutdown hook.  The flag is
+	 * normally stored while this thread holds the GIL.  A thread that keeps
+	 * the GIL across a JNI region has therefore either finished the region
+	 * before the store or meets the flag at its next guarded JNI call.  A
+	 * thread that released the GIL inside a region can return after the
+	 * store and meets the flag at its next wrapper call; the post-call check
+	 * in such a region cannot fire, because the GIL is still released there.
+	 * If Python is not initialised or is finalizing, the flag is stored
+	 * without the GIL.  shutdownJVM stores it again, under the GIL, after
+	 * DestroyJavaVM returns.
+	 */
+	void closeJNI();
+
+	/** Has the JVM stopped serving JNI calls (or is it about to)?
+	 *
+	 * This is the only thing that every JNI region pays for.  A relaxed load
+	 * is enough: the flag is set under the GIL and only matters to threads
+	 * that hold it.
+	 */
+	bool jniClosed() const
+	{
+		return m_JNIClosed.load(std::memory_order_relaxed);
+	}
+
+	/** Does the calling thread hold the runtime's right to run Python?
+	 *
+	 * True when the thread holds the GIL (attached on a free-threaded build).
+	 * Only a thread that does can stop the interpreter by blocking forever in
+	 * JNI, so only such a thread is stopped.  Slow path: call it after
+	 * jniClosed().
+	 */
+	static bool holdsRight();
+
 private:
-	bool m_Running{};
+	std::atomic<bool> m_Running{};
+	std::atomic<bool> m_JNIClosed{};
 	bool m_ConvertStrings{};
 	bool m_Embedded;
 public:
@@ -274,6 +311,42 @@ public:
 } ;
 
 extern "C" JPContext* JPContext_global;
+
+/** The JNI calls of this thread must not be made: the JVM is shut down and the
+ * thread holds the GIL.  Cheap when the JVM is running.
+ */
+inline bool JPContext_jniBlocked()
+{
+	JPContext* context = JPContext_global;
+	return context != nullptr && context->jniClosed() && JPContext::holdsRight();
+}
+
+/** The Python type of JVMNotRunning. */
+PyObject* JPContext_notRunningType();
+
+/** Throw JVMNotRunning.  Only for a thread that can receive an exception. */
+[[noreturn]] void JPContext_raiseClosed(const JPStackInfo& info);
+
+/** Release the GIL and stop this thread for good.
+ *
+ * For threads that cannot receive an exception: a native called from Java
+ * before its error handling is in place, or the conversion of an error into a
+ * Java exception.  The thread's Java caller is never resumed.
+ */
+[[noreturn]] void JPContext_parkAfterShutdown();
+
+/** Number of threads that have been parked (for tests). */
+int JPContext_parkedCount();
+
+// The three outcomes for a thread that holds the GIL after the JNI interface
+// is closed.  A thread that does not hold the GIL proceeds: it cannot stop the
+// interpreter.
+#define JP_JNI_RAISE() \
+  do { if (JPContext_jniBlocked()) JPContext_raiseClosed(JP_STACKINFO()); } while (false)
+#define JP_JNI_NOOP(...) \
+  do { if (JPContext_jniBlocked()) return __VA_ARGS__; } while (false)
+#define JP_JNI_PARK() \
+  do { if (JPContext_jniBlocked()) JPContext_parkAfterShutdown(); } while (false)
 
 extern void JPRef_failed();
 
