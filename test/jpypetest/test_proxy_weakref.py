@@ -81,6 +81,7 @@ print("RESULT before=%d after=%d distinct=%d cycles=%d"
 _CYCLES = 300
 
 
+@common.threadUnsafe  # starts its own interpreter and JVM
 class ProxyWeakReferenceTest(unittest.TestCase):
 
     @common.skipOnAndroid("starts its own interpreter and JVM")
