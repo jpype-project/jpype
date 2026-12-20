@@ -335,6 +335,38 @@ public:
 	void normalize();
 } ;
 
+/** Park the calling thread for the rest of the process.  Never returns.
+ *
+ * Before Python 3.14 a thread that tries to take the GIL once the interpreter
+ * is finalizing is ended with pthread_exit().  With glibc that is a forced
+ * unwind of the C++ stack, which runs the destructors and catch (...) blocks
+ * of every frame it passes.  Those touch Python without the GIL and a JVM
+ * that may be destroyed, and beneath them are the Java frames of the caller.
+ * A thread in that state must not run anything further, so the forced unwind
+ * is stopped where it is first seen and the thread is parked, as Python 3.14
+ * does itself.
+ */
+[[noreturn]] void JPPyThread_parkForever();
+
+/** Calls a Python callable and parks the thread if the call is force-unwound.
+ *
+ * The forced unwind must be stopped before it reaches the destructors of the
+ * caller's locals, which would release Python references without the GIL.  The
+ * handler sits in this function, which owns no JPype objects, so it runs
+ * before any caller cleanup.  Arguments are borrowed references.
+ */
+PyObject *JPPy_CallParked(PyObject *callable, PyObject *args, PyObject *kw);
+
+#ifdef __GLIBCXX__
+#include <cxxabi.h>
+/** Follows a try block around a call that may take the GIL. */
+#define JP_PY_CATCH_THREAD_EXIT catch (abi::__forced_unwind&) { JPPyThread_parkForever(); }
+#else
+// pthread_exit() does not unwind C++ frames with other C libraries.
+class JPPyThreadExitNever {};
+#define JP_PY_CATCH_THREAD_EXIT catch (JPPyThreadExitNever&) { }
+#endif
+
 /** Used to establish a python lock when called from a
  * thread external to python such a java.
  */
