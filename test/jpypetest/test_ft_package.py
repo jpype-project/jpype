@@ -36,6 +36,7 @@ import common
 _names = itertools.count()
 
 
+@common.threadUnsafe  # starts its own threads
 class PackageFirstUseTest(common.JPypeTestCase):
 
     def testConcurrentFirstCreationGivesOnePackage(self):
@@ -86,6 +87,8 @@ print("NO CRASH", flush=True)
 '''
 
 
+@common.requireFreeThreaded
+@common.threadUnsafe  # starts its own threads
 class PackageConcurrentLookupTest(unittest.TestCase):
     """Looking up one cached package from several threads.
 
@@ -135,6 +138,8 @@ print("NO CRASH", flush=True)
 '''
 
 
+@common.requireFreeThreaded
+@common.threadUnsafe  # starts its own threads
 class PackageAttributeReplaceTest(unittest.TestCase):
     """Reading a package attribute while another thread replaces it.
 

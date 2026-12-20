@@ -72,6 +72,8 @@ print("NO CRASH", flush=True)
 '''
 
 
+@common.requireFreeThreaded
+@common.threadUnsafe  # starts its own threads
 class DescriptorReplaceTest(unittest.TestCase):
 
     def testSetAttributeWhileClassAttributeIsReplaced(self):

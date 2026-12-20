@@ -30,6 +30,8 @@ import subprocess
 import sys
 import unittest
 
+import common
+
 _SCRIPT = r'''
 import threading, jpype
 jpype.startJVM()
@@ -58,6 +60,7 @@ print("RESULT errors=%r lost=%d of %d" % (errors[:2], lost, N * M), flush=True)
 '''
 
 
+@common.threadUnsafe  # starts its own threads
 class ShutdownHookRegistrationTest(unittest.TestCase):
 
     def testConcurrentRegistrationKeepsEveryHook(self):

@@ -32,6 +32,8 @@ import subprocess
 import sys
 import unittest
 
+import common
+
 _SCRIPT = r'''
 import sys, threading, time, jpype
 jpype.startJVM()
@@ -68,6 +70,8 @@ print("NO CRASH", flush=True)
 '''
 
 
+@common.requireFreeThreaded
+@common.threadUnsafe  # starts its own threads
 class JStringStrCacheTest(unittest.TestCase):
 
     def testStrWhileCacheIsReplaced(self):

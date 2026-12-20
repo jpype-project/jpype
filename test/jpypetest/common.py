@@ -18,6 +18,7 @@
 from functools import lru_cache
 import importlib.util
 import sys
+import sysconfig
 
 try:
     import pytest
@@ -76,6 +77,17 @@ def threadUnsafe(obj):
     if pytest is not None and importlib.util.find_spec("pytest_run_parallel") is not None:
         return pytest.mark.thread_unsafe(obj)
     return obj
+
+
+#: Whether this is a free-threaded build of Python (3.13t and later).
+freeThreaded = bool(sysconfig.get_config_var("Py_GIL_DISABLED"))
+
+
+def requireFreeThreaded(obj):
+    """Skip a test that can only fail without the GIL, such as a child
+    interpreter hammering one object from several threads to provoke a
+    crash.  On other builds it can't fail and only costs time."""
+    return unittest.skipUnless(freeThreaded, "needs a free-threaded build")(obj)
 
 
 #: Module-level form of :func:`threadUnsafe` for ``pytestmark = ...``.

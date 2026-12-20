@@ -27,6 +27,7 @@ import jpype
 import common
 
 
+@common.threadUnsafe  # starts its own threads
 class ProxyFirstConversionTest(common.JPypeTestCase):
 
     def testConcurrentFirstConversionGivesOneJavaObject(self):
