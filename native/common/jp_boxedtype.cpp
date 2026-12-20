@@ -68,6 +68,34 @@ m_PrimitiveType(primitiveType)
 JPBoxedType::~JPBoxedType()
 = default;
 
+// An explicit cast to a boxed type converts as the cast to the primitive
+// does (narrowing, truncating), then boxes the result.  The boxed
+// constructor would only accept what converts implicitly.
+class JPConversionBoxExplicit : public JPConversion
+{
+public:
+
+	JPMatch::Type matches(JPClass *cls, JPMatch &match) override
+	{
+		return match.type = JPMatch::_none;
+	}
+
+	void getInfo(JPClass *cls, JPConversionInfo &info) override
+	{
+	}
+
+	jvalue convert(JPMatch &match) override
+	{
+		auto *cls = (JPBoxedType*) match.closure;
+		JPMatch prim(match.frame, match.object);
+		cls->getPrimitive()->findJavaConversion(prim);
+		jvalue v = prim.convert();
+		jvalue res;
+		res.l = cls->box(*match.frame, v);
+		return res;
+	}
+} boxExplicitConversion;
+
 JPMatch::Type JPBoxedType::findJavaConversion(JPMatch &match)
 {
 	JP_TRACE_IN("JPBoxedType::findJavaConversion");
@@ -86,6 +114,7 @@ JPMatch::Type JPBoxedType::findJavaConversion(JPMatch &match)
 			return match.type = JPMatch::_derived;
 		if (match.type > JPMatch::_explicit)
 			return match.type = JPMatch::_implicit;
+		match.conversion = &boxExplicitConversion;
 		return match.type = JPMatch::_explicit;
 	}
 	return match.type = JPMatch::_none;
