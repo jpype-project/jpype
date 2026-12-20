@@ -16,6 +16,7 @@
 #
 # *****************************************************************************
 import sys
+import struct
 import _jpype
 import jpype
 from jpype.types import *

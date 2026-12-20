@@ -970,6 +970,23 @@ with the ``enable-coverage`` option::
     python setup.py develop --enable-coverage
 
 
+Tests that run in several threads
+---------------------------------
+On free-threaded Python the test suite is meant to run with
+``pytest --parallel-threads=4`` (pytest-run-parallel), which runs every test
+body in four threads at once on the same ``TestCase`` instance.  A test that
+changes process-wide state cannot run that way: it registers a customizer or
+conversion, replaces a module attribute or a recursion limit, uses
+``assertWarns``, starts or stops the JVM, or starts its own threads or child
+processes.  Mark such a test, or its whole class, with
+``@common.threadUnsafe``; for a module use
+``pytestmark = common.threadUnsafeMark``.  Tests that use ``self.subTest``
+are marked automatically.  To check a new test, run it with
+``--parallel-threads=4`` on a free-threaded build with ``PYTHON_GIL=0``.
+A test that needs several threads to show a race should use
+``common.runConcurrently`` and be marked thread-unsafe itself.
+
+
 Debugging issues
 ----------------
 

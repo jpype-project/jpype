@@ -13,6 +13,9 @@ The tests verify:
 - Class.forName() with explicit loader works
 - Multiple access patterns (direct, valueOf, JPackage) are consistent
 """
+from pathlib import Path
+import tempfile
+import threading
 import jpype
 import common
 

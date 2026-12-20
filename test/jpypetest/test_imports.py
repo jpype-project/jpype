@@ -97,6 +97,7 @@ class ImportsTestCase(common.JPypeTestCase):
         with self.assertRaises(ImportError):
             from brokenx import Fixture as Fixture2  # type: ignore
 
+    @common.threadUnsafe
     def testInitializerErrorTopLevel(self):
         # A class imported directly from a top level domain must report
         # initializer errors as ImportError like any other package.
@@ -106,6 +107,7 @@ class ImportsTestCase(common.JPypeTestCase):
         with self.assertRaisesRegex(ImportError, "earlier initializer error"):
             from badinitx import BadInitA  # type: ignore
 
+    @common.threadUnsafe
     def testInitializerErrorSubpackage(self):
         jpype.imports.registerDomain("jpypex", alias="jpype")
         with self.assertRaisesRegex(ImportError, "due to initializer error"):
@@ -127,6 +129,7 @@ class ImportsTestCase(common.JPypeTestCase):
         self.assertTrue("B" in u)
         self.assertTrue("sub" in u)
 
+    @common.threadUnsafe
     def testAddClassPath(self):
         import pathlib
         import org.jpype as ojp
@@ -143,6 +146,7 @@ class ImportsTestCase(common.JPypeTestCase):
         self.assertTrue(t.field == 5)
         self.assertTrue(t.method() == "Yes")
 
+    @common.threadUnsafe
     def testAddClassPathInnerClassDotted(self):
         # A dotted inner-class name must resolve through the JPype class
         # loader, so it works for a class path added after startup too.
@@ -171,6 +175,7 @@ class ImportsTestCase(common.JPypeTestCase):
             self.assertEqual(jpype.JClass("lateinner.Outer.Inner").value(), 7)
             self.assertEqual(jpype.JClass("lateinner.Outer.Inner.Deep").value(), 9)
 
+    @common.threadUnsafe
     def testAddClassPathLateJdbcDriver(self):
         # A JDBC driver added to the classpath after the JVM has started
         # must still be discoverable by java.sql.DriverManager, even

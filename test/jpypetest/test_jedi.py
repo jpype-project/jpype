@@ -30,6 +30,8 @@ try:
 except:
     pass
 
+# jedi keeps global caches and is not thread-safe.
+@common.threadUnsafe
 class JediTestCase(common.JPypeTestCase):
     """Test tab completion on JPype objects
     """
