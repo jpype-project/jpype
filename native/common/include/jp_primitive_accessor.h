@@ -128,6 +128,7 @@ template <class type_t> PyObject *convertMultiArray(
 	jarray a0 = cls->newArrayOf(frame, base);
 	frame.SetObjectArrayElement(contents, k++, a0);
 	jboolean isCopy;
+	JP_JNI_RAISE();
 	void *mem = frame.getEnv()->GetPrimitiveArrayCritical(a0, &isCopy);
 	JP_TRACE_JAVA("GetPrimitiveArrayCritical", mem);
 	auto *dest = (type_t*) mem;
@@ -162,7 +163,8 @@ template <class type_t> PyObject *convertMultiArray(
 			// the copy.  HotSpot ignores the mode here.
 			indices[u] = 0;
 			JP_TRACE_JAVA("ReleasePrimitiveArrayCritical", mem);
-			frame.getEnv()->ReleasePrimitiveArrayCritical(a0, mem, 0);
+			if (!JPContext_jniBlocked())
+				frame.getEnv()->ReleasePrimitiveArrayCritical(a0, mem, 0);
 			frame.DeleteLocalRef(a0);
 
 			// If we hit the shape of the uppermost we are done
@@ -171,6 +173,7 @@ template <class type_t> PyObject *convertMultiArray(
 
 			a0 = cls->newArrayOf(frame, base);
 			frame.SetObjectArrayElement(contents, k++, a0);
+			JP_JNI_RAISE();
 			mem = frame.getEnv()->GetPrimitiveArrayCritical(a0, &isCopy);
 			JP_TRACE_JAVA("GetPrimitiveArrayCritical", mem);
 			dest = (type_t*) mem;

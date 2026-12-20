@@ -46,6 +46,14 @@ void convertJavaToPython(jthrowable th)
 	}
 	// GCOVR_EXCL_STOP
 
+	// The Java exception can not be read once the JVM is shut down.  This
+	// thread has a Python caller, so tell it.
+	if (JPContext_jniBlocked())
+	{
+		PyErr_SetString((PyObject*) JPContext_notRunningType(), "Java Virtual Machine is not running");
+		return;
+	}
+
 	// Okay we can get to a frame to talk to the object
 	JPJavaFrame frame = JPJavaFrame::external(context->getEnv());
 	jvalue v;
@@ -283,8 +291,10 @@ void JPJavaError::toJava()
 	JP_TRACE_IN("JPJavaError::toJava");
 	if (getThrowable() != nullptr)
 	{
+		// No handler here and the caller is a native that Java called.
+		JP_JNI_PARK();
 		JPContext* context = JPContext_global;
-		JPJavaFrame frame = JPJavaFrame::external(context->getEnv());
+		JPJavaFrame frame = JPJavaFrame::entry(context->getEnv());
 		JP_TRACE("Java rethrow");
 		frame.Throw(getThrowable());
 	}
@@ -324,7 +334,11 @@ void JPPythonError::toJava()
 	JP_TRACE_IN("JPPythonError::toJava");
 	try
 	{
+		// A thread that holds the GIL here has no way to report an error.
+		JP_JNI_PARK();
 		JPPyCallAcquire callback;
+		// The GIL may have been taken after the JNI interface closed.
+		JP_JNI_PARK();
 		// convertPythonToJava() expects to find the exception live on the
 		// thread state - restore what was fetched off it at throw time.
 		JPPyErr::restore(m_PyExcValue);
@@ -332,6 +346,9 @@ void JPPythonError::toJava()
 	} catch (...) // GCOVR_EXCL_LINE
 	{
 		// GCOVR_EXCL_START
+		// A JNI call after the interface closed raised.  There is no one to
+		// tell; this must not reach the fail-fast below.
+		JP_JNI_PARK();
 		JPTracer::trace("Fatal error in exception handling");
 		reportFatalFailFast("An unexpected error occurred while JPype was converting a Python "
 				"exception into its Java equivalent (JPPythonError::toJava).");
@@ -399,12 +416,15 @@ void JPInternalError::toJava()
 	JP_TRACE_IN("JPInternalError::toJava");
 	try
 	{
+		JP_JNI_PARK();
 		JPContext* context = JPContext_global;
-		JPJavaFrame frame = JPJavaFrame::external(context->getEnv());
+		JPJavaFrame frame = JPJavaFrame::entry(context->getEnv());
 		const char* mesg = what();
 		if (!isOSError())
 		{
 			JPPyCallAcquire callback;
+			// The GIL may have been taken after the JNI interface closed.
+			JP_JNI_PARK();
 			PyErr_SetString((PyObject*) getPyExcType(), mesg);
 			convertPythonToJava(mesg);
 			return;
@@ -418,6 +438,7 @@ void JPInternalError::toJava()
 	} catch (...) // GCOVR_EXCL_LINE
 	{
 		// GCOVR_EXCL_START
+		JP_JNI_PARK();
 		JPTracer::trace("Fatal error in exception handling");
 		reportFatalFailFast("An unexpected error occurred while JPype was converting an "
 				"internal exception into its Java equivalent (JPInternalError::toJava).");
@@ -513,6 +534,7 @@ JPPyObject PyTrace_FromJavaException(JPJavaFrame& frame, jthrowable th, jthrowab
 	args[1].l = prev;
 	if (context->m_Context_GetStackFrameID == nullptr)
 		return {};
+	JP_JNI_NOOP({});
 
 	JNIEnv* env = frame.getEnv();
 	jobjectArray obj = static_cast<jobjectArray>(env->CallObjectMethodA(context->getJavaContext(),

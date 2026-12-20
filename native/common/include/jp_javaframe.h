@@ -50,7 +50,7 @@ class JPJavaFrame
 	bool m_Outer;
 
 private:
-	JPJavaFrame(JNIEnv* env, int size, bool outer);
+	JPJavaFrame(JNIEnv* env, int size, bool outer, bool entry = false);
 
 public:
 
@@ -97,6 +97,17 @@ public:
 	static JPJavaFrame external(JNIEnv* env, int size = LOCAL_FRAME_DEFAULT)
 	{
 		return {env, size, false};
+	}
+
+	/** Create a new JavaFrame at the start of a native method that Java calls.
+	 *
+	 * Like external(), but a thread that still holds the GIL after the JVM
+	 * is shut down is parked instead of throwing: the method has no error
+	 * handling yet, and its Java caller can not be resumed.
+	 */
+	static JPJavaFrame entry(JNIEnv* env, int size = LOCAL_FRAME_DEFAULT)
+	{
+		return {env, size, false, true};
 	}
 
 	JPJavaFrame(const JPJavaFrame& frame);
