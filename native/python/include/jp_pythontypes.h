@@ -348,6 +348,15 @@ public:
  */
 [[noreturn]] void JPPyThread_parkForever();
 
+/** Calls a Python callable and parks the thread if the call is force-unwound.
+ *
+ * The forced unwind must be stopped before it reaches the destructors of the
+ * caller's locals, which would release Python references without the GIL.  The
+ * handler sits in this function, which owns no JPype objects, so it runs
+ * before any caller cleanup.  Arguments are borrowed references.
+ */
+PyObject *JPPy_CallParked(PyObject *callable, PyObject *args, PyObject *kw);
+
 #ifdef __GLIBCXX__
 #include <cxxabi.h>
 /** Follows a try block around a call that may take the GIL. */

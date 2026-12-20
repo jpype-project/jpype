@@ -1,2 +1,3 @@
 A Java thread that is running a Python callback no longer crashes the process when the interpreter finalizes while the callback waits for the GIL.
 The thread is now parked, as for a callback that returns after the JVM has shut down.
+A conversion callback (`@JConversion`) that runs on a thread CPython force-unwinds during finalization now parks that thread before the converter's arguments are released.

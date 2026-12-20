@@ -421,6 +421,17 @@ void JPPyThread_parkForever()
 		std::this_thread::sleep_for(std::chrono::hours(24));
 }
 
+PyObject *JPPy_CallParked(PyObject *callable, PyObject *args, PyObject *kw)
+{
+	try
+	{
+		return PyObject_Call(callable, args, kw);
+	}
+	JP_PY_CATCH_THREAD_EXIT
+	// Not reached where the handler parks; other C libraries never unwind.
+	return nullptr;
+}
+
 JPPyCallAcquire::JPPyCallAcquire()
 {
 	try
