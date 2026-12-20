@@ -5210,7 +5210,62 @@ Other than the raising of exceptions on creation, there is no penalty to
 deferring a proxy class. The implementation is checked once on the first
 usage and cached for the remaining life of the class.
 
+Proxies and virtual threads
+---------------------------
+
+A Python method that implements a Java interface is called through a native
+frame.  Java pins a virtual thread (JDK 21 and later) to its carrier thread
+while a native frame is on its stack, so Python code that ran on the virtual
+thread would hold the carrier for as long as it runs.  A callback that waits for
+anything another virtual thread has to provide, or for the GIL, can then stall
+every virtual thread that shares the carrier.
+
+JPype therefore runs the Python method on a separate platform thread when the
+caller is a virtual thread.  The virtual thread parks, and so releases its
+carrier, until the method returns.  Calls from platform threads are not changed.
+The platform threads are created as needed, are daemon threads named
+``JPype-proxy-N``, and exit after a minute without work.
+
+Running on another thread has consequences that a Python method must allow for:
+
+- ``Thread.currentThread()`` is the pool thread, not the caller.
+- Values of ``ThreadLocal``, ``InheritableThreadLocal`` and ``ScopedValue`` that
+  the caller set are not visible.  The pool threads inherit nothing.
+- The context class loader is the caller's.
+- Each call starts with a new Python thread state, so ``threading.local`` values
+  and context variables do not carry from one call to the next.
+- A lock held by the caller is not held by the method, which is a change for code
+  that relied on it.  A ``synchronized`` method, or a ``ReentrantLock``, that
+  calls a Python method which calls back into Java code taking the same lock
+  used to work, because the lock is reentrant for the thread that owns it.  The
+  method now runs on another thread, so it waits for a lock held by the thread
+  that is waiting for it, and neither ever continues.  Do not hold a lock across
+  a call into Python.  Code that must keep doing so can set
+  ``jpype.virtual.handoff=false`` below, and accept that its Python callbacks
+  then hold the carrier.
+- Interrupting the waiting virtual thread does not stop the method.  The
+  interrupt is delivered when the method returns.
+
+A call from a virtual thread costs a thread handoff, which is tens of
+microseconds instead of one or two.  System properties, set on the command line
+of the JVM, control the behaviour:
+
+``-Djpype.virtual.handoff=false``
+   Run the method on the calling thread, as for any other thread.  Use this only
+   if the callbacks are short, never wait, and the added cost matters.
+
+``-Djpype.virtual.max_threads=N``
+   A hard limit.  A call from a virtual thread fails with a
+   ``RejectedExecutionException`` when ``N`` such calls are already in flight.
+   The default is no limit.
+
+``-Djpype.virtual.warn_threads=N``
+   A warning is logged once when ``N`` calls from virtual threads are in flight
+   at the same time, as each of them uses a platform thread.  The default is
+   1024, and ``0`` turns the warning off.
+
 .. _calling_python_code_from_java_proxy_factory:
+
 
 Proxy Factory
 =============
