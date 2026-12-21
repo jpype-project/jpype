@@ -890,9 +890,12 @@ int PyJPClass_setattro(PyObject *self, PyObject *attr_name, PyObject *v)
 		return PyType_Type.tp_setattro(self, stored.get(), v);
 	}
 
-	JPPyObject f = JPPyObject::accept(PyJP_GetAttrDescriptor((PyTypeObject*) self, attr_name));
-	if (f.isNull() && PyErr_Occurred())
+	// Not accept() on the lookup itself: it clears an error, so a failed
+	// lookup would be taken as a name that is not there.
+	PyObject *found = PyJP_GetAttrDescriptor((PyTypeObject*) self, attr_name);
+	if (found == nullptr && PyErr_Occurred())
 		return -1;
+	JPPyObject f = JPPyObject::accept(found);
 
 	// Private members are accessed directly, unless the name is a Java
 	// field, as Java names may start with "_" too.  A data descriptor of the
