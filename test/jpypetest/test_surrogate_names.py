@@ -81,12 +81,9 @@ class SurrogateNamesTestCase(common.JPypeTestCase):
             type(cm.exception), cm.exception, cm.exception.__traceback__))
         self.assertIn("NumberFormatException", text)
 
-    def surrogateClass(self, name, source):
-        """ Compile source, whose method is named m followed by a CJK
-        character, and load it with that character replaced by an unpaired
-        surrogate (legal in a class file, not in Java source). """
-        # Compile with the running JVM's own compiler, so the class file is
-        # one this JVM can load whatever javac is on PATH.
+    def compile(self, name, source):
+        """ Compile source with the running JVM's own compiler, so the class
+        file is one this JVM can load whatever javac is on PATH. """
         compiler = JClass("javax.tools.ToolProvider").getSystemJavaCompiler()
         if compiler is None:
             self.skipTest("no system Java compiler")
@@ -97,6 +94,13 @@ class SurrogateNamesTestCase(common.JPypeTestCase):
         rc = compiler.run(None, None, None, JArray(JString)(
             ["-encoding", "UTF-8", "-d", str(tmp), str(src)]))
         self.assertEqual(rc, 0)
+        return tmp
+
+    def surrogateClass(self, name, source):
+        """ Compile source, whose method is named m followed by a CJK
+        character, and load it with that character replaced by an unpaired
+        surrogate (legal in a class file, not in Java source). """
+        tmp = self.compile(name, source)
         # Same length in modified UTF-8, so the class file stays valid.
         cls = tmp / (name + ".class")
         data = cls.read_bytes()
@@ -144,3 +148,30 @@ class SurrogateNamesTestCase(common.JPypeTestCase):
         proxy = jpype.JProxy(I, dict={"m\ud83d": lambda: 5})
         method = I.class_.getMethods()[0]
         self.assertEqual(method.invoke(proxy), 5)
+
+    def methodWithSurrogateName(self):
+        C = self.surrogateClass("SurrogateSpell", (
+            "public class SurrogateSpell {\n"
+            "  public static int m中(int x) { return x; }\n"
+            "}\n"))
+        return C, getattr(C, "m\ud83d")
+
+    # A Java name reaches Python through several attributes.  Each must carry
+    # the exact name that __name__ does, never U+FFFD and never an error.
+
+    def testMethodNameAttribute(self):
+        C, m = self.methodWithSurrogateName()
+        self.assertEqual(m.__name__, "m\ud83d")
+
+    def testMethodRepr(self):
+        C, m = self.methodWithSurrogateName()
+        self.assertEqual(repr(m), "<java method 'm\ud83d' of 'SurrogateSpell'>")
+
+    def testMethodStr(self):
+        C, m = self.methodWithSurrogateName()
+        self.assertEqual(str(m), "SurrogateSpell.m\ud83d")
+
+    def testMethodQualName(self):
+        C, m = self.methodWithSurrogateName()
+        self.assertEqual(m.__qualname__, "SurrogateSpell.m\ud83d")
+
