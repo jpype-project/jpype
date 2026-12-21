@@ -114,6 +114,38 @@ static unsigned int typeVersionTag(PyTypeObject *type)
 #endif
 }
 
+// abc.register changes what an argument is an instance of without changing
+// the argument's type, so a conversion declared for an abstract base class
+// may start to apply to a type with the same version tag.  The ABC cache
+// token changes on every register and is part of the hash of any call with a
+// Python argument.
+static PyObject *abcCacheTokenFunction()
+{
+	static PyObject *func = []() -> PyObject*
+	{
+		PyObject *mod = PyImport_ImportModule("abc");
+		PyObject *f = mod == nullptr ? nullptr
+				: PyObject_GetAttrString(mod, "get_cache_token");
+		Py_XDECREF(mod);
+		if (f == nullptr)
+			PyErr_Clear();
+		return f;
+	}();
+	return func;
+}
+
+static long abcCacheToken()
+{
+	PyObject *func = abcCacheTokenFunction();
+	if (func == nullptr)
+		return 0;
+	PyObject *r = PyObject_CallNoArgs(func);
+	long v = (r != nullptr && PyLong_Check(r)) ? PyLong_AsLong(r) : 0;
+	Py_XDECREF(r);
+	PyErr_Clear();
+	return v;
+}
+
 JPMethodMatch::JPMethodMatch(JPJavaFrame &frame, JPPyObjectVector& args, bool callInstance)
 	: m_Arguments(args.size()), m_Type(JPMatch::_none), m_IsVarIndirect(false),// m_Overload(nullptr),
 	  m_Offset(0), m_Skip(0)
@@ -123,6 +155,7 @@ JPMethodMatch::JPMethodMatch(JPJavaFrame &frame, JPPyObjectVector& args, bool ca
 	m_Hash = (callInstance ? 0 : 1000)
 			^ (long) ((unsigned long) JPClassHints::s_Generation.load(std::memory_order_acquire) * 0x5851F42DUL);
 	bool cacheable = true;
+	bool tokenAdded = false;
 	for (size_t i = 0; i < args.size(); ++i)
 	{
 		PyObject *arg = args[i];
@@ -149,6 +182,13 @@ JPMethodMatch::JPMethodMatch(JPJavaFrame &frame, JPPyObjectVector& args, bool ca
 			if (tag == 0)
 				cacheable = false;
 			m_Hash ^= (long) ((unsigned long) tag * 0x9E3779B1UL);
+
+			// Read once per call, for the first argument it applies to.
+			if (!tokenAdded)
+			{
+				tokenAdded = true;
+				m_Hash ^= abcCacheToken() * 0x2545F491L;
+			}
 		}
 
 		// Specialized fast-check for functional types

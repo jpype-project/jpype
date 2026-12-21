@@ -799,6 +799,33 @@ class DispatchCacheStaleTestCase(common.JPypeTestCase):
         sb.append(Foo())
         self.assertEqual(sb.toString(), 'OS')
 
+    def testAbcRegisterAfterUse(self):
+        # abc.register changes what an argument is an instance of without
+        # changing its type, so a conversion for the abstract class applies
+        # to the next call.
+        import abc
+        from jpype import JConversion
+
+        class Abc(abc.ABC):
+            pass
+
+        class Foo:
+            pass
+
+        @JConversion('java.lang.Object', instanceof=Foo)
+        def _o(jcls, obj):
+            return JString('O')
+
+        @JConversion('java.lang.String', instanceof=Abc)
+        def _s(jcls, obj):
+            return JString('S')
+        sb = JClass('java.lang.StringBuilder')()
+        sb.append(Foo())
+        sb.append(Foo())
+        Abc.register(Foo)
+        sb.append(Foo())
+        self.assertEqual(sb.toString(), 'OOS')
+
     @common.requireInstrumentation
     def testExclusionAddedAfterUse(self):
         # An exclusion added later is seen by the next call, even when it
