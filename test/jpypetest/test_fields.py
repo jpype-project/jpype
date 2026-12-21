@@ -15,6 +15,8 @@
 #   See NOTICE file for details.
 #
 # *****************************************************************************
+import subprocess
+import sys
 import jpype
 import _jpype
 from jpype.types import *
@@ -425,6 +427,63 @@ class FieldsTestCase(common.JPypeTestCase):
                 finally:
                     delattr(self.cls, name)
                 self.assertNotIn(stored, self.cls.__dict__)
+
+    def testUnderscoreInheritedField(self):
+        # A "_" field declared in a base class is set on the base class, as a
+        # field with any other name is.
+        base = JClass("jpype.common.UnderscoreBase")
+        sub = JClass("jpype.common.UnderscoreSub")
+        old = base._inherited_field
+        try:
+            sub._inherited_field = 9
+            self.assertEqual(base.getInherited(), 9)
+            self.assertEqual(base._inherited_field, 9)
+            self.assertEqual(sub._inherited_field, 9)
+            self.assertNotIn("_inherited_field", sub.__dict__)
+            with self.assertRaisesRegex(AttributeError, "can't be deleted"):
+                del sub._inherited_field
+        finally:
+            base._inherited_field = old
+        self.assertEqual(base.getInherited(), old)
+
+    def testFieldNotFoundMessage(self):
+        with self.assertRaisesRegex(AttributeError,
+                                    "^Field 'no_such_field' is not found$"):
+            self.cls.no_such_field = 1
+        # The name is formatted as text, not as UTF-8 bytes.
+        with self.assertRaisesRegex(AttributeError, "^Field 'caf\u00e9' is not found$"):
+            setattr(self.cls, "caf\u00e9", 1)
+
+    def testFieldNotFoundLoneSurrogate(self):
+        # A name that cannot be encoded as UTF-8 is an AttributeError, not a
+        # crash of the interpreter.
+        code = ("import jpype\n"
+                "jpype.startJVM()\n"
+                "C = jpype.JClass('java.lang.Object')\n"
+                "try:\n"
+                "    setattr(C, chr(0xd800) + 'x', 1)\n"
+                "except AttributeError as ex:\n"
+                "    print('AttributeError', len(str(ex)))\n")
+        p = subprocess.run([sys.executable, "-c", code],
+                           capture_output=True, text=True, timeout=60)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn("AttributeError", p.stdout)
+
+    def testUnderscoreMetaclassDescriptorNames(self):
+        # Java fields named like the data descriptors of every Python type
+        # do not replace them: the type attribute is the one assigned.
+        cls = JClass("jpype.common.DunderFields")
+        old_name, old_doc = cls.__name__, cls.__doc__
+        try:
+            cls.__name__ = "renamed"
+            cls.__doc__ = "redocumented"
+            self.assertEqual(cls.__name__, "renamed")
+            self.assertEqual(cls.__doc__, "redocumented")
+            self.assertEqual(cls.class_.getField("__name__").get(None), "java name")
+            self.assertEqual(cls.class_.getField("__doc__").get(None), "java doc")
+        finally:
+            cls.__name__ = old_name
+            cls.__doc__ = old_doc
 
 
 class FieldInstanceTestCase(common.JPypeTestCase):
