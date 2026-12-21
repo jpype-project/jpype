@@ -78,6 +78,11 @@ def pytest_configure(config):
             # The child must load the classes the report is made from.
             from pathlib import Path
             os.environ["JPYPE_TEST_CLASSPATH"] = str(Path(classpath).resolve())
+    else:
+        # Without --jacoco no child may run under the agent, whatever the
+        # shell the suite was started from exported.
+        os.environ.pop("JPYPE_TEST_JACOCO", None)
+        os.environ.pop("JPYPE_TEST_CLASSPATH", None)
 
 
 def pytest_collection_modifyitems(config, items):
