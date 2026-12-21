@@ -108,7 +108,8 @@ class JCharTestCase(common.JPypeTestCase):
 
     def testShutdownHookRemovalRefusedDuringShutdown(self):
         # Once the hooks are taken to run, removing one would not stop it
-        # running, so it is refused as adding is.
+        # running, so it is refused as adding is. The hook removed must be
+        # one registered with JPype: the JVM refuses any other itself.
         script = textwrap.dedent("""
             import jpype
             from jpype import JClass
@@ -116,14 +117,21 @@ class JCharTestCase(common.JPypeTestCase):
             Thread = JClass("java.lang.Thread")
             Runtime = JClass("java.lang.Runtime")
             @jpype.JImplements("java.lang.Runnable")
+            class Say:
+                @jpype.JOverride
+                def run(self):
+                    print("victim ran", flush=True)
+            victim = Thread(Say())
+            @jpype.JImplements("java.lang.Runnable")
             class Remove:
                 @jpype.JOverride
                 def run(self):
                     try:
-                        print("removed", Runtime.getRuntime().removeShutdownHook(Thread()), flush=True)
+                        print("removed", Runtime.getRuntime().removeShutdownHook(victim), flush=True)
                     except JClass("java.lang.IllegalStateException"):
                         print("remove refused", flush=True)
             Runtime.getRuntime().addShutdownHook(Thread(Remove()))
+            Runtime.getRuntime().addShutdownHook(victim)
             jpype.shutdownJVM()
             print("done", flush=True)
             """)
@@ -132,7 +140,8 @@ class JCharTestCase(common.JPypeTestCase):
         self.assertEqual(out.returncode, 0, out.stderr)
         lines = out.stdout.splitlines()
         self.assertIn("remove refused", lines)
-        self.assertNotIn("removed False", lines)
+        self.assertNotIn("removed True", lines)
+        self.assertIn("victim ran", lines)
         self.assertIn("done", lines)
 
     def testShutdownHookRemoveNull(self):
