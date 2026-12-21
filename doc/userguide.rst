@@ -1581,13 +1581,15 @@ Set attribute
   Assigning to such a field through the class sets a static field, and raises
   ``AttributeError`` for an instance field or a final field; ``del`` on it
   raises ``AttributeError``.  JPype's own class attributes, such as ``_hints``,
-  still come before a Java field of the same name.  Other private attributes
-  are handled by the default Python attribute handler, allowing data to be
-  attached to the Python handle.  This data is invisible to Java and it is
-  retained only on the Python instance.  If an object with Python meta data is
-  passed to Java and Java returns the object, the new Python handle will not
-  contain any of the attached data as this data was lost when the object was
-  passed to Java.
+  and the attributes every Python type has, such as ``__name__`` and
+  ``__doc__``, still come before a Java field of the same name: assigning to
+  them sets the Python attribute and leaves the Java field alone.  Other
+  private attributes are handled by the default Python attribute handler,
+  allowing data to be attached to the Python handle.  This data is invisible
+  to Java and it is retained only on the Python instance.  If an object with
+  Python meta data is passed to Java and Java returns the object, the new
+  Python handle will not contain any of the attached data as this data was
+  lost when the object was passed to Java.
 
 ``class_`` Attribute
   For Java classes there is a special attribute called ``class``.  This
