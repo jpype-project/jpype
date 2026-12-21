@@ -28,16 +28,22 @@ def _javaName(name, escape=False):
     """Spell a java.lang.String holding a Java name as a Python str.
 
     A Java name may hold an unpaired UTF-16 surrogate, which ``str()`` of a
-    Java String rejects.  The name is built from its UTF-16 code units, so a
-    member name is exact, the same as ``__name__`` of the member.  With
-    ``escape`` the surrogate is written as a ``\\udXXXX`` escape instead, the
-    spelling a Python type name has.
+    Java String rejects.  A str, which is what a name is when the JVM was
+    started with ``convertStrings=True``, is returned as it is.  Otherwise the
+    name is built from its UTF-16 code units, so a member name is exact, the
+    same as ``__name__`` of the member.  With ``escape`` the surrogate is
+    written as a ``\\udXXXX`` escape instead, the spelling a Python type name
+    has.
     """
     if name is None:
         return None
-    units = [ord(c) for c in name.toCharArray()]
-    text = b"".join(u.to_bytes(2, "little") for u in units).decode(
-        "utf-16-le", "surrogatepass")
+    if isinstance(name, str):
+        # With convertStrings=True a name is already a Python str.
+        text = name
+    else:
+        units = [ord(c) for c in name.toCharArray()]
+        text = b"".join(u.to_bytes(2, "little") for u in units).decode(
+            "utf-16-le", "surrogatepass")
     if escape:
         text = text.encode("utf-8", "backslashreplace").decode("utf-8")
     return text

@@ -27,6 +27,7 @@ import unittest
 import jpype
 from jpype.types import *
 import common
+import subrun
 
 
 def _jstr(s):
@@ -254,3 +255,24 @@ class SurrogateNamesTestCase(common.JPypeTestCase):
         self.assertIn("K\\ud83d", doc)
         self.assertNotIn("\ufffd", doc)
         self.assertIn("K\\ud83d", C.__doc__)
+
+
+@subrun.TestCase
+class SurrogateNamesConvertStringsTestCase(unittest.TestCase):
+    """With convertStrings=True a Java name arrives as a Python str, and the
+    documentation builders must take it as it is."""
+
+    @classmethod
+    def setUpClass(cls):
+        cp = pathlib.Path(__file__).parent / "../classes"
+        assert cp.exists()
+        jpype.startJVM(classpath=cp.absolute(), convertStrings=True)
+
+    def testClassDocConverted(self):
+        C = jpype.JClass("jpype.str.Test")
+        self.assertIsInstance(C.class_.getName(), str)
+        self.assertIn("jpype.str.Test", C.__doc__)
+
+    def testMethodDocConverted(self):
+        C = jpype.JClass("jpype.str.Test")
+        self.assertIn("jpype.str.Test", C.staticCall.__doc__)
