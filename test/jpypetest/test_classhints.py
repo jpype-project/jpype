@@ -172,6 +172,30 @@ class ClassHintsTestCase(common.JPypeTestCase):
             failing[0] = False
         self.assertEqual(called, [])
 
+    def testConvertExcludesErrorRaises(self):
+        # An error from isinstance() in excludes= is raised, not taken as
+        # a match.  Conversions are global, so it only fails during this
+        # test; the excludes= stays registered on Custom afterwards, where
+        # its __instancecheck__ returns False.
+        failing = [True]
+
+        class Failing(type):
+            def __instancecheck__(cls, obj):
+                if failing[0]:
+                    raise LookupError("isinstance failed")
+                return False
+
+        class Marker(metaclass=Failing):
+            pass
+        jpype.JConversion(self.Custom, excludes=Marker)
+        try:
+            with self.assertRaisesRegex(LookupError, "isinstance failed"):
+                self.ClassHintsTest.call(object())
+            with self.assertRaisesRegex(LookupError, "isinstance failed"):
+                self.Custom._canConvertToJava(object())
+        finally:
+            failing[0] = False
+
     def testPath(self):
         import pathlib
         JPath = jpype.JClass("java.nio.file.Path")
