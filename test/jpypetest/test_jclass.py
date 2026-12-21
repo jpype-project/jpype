@@ -320,6 +320,64 @@ class JClassLambdaTestCase(common.JPypeTestCase):
         isLambda = jpype.JClass("org.jpype.manager.TypeManager").isLambdaClassName
         self.assertFalse(isLambda(None))
 
+    # The class files are loaded from a directory, which Android cannot do.
+    @common.skipOnAndroid("class files cannot be loaded from a directory on Android")
+    def testD8LambdaClassIsItsInterface(self):
+        # No desktop JVM names a lambda class the way D8 does, so load a
+        # synthetic class that implements Runnable under D8's name.  Wrapping
+        # an instance has to give Runnable, as for a HotSpot lambda, while the
+        # same class under another D8 synthetic name is wrapped as itself.
+        import os
+        import struct
+        import tempfile
+
+        def classfile(name, flags):
+            def utf8(s):
+                b = s.encode()
+                return b"\x01" + struct.pack(">H", len(b)) + b
+            pool = [utf8(name), b"\x07\x00\x01",
+                    utf8("java/lang/Object"), b"\x07\x00\x03",
+                    utf8("java/lang/Runnable"), b"\x07\x00\x05",
+                    utf8("<init>"), utf8("()V"), utf8("Code"),
+                    b"\x0c\x00\x07\x00\x08",           # NameAndType <init> ()V
+                    b"\x0a\x00\x04\x00\x0a",           # Methodref Object.<init>
+                    utf8("run")]
+
+            def method(nameIndex, code):
+                return struct.pack(">HHHH", 1, nameIndex, 8, 1) + \
+                    struct.pack(">HI", 9, 2 + 2 + 4 + len(code) + 2 + 2) + \
+                    struct.pack(">HHI", 1, 1, len(code)) + code + \
+                    struct.pack(">HH", 0, 0)
+            init = b"\x2a\xb7\x00\x0b\xb1"             # aload_0 invokespecial return
+            run = b"\xb1"                                # return
+            return (b"\xca\xfe\xba\xbe" + struct.pack(">HH", 0, 50)
+                    + struct.pack(">H", len(pool) + 1) + b"".join(pool)
+                    + struct.pack(">HHH", flags, 2, 4)
+                    + struct.pack(">HH", 1, 6)           # one interface
+                    + struct.pack(">H", 0)               # no fields
+                    + struct.pack(">H", 2) + method(7, init) + method(12, run)
+                    + struct.pack(">H", 0))              # no attributes
+
+        Runnable = jpype.JClass("java.lang.Runnable")
+        File = jpype.JClass("java.io.File")
+        URLClassLoader = jpype.JClass("java.net.URLClassLoader")
+        synthetic = 0x1021    # public, super, synthetic
+        with tempfile.TemporaryDirectory() as d:
+            names = ("Gen$$ExternalSyntheticLambda0", "Gen$$ExternalSyntheticOutline0")
+            for name in names:
+                with open(os.path.join(d, name + ".class"), "wb") as f:
+                    f.write(classfile(name, synthetic))
+            loader = URLClassLoader([File(d).toURI().toURL()])
+            try:
+                lam = loader.loadClass(names[0]).getDeclaredConstructor().newInstance()
+                other = loader.loadClass(names[1]).getDeclaredConstructor().newInstance()
+                self.assertTrue(lam.getClass().isSynthetic())
+                self.assertIs(type(lam), Runnable)
+                self.assertIsNot(type(other), Runnable)
+                self.assertIsInstance(other, Runnable)
+            finally:
+                loader.close()
+
     def testRegularClassesUnaffected(self):
         # A synthetic or hidden-looking name must not matter for ordinary
         # classes, only for lambda proxies.
