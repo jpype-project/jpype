@@ -517,7 +517,7 @@ public:
 		JPPyBuffer	buffer(match.object, PyBUF_ND | PyBUF_FORMAT);
 		if (!buffer.valid())
 		{
-			PyErr_Clear();
+			JPPyBuffer::clearRefusal();
 			return match.type = JPMatch::_none;
 		}
 

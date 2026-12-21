@@ -559,6 +559,65 @@ class ArrayTestCase(common.JPypeTestCase):
                     with self.assertRaises(exc):
                         JArray.of(Exporter())
 
+    @common.unittest.skipIf(sys.version_info < (3, 12), "__buffer__ needs Python 3.12")
+    def testPrimitiveArrayFromSequenceBufferInterrupt(self):
+        # The typed array constructors and slice assignment ask the exporter
+        # for a buffer before falling back to the sequence protocol.  A
+        # refusal falls back; an interrupt is not a refusal.
+        def exporter(exc):
+            class Exporter:
+                def __len__(self):
+                    return 3
+
+                def __getitem__(self, i):
+                    return 1
+
+                def __buffer__(self, flags):
+                    raise exc
+            return Exporter()
+
+        for jtype in (JBoolean, JByte, JShort, JInt, JLong, JFloat, JDouble):
+            for exc in (KeyboardInterrupt, SystemExit):
+                with self.subTest(jtype=jtype.__name__, exc=exc.__name__, via="constructor"):
+                    with self.assertRaises(exc):
+                        JArray(jtype)(exporter(exc))
+                with self.subTest(jtype=jtype.__name__, exc=exc.__name__, via="slice"):
+                    ja = JArray(jtype)(3)
+                    with self.assertRaises(exc):
+                        ja[:] = exporter(exc)
+            with self.subTest(jtype=jtype.__name__, via="refusal"):
+                self.assertEqual(list(JArray(jtype)(exporter(BufferError("refused")))),
+                                 [jtype(1)] * 3)
+
+    @common.unittest.skipIf(sys.version_info < (3, 12), "__buffer__ needs Python 3.12")
+    def testBufferArgumentInterrupt(self):
+        # Matching a Python object against a primitive array parameter asks
+        # it for a buffer.  An interrupt raised there reaches the caller
+        # instead of becoming "No matching overloads".
+        class Exporter:
+            def __init__(self, exc):
+                self.exc = exc
+
+            def __len__(self):
+                return 3
+
+            def __getitem__(self, i):
+                return 1
+
+            def __buffer__(self, flags):
+                raise self.exc
+
+        Arrays = JClass("java.util.Arrays")
+        for exc in (KeyboardInterrupt, SystemExit):
+            with self.subTest(exc=exc.__name__, via="method"):
+                with self.assertRaises(exc):
+                    Arrays.toString(Exporter(exc))
+            with self.subTest(exc=exc.__name__, via="cast"):
+                with self.assertRaises(exc):
+                    JObject(Exporter(exc), JArray(JInt))
+        # A refusal still falls back to the sequence protocol.
+        self.assertEqual(str(Arrays.toString(JArray(JInt)(Exporter(BufferError("refused"))))), "[1, 1, 1]")
+
     @common.unittest.skipIf(sys.implementation.name != "cpython", "needs CPython type layout")
     @common.unittest.skipIf(hasattr(sys, "gettotalrefcount"), "a debug build asserts on this exporter")
     @common.unittest.skipIf(bool(sysconfig.get_config_var("Py_GIL_DISABLED")),
