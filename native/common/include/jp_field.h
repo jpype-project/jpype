@@ -19,7 +19,7 @@
 /**
  * Field object
  */
-class JPField
+class JPField : public JPResource
 {
 public:
 	/**

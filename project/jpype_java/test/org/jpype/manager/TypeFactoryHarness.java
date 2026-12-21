@@ -211,6 +211,12 @@ public class TypeFactoryHarness implements TypeFactory, TypeAudit
   Resource lastDestroyed = null;
 
   @Override
+  public void destroyNow(long context, long[] resources, int sz)
+  {
+    destroy(context, resources, sz);
+  }
+
+  @Override
   public void destroy(long context, long[] resources, int sz)
   {
     System.out.println("destroy resources " + sz);

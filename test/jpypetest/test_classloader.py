@@ -173,3 +173,34 @@ class ClassLoaderTestCase(common.JPypeTestCase):
         cls = jpype.JClass(needs)
         self.assertIn("ok", dir(cls))
         self.assertEqual(cls().ok(), 1)
+
+    @common.skipOnAndroid("URLClassLoader can't define JVM bytecode on Android")
+    def testMissingMemberDependencyBoundedGrowth(self):
+        # The members built before a load failure are discarded.  They hold
+        # global references to the reflected fields and constructors, so
+        # keeping them until shutdown keeps those alive too (about 15 kB for
+        # each failed attempt on this class).
+        runtime = jpype.JClass('java.lang.Runtime').getRuntime()
+        System = jpype.JClass('java.lang.System')
+
+        def live():
+            for _ in range(3):
+                System.gc()
+            return (int(runtime.totalMemory()) - int(runtime.freeMemory())) // 1024  # kB
+
+        MissingDependency = jpype.JClass('jpype.classloader.MissingDependency')
+        needs = MissingDependency.load()
+        NoClassDefFoundError = jpype.JClass('java.lang.NoClassDefFoundError')
+
+        def attempt():
+            with self.assertRaises(NoClassDefFoundError):
+                jpype.JClass(needs)
+
+        for _ in range(100):  # let the one-time setup settle
+            attempt()
+        before = live()
+        for _ in range(2000):
+            attempt()
+        growth = live() - before
+        # Queued until shutdown this holds about 30000 kB.
+        self.assertLess(growth, 8000)

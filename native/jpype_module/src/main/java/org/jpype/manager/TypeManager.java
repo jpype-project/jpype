@@ -565,15 +565,30 @@ public class TypeManager
 
   private void discardMembers(ClassDescriptor desc)
   {
-    // The destroyer only queues these for deletion at shutdown, so anything
-    // still pointing at them stays valid.  In any case nothing should: other
-    // classes only borrow this class's overloads after it populates
-    // successfully.
-    destroyer.add(desc.constructorDispatch);
-    destroyer.add(desc.constructors);
-    destroyer.add(desc.methodDispatch);
-    destroyer.add(desc.methods);
-    destroyer.add(desc.fields);
+    // Nothing else points at these: assignMembers is the last step of
+    // createMembers, and other classes only borrow this class's overloads
+    // after it populates successfully.  Delete them now rather than queueing
+    // them for shutdown, or a program that keeps retrying a class that cannot
+    // load grows without bound.
+    long[] head = {desc.constructorDispatch};
+    long[][] lists =
+    {
+      head, desc.constructors, desc.methodDispatch, desc.methods, desc.fields
+    };
+    int n = 0;
+    for (long[] list : lists)
+      if (list != null)
+        n += list.length;
+    long[] resources = new long[n];
+    n = 0;
+    for (long[] list : lists)
+    {
+      if (list == null)
+        continue;
+      System.arraycopy(list, 0, resources, n, list.length);
+      n += list.length;
+    }
+    typeFactory.destroyNow(context, resources, n);
     desc.constructorDispatch = 0;
     desc.constructors = null;
     desc.methodDispatch = null;
