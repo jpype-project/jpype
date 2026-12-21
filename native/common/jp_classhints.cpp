@@ -607,10 +607,11 @@ public:
 		// A sequence is matched by its element format and first element,
 		// so the match depends on the object's contents.  Anything else,
 		// such as a numpy scalar, has no length and never matches.  An
-		// exact bytearray is the exception: its format is always "B", and
-		// its first item is an int, which rates the same for a given array
-		// type whether or not the bytearray is empty, so its match depends
-		// only on its type.  A subclass can change how its items are read.
+		// exact bytearray is the exception: its format is always "B" and
+		// its items are ints, so byte[] rates it _derived and every other
+		// primitive array _implicit, whether or not it is empty.  Its
+		// cached choice therefore holds for any exact bytearray.  A
+		// subclass can change how its items are read.
 		if (PySequence_Check(match.object) && !PyByteArray_CheckExact(match.object))
 			match.contentDependent = true;
 

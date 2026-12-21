@@ -269,8 +269,7 @@ class BufferElementTestCase(common.JPypeTestCase):
         self.assertEqual(str(valueOf(bytearray(b"AB"))), "AB")
         # The subclass reads its items as 7, which char[] accepts.
         self.assertEqual(str(valueOf(Items(b"AB"))), "\x07\x07")
-        # Item 0 reads as 1.5, which no overload accepts.  Had the cached
-        # char[] choice been reused, this would convert instead.
+        # Item 0 reads as 1.5, which no overload accepts.
         with self.assertRaises(TypeError):
             valueOf(Items(b"\x00"))
         valueOf(Items(b"AB"))
