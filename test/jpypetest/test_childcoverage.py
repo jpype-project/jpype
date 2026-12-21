@@ -80,10 +80,14 @@ class ChildCoverageTestCase(common.JPypeTestCase):
         import tempfile
         from pathlib import Path
         conftest = _conftest()
-        cli = (Path(common.__file__).resolve().parent
-               / "../../lib/org.jacoco.cli-0.8.5-nodeps.jar").resolve()
-        if not cli.exists():
-            self.fail("the JaCoCo command line is missing: " + str(cli))
+        lib = (Path(common.__file__).resolve().parent / "../../lib").resolve()
+        cli = lib / "org.jacoco.cli-0.8.5-nodeps.jar"
+        agent = lib / "org.jacoco.agent-0.8.5-runtime.jar"
+        # The jars come from ivy; without them (a source distribution, say)
+        # there is nothing to measure with.
+        for jacoco in (cli, agent):
+            if not jacoco.exists():
+                self.skipTest("the JaCoCo jar is missing: " + str(jacoco))
         java = Path(str(jpype.java.lang.System.getProperty("java.home"))) / "bin" / "java"
         jar = str(jpype.JClass("org.jpype.JPypeContext").class_
                   .getProtectionDomain().getCodeSource().getLocation().getPath())
