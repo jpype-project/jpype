@@ -35,7 +35,7 @@ class JString(_jpype._JObject, internal=True):  # type: ignore[call-arg]
         if cls != JString:
             raise TypeError("JString factory cannot be used as base class")
         cls = _jpype.JClass("java.lang.String")
-        return cls(*args)
+        return cls(*args, **kwargs)
 
 
 @_jcustomizer.JImplementationFor("java.lang.String")

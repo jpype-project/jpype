@@ -185,8 +185,9 @@ static PyObject *PyJPNumber_new(PyTypeObject *type, PyObject *args, PyObject *kw
 
 	JPJavaFrame frame = JPJavaFrame::outer();
 	jvalue val;
-	// One argument tries Java conversion first
-	if (PyTuple_Size(args) == 1)
+	// One argument tries Java conversion first.  Keyword arguments (such as
+	// base=) are left to int() or float() below, which also rejects others.
+	if (PyTuple_Size(args) == 1 && (kwargs == nullptr || PyDict_Size(kwargs) == 0))
 	{
 		PyObject *arg = PyTuple_GetItem(args, 0);
 		JPMatch match(&frame, arg);
@@ -392,6 +393,11 @@ static Py_hash_t PyJPNumberFloat_hash(PyObject *self)
 static PyObject *PyJPBoolean_new(PyTypeObject *type, PyObject *args, PyObject *kwargs)
 {
 	JP_PY_TRY("PyJPBoolean_new", type);
+	if (kwargs != nullptr && PyDict_Size(kwargs) > 0)
+	{
+		PyErr_Format(PyExc_TypeError, "%s() takes no keyword arguments", type->tp_name);
+		return nullptr;
+	}
 	if (PyTuple_Size(args) != 1)
 	{
 		PyErr_SetString(PyExc_TypeError, "Requires one argument");
