@@ -853,7 +853,10 @@ int PyJPClass_setattro(PyObject *self, PyObject *attr_name, PyObject *v)
 	if (PyUnicode_GetLength(attr_name) && PyUnicode_ReadChar(attr_name, 0) == '_')
 	{
 		int ret = PyType_Type.tp_setattro(self, attr_name, v);
-		dropCachedOverloads(attr_name);
+		// A failed change leaves its own error, which the name check
+		// must not clear.
+		if (ret == 0)
+			dropCachedOverloads(attr_name);
 		return ret;
 	}
 
