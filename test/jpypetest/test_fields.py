@@ -15,6 +15,8 @@
 #   See NOTICE file for details.
 #
 # *****************************************************************************
+import subprocess
+import sys
 import jpype
 import _jpype
 from jpype.types import *
@@ -324,6 +326,24 @@ class FieldsTestCase(common.JPypeTestCase):
         finally:
             del self.cls._underscore_test
         self.assertFalse(hasattr(self.cls, "_underscore_test"))
+
+    def testUnderscoreInheritedField(self):
+        # A "_" field declared in a base class is set on the base class, as a
+        # field with any other name is.
+        base = JClass("jpype.common.UnderscoreBase")
+        sub = JClass("jpype.common.UnderscoreSub")
+        old = base._inherited_field
+        try:
+            sub._inherited_field = 9
+            self.assertEqual(base.getInherited(), 9)
+            self.assertEqual(base._inherited_field, 9)
+            self.assertEqual(sub._inherited_field, 9)
+            self.assertNotIn("_inherited_field", sub.__dict__)
+            with self.assertRaisesRegex(AttributeError, "can't be deleted"):
+                del sub._inherited_field
+        finally:
+            base._inherited_field = old
+        self.assertEqual(base.getInherited(), old)
 
 class FieldInstanceTestCase(common.JPypeTestCase):
     # A field descriptor used directly is given any object; JNI would read
