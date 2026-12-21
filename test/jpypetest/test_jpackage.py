@@ -17,6 +17,7 @@
 # *****************************************************************************
 import _jpype
 import sys
+import unittest
 import jpype
 from jpype.types import *
 from jpype import JPackage
@@ -49,6 +50,39 @@ class JPackageTestCase(common.JPypeTestCase):
         del pkg.__dict__["_jpackage"]
         self.assertIn("ConcurrentHashMap", dir(pkg))
         self.assertIn("_jpackage", pkg.__dict__)
+
+    def testPackageReferenceReleaseFreesJavaObject(self):
+        # Each dropped capsule must release its global reference, or the
+        # package's Java object stays alive.  Count the live instances from
+        # the JVM's own class histogram, which collects garbage first.
+        ManagementFactory = JClass("java.lang.management.ManagementFactory")
+        ObjectName = JClass("javax.management.ObjectName")
+        server = ManagementFactory.getPlatformMBeanServer()
+        name = ObjectName("com.sun.management:type=DiagnosticCommand")
+        try:
+            if not server.isRegistered(name):
+                raise unittest.SkipTest("no diagnostic command bean")
+        except Exception:
+            raise unittest.SkipTest("no diagnostic command bean")
+
+        def live():
+            hist = str(server.invoke(
+                name, "gcClassHistogram",
+                [JArray(JString)(0)], ["[Ljava.lang.String;"]))
+            for line in hist.splitlines():
+                fields = line.split()
+                if fields and fields[-1] == "org.jpype.pkg.JPypePackage":
+                    return int(fields[1])
+            return 0
+
+        pkg = JPackage("java.util.concurrent.locks")
+        dir(pkg)
+        before = live()
+        for _ in range(100):
+            del pkg.__dict__["_jpackage"]
+            dir(pkg)
+        after = live()
+        self.assertLess(after - before, 10)
 
     def testCreate(self):
         self.assertEqual(self.jl.String, JClass('java.lang.String'))
