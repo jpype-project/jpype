@@ -17,3 +17,8 @@ for example to register a JDBC driver, should use
 An error in a static initializer, or in a reflected member that cannot be
 resolved, is now raised when the member is first used rather than when the
 wrapper is made.
+
+A class whose static initializer calls back into Python from another thread
+no longer hangs the first static call, the first static field read or the
+first instance call: the GIL is now released while the Java side resolves the
+member ID.

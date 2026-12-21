@@ -529,6 +529,8 @@ class JClassInitializeCallbackTestCase(unittest.TestCase):
         self.assertEqual(self.calls, [1])
 
     def testConstructor(self):
+        # Pins the ordering only: the constructor already released the GIL
+        # before resolving its id, so this passes without the hang fix.
         cls = self._probe()
         cls()
         self.assertEqual(self.calls, [1])
