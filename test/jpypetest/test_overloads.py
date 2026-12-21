@@ -791,12 +791,17 @@ class DispatchCacheContentsTestCase(common.JPypeTestCase):
             with self.subTest(arg=arg):
                 method(arg)
                 _jpype.fault("JPMethodDispatch::findOverload::resolve")
-                method(arg)
-                _jpype.fault(None)
+                try:
+                    method(arg)
+                finally:
+                    _jpype.fault(None)
         self.Contents.h([1.5])
         _jpype.fault("JPMethodDispatch::findOverload::resolve")
-        with self.assertRaises(SystemError):
-            self.Contents.h([1.5])
+        try:
+            with self.assertRaises(SystemError):
+                self.Contents.h([1.5])
+        finally:
+            _jpype.fault(None)
 
     def testJavaArrayStillCached(self):
         # Java arrays convert by type, and keep resolving correctly.
