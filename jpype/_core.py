@@ -254,7 +254,10 @@ def startJVM(
         This will override any classpath supplied in the arguments
         list. A value of None will give no classpath to JVM.
       ignoreUnrecognized (bool): Option to ignore
-        invalid JVM arguments. Default is False.
+        invalid JVM arguments. Default is False.  If an argument starts
+        with ``--enable-native-access`` and the JDK cannot be identified
+        as 21 or later, this is set to True for that call, so any other
+        invalid argument is ignored as well rather than raising.
       convertStrings (bool): Option to force Java strings to
         cast to Python strings. This option is to support legacy code
         for which conversion of Python strings was the default. This
