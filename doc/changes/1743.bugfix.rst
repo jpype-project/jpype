@@ -1,0 +1,1 @@
+Fixed a hang in ``shutdownJVM()`` on JDK 21 and later when the JVM was started from a Python worker thread.

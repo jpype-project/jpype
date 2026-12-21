@@ -107,6 +107,62 @@ class ShutdownSignalWarningTest(unittest.TestCase):
         self.assertIn(b"PRE-JVM-RESTORED", result.stdout)
 
 
+class ShutdownFromOtherThreadTest(unittest.TestCase):
+    def _check_shutdown(self, keep_worker_alive):
+        script = """
+import queue
+import threading
+import jpype
+import sys
+
+keep_alive = sys.argv[1] == "True"
+ready = queue.Queue()
+release = threading.Event()
+
+def start():
+    try:
+        jpype.startJVM()
+        thread = jpype.java.lang.Thread.currentThread()
+        loader = jpype.java.lang.ClassLoader.getSystemClassLoader()
+        assert thread.getContextClassLoader() == loader
+        assert jpype.java.lang.System.getProperty("java.version")
+    except BaseException as exc:
+        ready.put(exc)
+        return
+    ready.put(None)
+    release.wait()
+
+worker = threading.Thread(target=start, daemon=True)
+worker.start()
+try:
+    error = ready.get(timeout=10)
+    if error is not None:
+        raise error
+    if not keep_alive:
+        release.set()
+        worker.join()
+    assert worker.is_alive() == keep_alive
+    jpype.shutdownJVM()
+    assert not jpype.isJVMStarted()
+    print("shutdown complete")
+finally:
+    release.set()
+    worker.join(timeout=5)
+"""
+        result = subprocess.run(
+            [sys.executable, "-c", script, str(keep_worker_alive)],
+            capture_output=True, timeout=15,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(b"shutdown complete", result.stdout)
+
+    def testAfterStartingThreadExits(self):
+        self._check_shutdown(False)
+
+    def testWhileStartingThreadIsAlive(self):
+        self._check_shutdown(True)
+
+
 class ShutdownParkedDaemonProxyTest(unittest.TestCase):
     """A Python proxy invoked from a *daemon* thread can still be blocked
     inside its Python callback when shutdownJVM() runs: DestroyJavaVM()
