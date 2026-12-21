@@ -206,6 +206,9 @@ class CustomizerTestCase(common.JPypeTestCase):
         self.assertIn((ILateOverride, True), seen)
         self.assertIn((ILateSub, True), seen)
 
+    # Pins the run-once behaviour.  It passes without the once-only guard,
+    # because no class is created while the walk runs; the test that fails
+    # without the guard is testJClassInitRunsOnceWhenHookLoadsClass.
     def testStickyRetroactiveStacked(self):
         # Several sticky customizers registered after the classes exist
         # give the result they give when registered up front (see
@@ -264,6 +267,9 @@ class CustomizerTestCase(common.JPypeTestCase):
                 self.assertEqual(seen.get((tag, cls.__name__)), 1,
                                  (tag, cls.__name__))
 
+    # Pins the run-once behaviour.  It passes without the once-only guard,
+    # because no class is created while the walk runs; the test that fails
+    # without the guard is testJClassInitRunsOnceWhenHookLoadsClass.
     def testJClassInitRunsOnceRetroactive(self):
         # A hook registered after the classes exist runs exactly once for
         # each class: the target, a class that already exists, and a class
