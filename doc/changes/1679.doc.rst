@@ -1,4 +1,5 @@
 Added regression tests for ``hash()`` of a Java object whose ``hashCode()``
 throws and of a null boxed number, and documented how a null boxed number
-behaves in arithmetic, indexing and ``math`` functions.  The user guide no
-longer claims that indexing checks for null.
+behaves in arithmetic, indexing and ``math`` functions.  The user guide's
+description of converting a boxed number to an index no longer says that it
+checks for null; a null indexes as zero.

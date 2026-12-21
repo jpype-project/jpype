@@ -1859,8 +1859,9 @@ corresponding to being equal to a null pointer.  A null boxed value such as
 ``JObject(None, java.lang.Integer)`` is intended for selecting an overload or
 passing a typed null to Java; Java methods, fields and arrays that hold null
 return ``None`` instead.  The Python methods are not aware of this state.
-A null boxed ``Integer`` or ``Double`` reads as zero in arithmetic (``b+1``
-is 1), in ``bool()`` (false), and, for ``Integer``, as an index and in ``%d``
+A null boxed ``Integer`` or ``Double``, for example
+``i = JObject(None, java.lang.Integer)``, reads as zero in arithmetic
+(``i+1`` is 1), in ``bool()`` (false), and, for ``Integer``, as an index and in ``%d``
 formatting.  It does not read as zero everywhere: ``int()``, ``float()``,
 ``math.sqrt()`` of a null ``Integer`` and ordering comparisons such as ``<``
 raise ``TypeError``.  A null ``Character`` is stricter and raises
