@@ -46,22 +46,50 @@ public class MissingDependency
     }
   }
 
-  public static Class<?> load() throws Exception
+  /**
+   * A loader that refuses to find Missing until told otherwise.
+   */
+  public static class Loader extends URLClassLoader
+  {
+
+    public volatile boolean refuse = true;
+
+    public Loader(URL where)
+    {
+      // the bootstrap loader; getPlatformClassLoader is not on Android
+      super(new URL[]
+      {
+        where
+      }, null);
+    }
+
+    @Override
+    protected Class<?> loadClass(String name, boolean resolve) throws ClassNotFoundException
+    {
+      if (refuse && name.equals(Missing.class.getName()))
+        throw new ClassNotFoundException(name);
+      return super.loadClass(name, resolve);
+    }
+  }
+
+  public static Loader newLoader() throws Exception
   {
     URL where = MissingDependency.class.getProtectionDomain().getCodeSource().getLocation();
-    ClassLoader loader = new URLClassLoader(new URL[]
-    {
-      where
-    }, null)  // the bootstrap loader; getPlatformClassLoader is not on Android
-    {
-      @Override
-      protected Class<?> loadClass(String name, boolean resolve) throws ClassNotFoundException
-      {
-        if (name.equals(Missing.class.getName()))
-          throw new ClassNotFoundException(name);
-        return super.loadClass(name, resolve);
-      }
-    };
+    return new Loader(where);
+  }
+
+  public static Class<?> needs(Loader loader) throws Exception
+  {
     return Class.forName(Needs.class.getName(), false, loader);
+  }
+
+  public static Class<?> late(Loader loader) throws Exception
+  {
+    return Class.forName(LateDependency.class.getName(), false, loader);
+  }
+
+  public static Class<?> load() throws Exception
+  {
+    return needs(newLoader());
   }
 }

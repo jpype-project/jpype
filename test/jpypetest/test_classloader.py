@@ -156,3 +156,20 @@ class ClassLoaderTestCase(common.JPypeTestCase):
             with self.subTest(attempt=attempt):
                 with self.assertRaises(jpype.JClass('java.lang.NoClassDefFoundError')):
                     jpype.JClass(needs)
+
+    @common.skipOnAndroid("URLClassLoader can't define JVM bytecode on Android")
+    def testMissingMemberDependencyRetry(self):
+        # Once the missing class can be loaded the same class must load with
+        # its members, not stay without them (#1705).
+        MissingDependency = jpype.JClass('jpype.classloader.MissingDependency')
+        loader = MissingDependency.newLoader()
+        needs = MissingDependency.late(loader)
+        NoClassDefFoundError = jpype.JClass('java.lang.NoClassDefFoundError')
+        for attempt in range(2):
+            with self.subTest(attempt=attempt):
+                with self.assertRaises(NoClassDefFoundError):
+                    jpype.JClass(needs)
+        loader.refuse = False
+        cls = jpype.JClass(needs)
+        self.assertIn("ok", dir(cls))
+        self.assertEqual(cls().ok(), 1)
