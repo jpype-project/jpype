@@ -215,6 +215,7 @@ class SurrogateNamesTestCase(common.JPypeTestCase):
         tmp = self.compile("K\u4e2d", (
             "public class K\\u4e2d {\n"
             "  public static int one() { return 1; }\n"
+            "  public static int f = 2;\n"
             "}\n"))
         loaderSrc = self.compile("DefLoader", (
             "public class DefLoader extends ClassLoader {\n"
@@ -340,6 +341,25 @@ class SurrogateNamesTestCase(common.JPypeTestCase):
             "  public abstract void fail() throws E\u4e2d;\n"
             "}\n")
         self.assertIn("E\\ud83d: from java", C.fail.__doc__)
+
+    # The class part of a member's name is spelled the way __name__ of the
+    # class is, with the surrogate escaped.
+
+    def testMethodReprOfClassWithSurrogateName(self):
+        cls, C = self.classWithSurrogateName()
+        self.assertEqual(repr(C.one), "<java method 'one' of 'K\\ud83d'>")
+
+    def testMethodStrOfClassWithSurrogateName(self):
+        cls, C = self.classWithSurrogateName()
+        self.assertEqual(str(C.one), "K\\ud83d.one")
+
+    def testMethodQualNameOfClassWithSurrogateName(self):
+        cls, C = self.classWithSurrogateName()
+        self.assertEqual(C.one.__qualname__, "K\\ud83d.one")
+
+    def testFieldReprOfClassWithSurrogateName(self):
+        cls, C = self.classWithSurrogateName()
+        self.assertEqual(repr(C.__dict__["f"]), "<java field 'f' of 'K\\ud83d'>")
 
 
 @subrun.TestCase

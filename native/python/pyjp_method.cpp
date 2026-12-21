@@ -174,8 +174,9 @@ static PyObject *PyJPMethod_str(PyJPMethod *self)
 	JP_PY_TRY("PyJPMethod_str");
 	JPJavaFrame frame = JPJavaFrame::outer();
 	// %U takes objects decoded like __name__, so a name with an unpaired
-	// surrogate reads the same in every spelling.
-	JPPyObject cname = JPPyString::fromNameUTF8(self->m_Method->getClass()->getCanonicalName());
+	// surrogate reads the same in every spelling.  The class part is spelled
+	// like __name__ of the class, with the surrogate escaped.
+	JPPyObject cname = JPPyString::fromClassNameUTF8(self->m_Method->getClass()->getCanonicalName());
 	JPPyObject mname = JPPyString::fromNameUTF8(self->m_Method->getName());
 	return PyUnicode_FromFormat("%U.%U", cname.get(), mname.get());
 	JP_PY_CATCH(nullptr); // GCOVR_EXCL_LINE
@@ -186,7 +187,7 @@ static PyObject *PyJPMethod_repr(PyJPMethod *self)
 	JP_PY_TRY("PyJPMethod_repr");
 	PyJPModule_getContext();
 	JPPyObject mname = JPPyString::fromNameUTF8(self->m_Method->getName());
-	JPPyObject cname = JPPyString::fromNameUTF8(self->m_Method->getClass()->getCanonicalName());
+	JPPyObject cname = JPPyString::fromClassNameUTF8(self->m_Method->getClass()->getCanonicalName());
 	return PyUnicode_FromFormat("<java %smethod '%U' of '%U'>",
 			(self->m_Instance != nullptr) ? "bound " : "",
 			mname.get(), cname.get());
@@ -221,7 +222,7 @@ static PyObject *PyJPMethod_getQualName(PyJPMethod *self, void *ctxt)
 {
 	JP_PY_TRY("PyJPMethod_getQualName");
 	PyJPModule_getContext();
-	JPPyObject cname = JPPyString::fromNameUTF8(self->m_Method->getClass()->getCanonicalName());
+	JPPyObject cname = JPPyString::fromClassNameUTF8(self->m_Method->getClass()->getCanonicalName());
 	JPPyObject mname = JPPyString::fromNameUTF8(self->m_Method->getName());
 	return PyUnicode_FromFormat("%U.%U", cname.get(), mname.get());
 	JP_PY_CATCH(nullptr); // GCOVR_EXCL_LINE

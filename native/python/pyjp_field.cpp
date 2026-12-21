@@ -67,8 +67,8 @@ static void checkInstance(JPJavaFrame &frame, JPField *field, PyObject *obj)
 	if (inst != nullptr && !frame.IsInstanceOf(inst, field->getClass()->getJavaClass()))
 	{
 		JPPyObject fname = JPPyString::fromNameUTF8(field->getName());
-		JPPyObject fcls = JPPyString::fromNameUTF8(field->getClass()->getCanonicalName());
-		JPPyObject ocls = JPPyString::fromNameUTF8(oc->getCanonicalName());
+		JPPyObject fcls = JPPyString::fromClassNameUTF8(field->getClass()->getCanonicalName());
+		JPPyObject ocls = JPPyString::fromClassNameUTF8(oc->getCanonicalName());
 		PyErr_Format(PyExc_TypeError, "Field '%U' requires an instance of '%U', not '%U'",
 				fname.get(), fcls.get(), ocls.get());
 		JP_RAISE_PYTHON();
@@ -136,7 +136,7 @@ static PyObject *PyJPField_repr(PyJPField *self)
 	JP_PY_TRY("PyJPField_repr");
 	JPJavaFrame frame = JPJavaFrame::outer();
 	JPPyObject fname = JPPyString::fromNameUTF8(self->m_Field->getName());
-	JPPyObject fcls = JPPyString::fromNameUTF8(self->m_Field->getClass()->getCanonicalName());
+	JPPyObject fcls = JPPyString::fromClassNameUTF8(self->m_Field->getClass()->getCanonicalName());
 	return PyUnicode_FromFormat("<java field '%U' of '%U'>", fname.get(), fcls.get());
 	JP_PY_CATCH(nullptr);
 }
