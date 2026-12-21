@@ -163,6 +163,9 @@ class CursorMissingParamsTestCase(common.JPypeTestCase):
         elif markers == "unsupported":
             # A driver that does not implement the lookup.
             meta.side_effect = jpype.JClass("java.lang.UnsupportedOperationException")()
+        elif markers == "null":
+            # A driver that returns null rather than raising.
+            meta.return_value = None
         else:
             meta.return_value.getParameterCount.return_value = markers
         cx._jcx.prepareStatement.return_value = stmt
@@ -184,12 +187,25 @@ class CursorMissingParamsTestCase(common.JPypeTestCase):
     def test_execute_question_mark_without_markers(self):
         # A "?" that is not a marker, such as in a literal, costs one lookup.
         # A strict driver raising from the lookup means no markers.
-        for markers in (0, None, "unsupported"):
+        for markers in (0, None, "unsupported", "null"):
             cur, stmt = self._cursor(markers)
             stmt.execute.return_value = False
             cur.execute("insert into t values ('?')", ())
             stmt.getParameterMetaData.assert_called_once()
             stmt.execute.assert_called_once()
+
+    def test_null_metadata_runs_statement(self):
+        # Null metadata means the driver reports nothing, so the statement
+        # runs as it would for any parameterless statement.
+        cur, stmt = self._cursor("null")
+        stmt.execute.return_value = False
+        cur.execute("insert into t values ('?')", ())
+        stmt.getParameterMetaData.assert_called_once()
+        stmt.execute.assert_called_once()
+        cur, stmt = self._cursor("null")
+        cur.executemany("insert into t values ('?')", [(), ()])
+        stmt.getParameterMetaData.assert_called_once()
+        self.assertEqual(stmt.addBatch.call_count, 2)
 
     def test_executemany_with_markers(self):
         cur, stmt = self._cursor(1)
