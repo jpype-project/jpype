@@ -394,3 +394,56 @@ class ShutdownTest(unittest.TestCase):
         with self.assertRaises(jpype.JVMNotRunning):
             hash(type(self).jobj)
 
+
+class ShutdownKeywordTest(unittest.TestCase):
+    """Objects can outlive shutdownJVM(), which frees the Java classes.
+    Rejecting keyword arguments must not read a freed class to build its
+    message."""
+
+    script = (
+        "import jpype\n"
+        "from jpype.types import *\n"
+        "jpype.startJVM(convertStrings=False)\n"
+        "String = jpype.JClass('java.lang.String')\n"
+        "text = String('x')\n"
+        "cases = {\n"
+        "  'static': (String.valueOf, (1,)),\n"
+        "  'bound': (text.length, ()),\n"
+        "  'unbound': (String.substring, (text, 1)),\n"
+        "  'constructor': (String, ('a',)),\n"
+        "  'object': (jpype.JClass('java.lang.Object'), ()),\n"
+        "  'exception': (jpype.JClass('java.lang.RuntimeException'), ('m',)),\n"
+        "  'int': (JInt, (1,)),\n"
+        "  'double': (JDouble, (1.0,)),\n"
+        "  'boxed': (jpype.JClass('java.lang.Integer'), (1,)),\n"
+        "  'char': (JChar, ('a',)),\n"
+        "  'boolean': (JBoolean, (True,)),\n"
+        "  'array': (JArray(JInt), ([1],)),\n"
+        "}\n"
+        "jpype.shutdownJVM()\n"
+        "for name, (factory, args) in cases.items():\n"
+        "    try:\n"
+        "        factory(*args, bogus=1)\n"
+        "        print(name, 'NoError', '')\n"
+        "    except Exception as ex:\n"
+        "        print(name, type(ex).__name__, ascii(str(ex)))\n"
+    )
+
+    def testKeywordsAfterShutdown(self):
+        result = subprocess.run([sys.executable, "-c", self.script],
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                timeout=120)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        lines = result.stdout.decode("ascii").splitlines()
+        self.assertEqual(len(lines), 12)
+        for line in lines:
+            name, kind, text = line.split(" ", 2)
+            with self.subTest(name=name):
+                # Methods must fail as they do without keywords.  The others
+                # may reject the keyword from the Python type's own name.
+                if name in ("static", "bound", "unbound"):
+                    self.assertEqual((kind, text), ("JVMNotRunning", "'Java Virtual Machine is not running'"), line)
+                else:
+                    self.assertIn(kind, ("JVMNotRunning", "TypeError"), line)
+                    if kind == "TypeError":
+                        self.assertRegex(text, r"^'[\w.\[\]]+\(\) takes no keyword arguments'$", line)
