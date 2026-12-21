@@ -412,14 +412,12 @@ PyObject* PyJPClass_FromSpecWithBases(PyType_Spec *spec, PyObject *bases, Py_ssi
 			case Py_tp_getset:
 				type->tp_getset = (PyGetSetDef*) slot->pfunc;
 				break;
-#if PY_VERSION_HEX >= 0x03090000
 			case Py_bf_getbuffer:
 				type->tp_as_buffer->bf_getbuffer = (getbufferproc) slot->pfunc;
 				break;
 			case Py_bf_releasebuffer:
 				type->tp_as_buffer->bf_releasebuffer = (releasebufferproc) slot->pfunc;
 				break;
-#endif
 				// GCOVR_EXCL_START
 			default:
 				PyErr_Format(PyExc_TypeError, "slot %d not implemented", slot->slot);
@@ -663,18 +661,6 @@ int PyJPClass_init(PyObject *self, PyObject *args, PyObject *kwargs)
 		return -1;
 	}
 	// GCOVR_EXCL_STOP
-
-#if PY_VERSION_HEX < 0x03090000
-	// This was required at one point but I don't know what version it applied to.
-	// PyJPException_Type is null while it is itself under construction (see
-	// PyJPObject_initType), which this type-init path runs through too -- guard
-	// against that self-referential bootstrap case rather than dereferencing null.
-	if (PyJPException_Type != nullptr &&
-			PyObject_IsSubclass((PyObject*) type, (PyObject*) PyJPException_Type))
-	{
-		type->tp_new = PyJPException_Type->tp_new;
-	}
-#endif
 
 	if (concreteCall)
 	{

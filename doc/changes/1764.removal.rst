@@ -1,0 +1,2 @@
+Python 3.8, 3.9 and 3.10 are no longer supported because they have reached end of life.
+JPype now requires Python 3.11 or later.

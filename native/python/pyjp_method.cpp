@@ -50,22 +50,15 @@ struct PyJPMethod
 #else
 #define PYJP_FUNC_EXTRA_3_12(X)
 #endif
-#if PY_VERSION_HEX >= 0x030A0000
-#define PYJP_FUNC_EXTRA_3_10(X) X(func_builtins)
-#else
-#define PYJP_FUNC_EXTRA_3_10(X)
-#endif
 #define PYJP_FUNC_FIELDS(X) \
 	X(func_code) X(func_globals) X(func_defaults) X(func_kwdefaults) \
 	X(func_closure) X(func_doc) X(func_name) X(func_dict) X(func_module) \
 	X(func_annotations) X(func_qualname) \
-	PYJP_FUNC_EXTRA_3_10(X) PYJP_FUNC_EXTRA_3_12(X) PYJP_FUNC_EXTRA_3_14(X)
+	X(func_builtins) PYJP_FUNC_EXTRA_3_12(X) PYJP_FUNC_EXTRA_3_14(X)
 
 static int PyJPMethod_traverse(PyJPMethod *self, visitproc visit, void *arg)
 {
-#if PY_VERSION_HEX >= 0x03090000
 	Py_VISIT(Py_TYPE(self));
-#endif
 #define PYJP_VISIT_FUNC(f) Py_VISIT(self->func.f);
 	PYJP_FUNC_FIELDS(PYJP_VISIT_FUNC)
 #undef PYJP_VISIT_FUNC

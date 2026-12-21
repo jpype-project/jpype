@@ -142,8 +142,8 @@ for req in reqs:
         print(f"::warning::Could not install {req}; its tests will skip", flush=True)
 
 importlib.invalidate_caches()
-# -p no:faulthandler: as in [tool.pytest] in pyproject.toml, which the pytest
-# 8 of cp38/cp39 doesn't read (the plugin's handler breaks JVM shutdown).
+# -p no:faulthandler: as in [tool.pytest] in pyproject.toml (the plugin's
+# handler breaks JVM shutdown).
 args = [sys.executable, "-m", "pytest", project / "test" / "jpypetest",
         "--checkjni", "-p", "no:cacheprovider", "-p", "no:faulthandler"]
 tests = project / "test" / "jpypetest"

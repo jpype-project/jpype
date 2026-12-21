@@ -15,7 +15,7 @@
 #   See NOTICE file for details.
 #
 # *****************************************************************************
-from __future__ import annotations # for py38
+from __future__ import annotations
 
 import os as _os
 from pathlib import Path

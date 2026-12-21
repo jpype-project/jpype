@@ -53,7 +53,7 @@ Prerequisites
 -------------
 Before using JPype, ensure the following:
 
-1. **Python**: JPype requires Python 3.8 or later. Check your Python version by
+1. **Python**: JPype requires Python 3.11 or later. Check your Python version by
    running::
 
        python --version
@@ -6879,17 +6879,15 @@ Unsupported Python versions
 ---------------------------
 
 
-.. _miscellaneous_topics_python_38_and_earlier:
+.. _miscellaneous_topics_python_310_and_earlier:
 
-Python 3.8 and earlier
-~~~~~~~~~~~~~~~~~~~~~~
+Python 3.10 and earlier
+~~~~~~~~~~~~~~~~~~~~~~~
 
-The oldest version of Python that we currently support is Python 3.5.  Before
-Python 3.5 there were a number of structural difficulties in the object model
-and the buffering API.  In principle, those features could be excised from
-JPype to extend support to older Python 3 series version, but that is unlikely
-to happen without a significant effort.  Recent changes in memory models
-require Python 3.8 or later.
+The oldest version of Python that we currently support is Python 3.11.  Earlier
+Python 3 series versions had structural differences in the object model and
+the buffering API, and Python 3.8, 3.9 and 3.10 have reached end of life.
+Use an older JPype release if you need one of them.
 
 
 .. _miscellaneous_topics_python_2:

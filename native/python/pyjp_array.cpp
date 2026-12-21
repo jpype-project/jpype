@@ -494,19 +494,10 @@ static PyType_Slot arraySlots[] = {
 	{ Py_sq_length,   (void*) &PyJPArray_len},
 	{ Py_tp_getset,   (void*) &arrayGetSets},
 	{ Py_mp_ass_subscript, (void*) &PyJPArray_assignSubscript},
-#if PY_VERSION_HEX >= 0x03090000
 	{ Py_bf_getbuffer, (void*) &PyJPArray_getBuffer},
 	{ Py_bf_releasebuffer, (void*) &PyJPArray_releaseBuffer},
-#endif
 	{0}
 };
-
-#if PY_VERSION_HEX < 0x03090000
-static PyBufferProcs arrayBuffer = {
-	(getbufferproc) & PyJPArray_getBuffer,
-	(releasebufferproc) & PyJPArray_releaseBuffer
-};
-#endif
 
 PyTypeObject *PyJPArray_Type = nullptr;
 static PyType_Spec arraySpec = {
@@ -517,18 +508,9 @@ static PyType_Spec arraySpec = {
 	arraySlots
 };
 
-#if PY_VERSION_HEX < 0x03090000
-static PyBufferProcs arrayPrimBuffer = {
-	(getbufferproc) & PyJPArrayPrimitive_getBuffer,
-	(releasebufferproc) & PyJPArray_releaseBuffer
-};
-#endif
-
 static PyType_Slot arrayPrimSlots[] = {
-#if PY_VERSION_HEX >= 0x03090000
 	{ Py_bf_getbuffer, (void*) &PyJPArrayPrimitive_getBuffer},
 	{ Py_bf_releasebuffer, (void*) &PyJPArray_releaseBuffer},
-#endif
 	{0}
 };
 
@@ -555,9 +537,6 @@ void PyJPArray_initType(PyObject * module)
 	JPPyObject tuple = JPPyTuple_Pack(PyJPObject_Type);
 	PyJPArray_Type = (PyTypeObject*) PyJPClass_FromSpecWithBases(&arraySpec, tuple.get(), offset);
 	JP_PY_CHECK();
-#if PY_VERSION_HEX < 0x03090000
-	PyJPArray_Type->tp_as_buffer = &arrayBuffer;
-#endif
 	PyModule_AddObject(module, "_JArray", (PyObject*) PyJPArray_Type);
 	JP_PY_CHECK();
 
@@ -567,9 +546,6 @@ void PyJPArray_initType(PyObject * module)
 	tuple = JPPyTuple_Pack(PyJPArray_Type);
 	PyJPArrayPrimitive_Type = (PyTypeObject*)
 			PyJPClass_FromSpecWithBases(&arrayPrimSpec, tuple.get(), offset);
-#if PY_VERSION_HEX < 0x03090000
-	PyJPArrayPrimitive_Type->tp_as_buffer = &arrayPrimBuffer;
-#endif
 	JP_PY_CHECK();
 	PyModule_AddObject(module, "_JArrayPrimitive",
 			(PyObject*) PyJPArrayPrimitive_Type);
