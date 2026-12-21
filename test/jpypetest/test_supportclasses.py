@@ -34,9 +34,13 @@ class ByteBufferInputStreamTestCase(common.JPypeTestCase):
         """read(byte[], int, int) on a thread, so a read that never
         returns fails the test instead of hanging the suite."""
         result = []
+        error = []
 
         def run():
-            result.append(self.stream.read(buf, offset, length))
+            try:
+                result.append(self.stream.read(buf, offset, length))
+            except BaseException as ex:
+                error.append(ex)
         thread = threading.Thread(target=run, daemon=True)
         thread.start()
         thread.join(timeout)
@@ -45,6 +49,8 @@ class ByteBufferInputStreamTestCase(common.JPypeTestCase):
             self.stream.close()
             thread.join(timeout)
             self.fail("read(byte[], int, int) did not return")
+        if error:
+            raise error[0]
         return result[0]
 
     def testReadEmpty(self):
@@ -72,6 +78,13 @@ class ByteBufferInputStreamTestCase(common.JPypeTestCase):
         self.assertEqual(self.stream.read(buf), 1)
         self.assertEqual(buf[0], 5)
         self.assertEqual(self.stream.read(buf), -1)
+
+    def testReadArrayRaisesTheRealException(self):
+        # A read that raises reports that exception, not an IndexError
+        # from the missing result.
+        with self.assertRaisesRegex(jpype.JClass("java.lang.NullPointerException"),
+                                    "Buffer cannot be null"):
+            self.readArray(None, 0, 1)
 
     def testReadArrayArguments(self):
         buf = JArray(JByte)(4)
