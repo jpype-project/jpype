@@ -420,7 +420,6 @@ class JClassDeallocTestCase(common.JPypeTestCase):
         self.assertLess(abs(sys.getrefcount(meta) - m0), 20)
 
 
-
 class ModuleStringTestCase(common.JPypeTestCase):
     """The ``__module__`` string stored in a native type's dict is owned by
     that dict alone."""
