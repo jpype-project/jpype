@@ -799,6 +799,40 @@ class DispatchCacheStaleTestCase(common.JPypeTestCase):
         sb.append(Foo())
         self.assertEqual(sb.toString(), 'OS')
 
+    @common.requireInstrumentation
+    def testExclusionAddedAfterUse(self):
+        # An exclusion added later is seen by the next call, even when it
+        # does not concern the overload that was cached.  The fault fires
+        # if that call is served from the cache instead of being resolved.
+        from jpype import JConversion
+
+        class Foo:
+            pass
+
+        class Other:
+            pass
+
+        @JConversion('java.lang.Object', instanceof=Foo)
+        def _o(jcls, obj):
+            return JString('O')
+
+        @JConversion('java.lang.String', instanceof=Foo)
+        def _s(jcls, obj):
+            return JString('S')
+        sb = JClass('java.lang.StringBuilder')()
+        sb.append(Foo())
+        JConversion('java.lang.String', excludes=Other)
+        _jpype.fault("JPMethodDispatch::findOverload::resolve")
+        try:
+            with self.assertRaises(SystemError):
+                sb.append(Foo())
+        finally:
+            _jpype.fault(None)
+        # An exclusion of the argument's own type changes the result.
+        JConversion('java.lang.String', excludes=Foo)
+        sb.append(Foo())
+        self.assertEqual(sb.toString(), 'SO')
+
     def testTypeGainsIndex(self):
         # A class changed after a call resolves as a fresh class would.
         # The two calls with A are back to back: the cache holds only the
