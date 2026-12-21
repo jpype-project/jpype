@@ -143,4 +143,59 @@ public class Overrides
   public static class ILateSub extends ILateImpl
   {
   }
+
+  // Targets for the tests that register several customizers late and count
+  // how often a customizer's __jclass_init__ hook runs.  Each family is used
+  // by one test only, so the registrations of one test never reach another.
+  public interface ILateStack
+  {
+    int remove(Object o);
+  }
+
+  public static class ILateStackImpl implements ILateStack
+  {
+    public int remove(Object o)
+    {
+      return 1;
+    }
+  }
+
+  public static class ILateStackSub extends ILateStackImpl
+  {
+  }
+
+  public interface IHookCount
+  {
+    int remove(Object o);
+  }
+
+  public static class IHookCountImpl implements IHookCount
+  {
+    public int remove(Object o)
+    {
+      return 1;
+    }
+  }
+
+  public static class IHookCountSub extends IHookCountImpl
+  {
+  }
+
+  // Loaded by a hook that runs while the existing classes are customized.
+  public interface IHookLoad
+  {
+    int remove(Object o);
+  }
+
+  public static class IHookLoadImpl implements IHookLoad
+  {
+    public int remove(Object o)
+    {
+      return 1;
+    }
+  }
+
+  public static class IHookLoadSub extends IHookLoadImpl
+  {
+  }
 }
