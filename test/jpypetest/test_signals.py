@@ -435,3 +435,21 @@ class FinalReturnInterruptTest(unittest.TestCase):
         value, pending = self.interruptAfter(lambda: ja[1])
         self.assertEqual(value, "b")
         self.assertTrue(pending)
+
+    def testPrimitiveArrayItemSkipsLookup(self):
+        ja = jpype.JArray(jpype.JInt)([1, 2])
+        value, pending = self.interruptAfter(lambda: ja[1])
+        self.assertEqual(value, 2)
+        self.assertTrue(pending)
+
+    def testNonFinalArrayItemReportsInterrupt(self):
+        # A component type that is not final still asks Java for the class of
+        # each item, so the interrupt is reported and the flag cleared.
+        InterruptedException = jpype.JClass("java.lang.InterruptedException")
+        Integer = jpype.JClass("java.lang.Integer")
+        for comp, items in ((jpype.JObject, ["a", "b"]),
+                            (jpype.JClass("java.lang.Number"),
+                             [Integer(1), Integer(2)])):
+            ja = jpype.JArray(comp)(items)
+            with self.assertRaises(InterruptedException):
+                self.interruptAfter(lambda: ja[1])

@@ -5,8 +5,10 @@ of the main thread was noticed, so a call returning such a value no longer
 raises ``java.lang.InterruptedException`` for an interrupt that arrived during
 it (as is already the case for calls returning primitives or ``void``). An
 interrupt flag left set by Java code is reported by the next call that still
-asks for the class. Reading an array item never clears the interrupt flag, so
-after an interrupt the flag stays set until the next method or field call.
-The change matters only when JPype installed its signal handlers
-(``interrupt=False``); with ``interrupt=False``, Ctrl-C still raises
-``KeyboardInterrupt``.
+asks for the class. Reading an item of an array of a final class, or of a
+primitive array, does not clear the interrupt flag, so after an interrupt the
+flag stays set until the next method or field call. An array whose component
+type is not final (``Object[]``, ``Number[]``) still asks Java for the class of
+each item, and clears the flag by raising ``java.lang.InterruptedException``.
+The change matters only with ``interrupt=False``, which installs JPype's signal
+handlers; there Ctrl-C raises ``KeyboardInterrupt``, which is unchanged.
