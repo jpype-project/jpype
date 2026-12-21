@@ -104,8 +104,8 @@ class SurrogateNamesTestCase(common.JPypeTestCase):
         # Same length in modified UTF-8, so the class file stays valid.
         cls = tmp / (name + ".class")
         data = cls.read_bytes()
-        self.assertIn("中".encode(), data)
-        cls.write_bytes(data.replace("中".encode(), b"\xed\xa0\xbd"))
+        self.assertIn("\u4e2d".encode(), data)
+        cls.write_bytes(data.replace("\u4e2d".encode(), b"\xed\xa0\xbd"))
         url = JClass("java.io.File")(str(tmp)).toURI().toURL()
         loader = JClass("java.net.URLClassLoader")(JArray(JClass("java.net.URL"))([url]))
         return JClass(name, loader=loader)
@@ -113,7 +113,7 @@ class SurrogateNamesTestCase(common.JPypeTestCase):
     def testClassWithSurrogateMethodName(self):
         C = self.surrogateClass("SurrogateName", (
             "public class SurrogateName {\n"
-            "  public static int m中() { return 7; }\n"
+            "  public static int m\\u4e2d() { return 7; }\n"
             "  public static int other() { return 3; }\n"
             "}\n"))
         # One bad member does not hide the rest of the class.
@@ -123,7 +123,7 @@ class SurrogateNamesTestCase(common.JPypeTestCase):
     def testSurrogateMethodOverloadError(self):
         C = self.surrogateClass("SurrogateArgs", (
             "public class SurrogateArgs {\n"
-            "  public static int m中(int x) { return x; }\n"
+            "  public static int m\\u4e2d(int x) { return x; }\n"
             "}\n"))
         # The message names the method, so it carries the surrogate; it must
         # still be the TypeError a bad call gets, not a decoding error.
@@ -134,7 +134,7 @@ class SurrogateNamesTestCase(common.JPypeTestCase):
     def testSetAttributeWithSurrogateName(self):
         C = self.surrogateClass("SurrogateSet", (
             "public class SurrogateSet {\n"
-            "  public static int m中() { return 1; }\n"
+            "  public static int m\\u4e2d() { return 1; }\n"
             "}\n"))
         # A name that is not a field used to crash formatting the error.
         with self.assertRaises(AttributeError):
@@ -143,7 +143,7 @@ class SurrogateNamesTestCase(common.JPypeTestCase):
     def testProxyImplementsSurrogateMethodName(self):
         I = self.surrogateClass("SurrogateIface", (
             "public interface SurrogateIface {\n"
-            "  int m中();\n"
+            "  int m\\u4e2d();\n"
             "}\n"))
         proxy = jpype.JProxy(I, dict={"m\ud83d": lambda: 5})
         method = I.class_.getMethods()[0]
@@ -152,7 +152,7 @@ class SurrogateNamesTestCase(common.JPypeTestCase):
     def methodWithSurrogateName(self):
         C = self.surrogateClass("SurrogateSpell", (
             "public class SurrogateSpell {\n"
-            "  public static int m中(int x) { return x; }\n"
+            "  public static int m\\u4e2d(int x) { return x; }\n"
             "}\n"))
         return C, getattr(C, "m\ud83d")
 
@@ -184,8 +184,8 @@ class SurrogateNamesTestCase(common.JPypeTestCase):
     def fieldClass(self):
         return self.surrogateClass("SurrogateField", (
             "public class SurrogateField {\n"
-            "  public static int f中 = 11;\n"
-            "  public int g中 = 5;\n"
+            "  public static int f\\u4e2d = 11;\n"
+            "  public int g\\u4e2d = 5;\n"
             "}\n"))
 
     def testFieldRepr(self):
@@ -211,8 +211,8 @@ class SurrogateNamesTestCase(common.JPypeTestCase):
     def classWithSurrogateName(self):
         """ Define class K followed by a CJK character, with that character
         replaced by an unpaired surrogate, and return its wrapper. """
-        tmp = self.compile("K中", (
-            "public class K中 {\n"
+        tmp = self.compile("K\u4e2d", (
+            "public class K\\u4e2d {\n"
             "  public static int one() { return 1; }\n"
             "}\n"))
         loaderSrc = self.compile("DefLoader", (
@@ -221,9 +221,9 @@ class SurrogateNamesTestCase(common.JPypeTestCase):
             "    return defineClass(null, b, 0, b.length);\n"
             "  }\n"
             "}\n"))
-        data = (tmp / "K中.class").read_bytes()
-        self.assertIn("中".encode(), data)
-        data = data.replace("中".encode(), b"\xed\xa0\xbd")
+        data = (tmp / "K\u4e2d.class").read_bytes()
+        self.assertIn("\u4e2d".encode(), data)
+        data = data.replace("\u4e2d".encode(), b"\xed\xa0\xbd")
         url = JClass("java.io.File")(str(loaderSrc)).toURI().toURL()
         loader = JClass("java.net.URLClassLoader")(JArray(JClass("java.net.URL"))([url]))
         defLoader = JClass("DefLoader", loader=loader)()
