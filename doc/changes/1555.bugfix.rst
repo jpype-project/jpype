@@ -19,6 +19,7 @@ resolved, is now raised when the member is first used rather than when the
 wrapper is made.
 
 A class whose static initializer calls back into Python from another thread
-no longer hangs the first static call, the first static field read or the
-first instance call: the GIL is now released while the Java side resolves the
-member ID.
+no longer hangs the first call of a static method or the first read of a
+static field: the GIL is now released while the Java side resolves the
+member ID.  The constructor resolves its ID before it releases the GIL, so
+the two release scopes do not nest.
