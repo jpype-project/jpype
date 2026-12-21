@@ -578,6 +578,20 @@ class ArrayTestCase(common.JPypeTestCase):
         self.assertEqual(type(JArray.of(array.array("f", [1.5]), JObject)[0]).__name__,
                          "java.lang.Double")
 
+    @common.requireNumpy
+    def testArrayOfMemoryviewBoxesPythonValues(self):
+        # A memoryview is read through its buffer, so its items are Python
+        # values even when it views a numpy int32 array, which itself keeps
+        # the width of its dtype.
+        import array
+        import numpy as np
+        self.assertEqual(type(JArray.of(np.array([1], dtype=np.int32), JObject)[0]).__name__,
+                         "java.lang.Integer")
+        self.assertEqual(type(JArray.of(memoryview(np.array([1], dtype=np.int32)), JObject)[0]).__name__,
+                         "java.lang.Long")
+        self.assertEqual(type(JArray.of(memoryview(array.array("d", [1.5])), JObject)[0]).__name__,
+                         "java.lang.Double")
+
     def testArrayOfScalarBufferObjectType(self):
         src = memoryview(b"\x05").cast("B", ())
         with self.assertRaisesRegex(TypeError, "0-dimensional"):
