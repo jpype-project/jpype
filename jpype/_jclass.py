@@ -53,6 +53,18 @@ class JClassMeta(type):
         return type(other) == _jpype._JClass
 
 
+def _lookupUninitialized(name):
+    """Find a class by name without initializing it.
+
+    Returns the ``java.lang.Class``, or the name unchanged if there is no such
+    class or the JVM is not running, so that the lookup that follows reports it.
+    """
+    if not _jpype.isStarted():
+        return name
+    found = _jpype.JPypeContext.getTypeManager().lookupByName(name, False)
+    return name if found is None else found
+
+
 class JClass(_jpype._JClass, metaclass=JClassMeta):
     """Meta class for all Java class instances.
 
@@ -82,15 +94,13 @@ class JClass(_jpype._JClass, metaclass=JClassMeta):
             if loader:
                 jc = _jpype._java_lang_Class.forName(jc, initialize, loader)
             elif not initialize:
-                # Without a loader the name lookup always initializes the
-                # class, so resolve it here with initialization off.  If it
-                # cannot be found this way (inner classes written with dots,
-                # primitives, arrays), the normal lookup below applies.
-                try:
-                    jc = _jpype._java_lang_Class.forName(
-                        jc, False, _jpype.JPypeClassLoader)
-                except _jpype._getClass("java.lang.ClassNotFoundException"):
-                    pass
+                # Without a loader the name lookup below always
+                # initializes the class, so look the name up here with
+                # initialization off.  This handles the names that
+                # Class.forName does not (inner classes written with dots,
+                # JNI style names, arrays and primitives).  If the name is
+                # not found, the lookup below reports it.
+                jc = _lookupUninitialized(jc)
 
         # Handle generics
         if isinstance(jc, str) and jc.endswith(">"):

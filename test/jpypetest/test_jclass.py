@@ -360,7 +360,11 @@ class JClassInitializeTestCase(common.JPypeTestCase):
             "  public int ifield = 4;\n"
             "  static { System.setProperty(\"initprobe.%s\", \"ran\"); }\n"
             "  public static int method() { return 5; }\n"
-            "}\n" % (name, name))
+            "  public static class Inner {\n"
+            "    public static int ifield = 7;\n"
+            "    static { System.setProperty(\"initprobe.%sInner\", \"ran\"); }\n"
+            "  }\n"
+            "}\n" % (name, name, name))
         out = pathlib.Path(d) / "classes"
         out.mkdir()
         rc = compiler.run(None, None, None, jpype.JArray(jpype.JString)(
@@ -369,9 +373,9 @@ class JClassInitializeTestCase(common.JPypeTestCase):
         jpype.addClassPath(out.absolute())
         return "initprobe." + name
 
-    def _ran(self, name):
-        return jpype.JClass("java.lang.System").getProperty(
-            "initprobe." + name.split(".")[-1]) is not None
+    def _ran(self, name, inner=False):
+        key = "initprobe." + name.split(".")[-1] + ("Inner" if inner else "")
+        return jpype.JClass("java.lang.System").getProperty(key) is not None
 
     def testDefaultInitializes(self):
         name = self._compile("InitDefault")
@@ -407,6 +411,38 @@ class JClassInitializeTestCase(common.JPypeTestCase):
     def testNotFound(self):
         with self.assertRaises(TypeError):
             jpype.JClass("initprobe.DoesNotExist", initialize=False)
+
+    def testInnerClassDotted(self):
+        # Inner classes written with dots are not found by Class.forName.
+        name = self._compile("InitInner")
+        cls = jpype.JClass(name + ".Inner", initialize=False)
+        self.assertFalse(self._ran(name))
+        self.assertFalse(self._ran(name, inner=True))
+        self.assertEqual(cls.ifield, 7)
+        self.assertTrue(self._ran(name, inner=True))
+
+    def testJniStyleName(self):
+        name = self._compile("InitSlash")
+        cls = jpype.JClass(name.replace(".", "/"), initialize=False)
+        self.assertFalse(self._ran(name))
+        self.assertEqual(cls.method(), 5)
+        self.assertTrue(self._ran(name))
+
+    def testArrayName(self):
+        name = self._compile("InitArray")
+        cls = jpype.JClass(name + "[]", initialize=False)
+        self.assertFalse(self._ran(name))
+        self.assertEqual(cls.class_.getComponentType().getName(), name)
+        self.assertFalse(self._ran(name))
+
+    def testPrimitiveName(self):
+        self.assertEqual(jpype.JClass("int", initialize=False), jpype.JInt)
+
+    def testNameStillInitializesByDefault(self):
+        # The names above initialize the class when it is not asked not to.
+        name = self._compile("InitDotted")
+        jpype.JClass(name + ".Inner")
+        self.assertTrue(self._ran(name, inner=True))
 
 
 class JClassGenericWrapperTestCase(common.JPypeTestCase):
