@@ -31,6 +31,8 @@ class InterfaceCallTestCase(common.JPypeTestCase):
         self.Overrides = JClass("jpype.interfacecall.Overrides")
         self.Derived = JClass("jpype.interfacecall.Derived")
         self.Sub = JClass("jpype.interfacecall.Sub")
+        self.AbstractBase = JClass("jpype.interfacecall.AbstractBase")
+        self.Concrete = JClass("jpype.interfacecall.Concrete")
 
     def testInterfaceAccessorRunsOverride(self):
         self.assertEqual(self.Itf.m(self.Overrides()), "Overrides.m")
@@ -54,6 +56,10 @@ class InterfaceCallTestCase(common.JPypeTestCase):
 
     def testAbstractAccessorIsVirtual(self):
         self.assertEqual(self.Itf.abs(self.Overrides()), "Overrides.abs")
+        # The interface clause already makes the call above virtual.  An
+        # abstract method of a class has no body to call non-virtually, so
+        # only the abstract clause separates this one.
+        self.assertEqual(self.AbstractBase.name(self.Concrete()), "Concrete.name")
 
     def testProxyOverridingDefault(self):
         class Impl:
