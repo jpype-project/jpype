@@ -41,7 +41,12 @@ jmethodID JPMethod::getMethodID(JPJavaFrame& frame)
 	jmethodID mid = m_MethodID.load(std::memory_order_acquire);
 	if (mid == nullptr)
 	{
-		mid = frame.FromReflectedMethod(m_Method.get());
+		// Resolving the ID may run the class initializer, which can wait
+		// for another thread that needs the GIL.
+		{
+			JPPyCallRelease call;
+			mid = frame.FromReflectedMethod(m_Method.get());
+		}
 		m_MethodID.store(mid, std::memory_order_release);
 	}
 	return mid;
@@ -363,8 +368,10 @@ JPValue JPMethod::invokeConstructor(JPJavaFrame& frame, JPMethodMatch& match, JP
 	size_t alen = m_ParameterTypes.size();
 	vector<jvalue> v(alen + 1);
 	packArgs(frame, match, v, arg);
+	// Resolve the ID first: it releases the GIL itself.
+	jmethodID mid = getMethodID(frame);
 	JPPyCallRelease call;
-	return JPValue(m_Class, frame.NewObjectA(m_Class->getJavaClass(), getMethodID(frame), &v[0]));
+	return JPValue(m_Class, frame.NewObjectA(m_Class->getJavaClass(), mid, &v[0]));
 	JP_TRACE_OUT;  // GCOVR_EXCL_LINE
 }
 

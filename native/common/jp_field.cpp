@@ -38,7 +38,12 @@ jfieldID JPField::getFieldID(JPJavaFrame& frame)
 	jfieldID fid = m_FieldID.load(std::memory_order_acquire);
 	if (fid == nullptr)
 	{
-		fid = frame.FromReflectedField(m_Field.get());
+		// Resolving the ID may run the class initializer, which can wait
+		// for another thread that needs the GIL.
+		{
+			JPPyCallRelease call;
+			fid = frame.FromReflectedField(m_Field.get());
+		}
 		m_FieldID.store(fid, std::memory_order_release);
 	}
 	return fid;

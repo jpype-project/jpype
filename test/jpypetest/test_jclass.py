@@ -19,6 +19,8 @@ import _jpype
 import jpype
 from jpype.types import *
 import common
+import subrun
+import unittest
 
 
 class JClassTestCase(common.JPypeTestCase):
@@ -455,6 +457,81 @@ class JClassInitializeTestCase(common.JPypeTestCase):
         name = self._compile("InitDotted")
         jpype.JClass(name + ".Inner")
         self.assertTrue(self._ran(name, inner=True))
+
+
+@subrun.TestCase(individual=True)
+class JClassInitializeCallbackTestCase(unittest.TestCase):
+    """ The first use of a member of an uninitialized class runs its static
+    initializer.  The initializer here waits for a second Java thread that
+    calls back into Python, so it can only finish if the GIL is released
+    while the member is resolved.  A fresh JVM for each test, because a
+    class is initialized once."""
+
+    def _probe(self):
+        jpype.startJVM(convertStrings=False)
+        # Android has no javax.tools; a JRE may have no compiler.
+        try:
+            ToolProvider = jpype.JClass("javax.tools.ToolProvider")
+        except TypeError:
+            self.skipTest("no javax.tools")
+        compiler = ToolProvider.getSystemJavaCompiler()
+        if compiler is None:
+            self.skipTest("no system Java compiler")
+        import pathlib
+        import shutil
+        import tempfile
+        d = pathlib.Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, d, True)
+        pkg = d / "initcb"
+        pkg.mkdir()
+        (pkg / "Hook.java").write_text(
+            "package initcb;\n"
+            "public class Hook { public static Runnable task; }\n")
+        (pkg / "Waits.java").write_text(
+            "package initcb;\n"
+            "public class Waits {\n"
+            "  public static int sfield = 3;\n"
+            "  public Waits() {}\n"
+            "  static {\n"
+            "    Thread t = new Thread(Hook.task);\n"
+            "    t.start();\n"
+            "    try { t.join(); } catch (InterruptedException ex) {}\n"
+            "  }\n"
+            "  public static int method() { return 5; }\n"
+            "}\n")
+        out = d / "classes"
+        out.mkdir()
+        rc = compiler.run(None, None, None, jpype.JArray(jpype.JString)(
+            [str(pkg / "Hook.java"), str(pkg / "Waits.java"),
+             "-d", str(out)]))
+        self.assertEqual(rc, 0)
+        jpype.addClassPath(out.absolute())
+
+        self.calls = []
+
+        @jpype.JImplements("java.lang.Runnable")
+        class Task:
+            @jpype.JOverride
+            def run(task):
+                self.calls.append(1)
+        self.task = Task()
+        jpype.JClass("initcb.Hook").task = self.task
+        return jpype.JClass("initcb.Waits", initialize=False)
+
+    def testStaticMethod(self):
+        cls = self._probe()
+        self.assertEqual(cls.method(), 5)
+        self.assertEqual(self.calls, [1])
+
+    def testStaticField(self):
+        cls = self._probe()
+        self.assertEqual(cls.sfield, 3)
+        self.assertEqual(self.calls, [1])
+
+    def testConstructor(self):
+        cls = self._probe()
+        cls()
+        self.assertEqual(self.calls, [1])
 
 
 class JClassGenericWrapperTestCase(common.JPypeTestCase):
