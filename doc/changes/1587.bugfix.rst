@@ -6,7 +6,8 @@ public static int field, the class ``__doc__`` lists ``f\ud83d (int): static
 field``, where ``\ud83d`` is the surrogate itself as ``ascii()`` shows it). A class whose own
 name holds an unpaired surrogate can be wrapped as well; Python cannot spell the
 surrogate in a type name, so ``__name__`` shows it as a ``\udXXXX`` escape
-(``K\ud83d``). The wrapper is found by the Java Class object, not by its name:
+(``K\ud83d``); the ``repr``, ``str`` and ``__qualname__`` of a member of such a class
+spell the class part the same way. The wrapper is found by the Java Class object, not by its name:
 class hints and the failed-class cache are keyed by the escaped ``__name__``, so
 a customizer registered under the real Java name does not match such a class.
 A stack frame with such a name is no longer dropped from the Python traceback; it
