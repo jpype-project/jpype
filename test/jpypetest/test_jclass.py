@@ -336,7 +336,7 @@ class JClassFinalTestCase(common.JPypeTestCase):
 class JClassInitializeTestCase(common.JPypeTestCase):
     """ JClass(name, initialize=False) must not run the static initializer. """
 
-    def _compile(self, name):
+    def _compile(self, name, tparams=""):
         # A fresh class per test: initialization happens once per class.
         import pathlib
         import shutil
@@ -355,7 +355,7 @@ class JClassInitializeTestCase(common.JPypeTestCase):
         src.parent.mkdir()
         src.write_text(
             "package initprobe;\n"
-            "public class %s {\n"
+            "public class %s%s {\n"
             "  public static int sfield = 3;\n"
             "  public int ifield = 4;\n"
             "  static { System.setProperty(\"initprobe.%s\", \"ran\"); }\n"
@@ -364,7 +364,7 @@ class JClassInitializeTestCase(common.JPypeTestCase):
             "    public static int ifield = 7;\n"
             "    static { System.setProperty(\"initprobe.%sInner\", \"ran\"); }\n"
             "  }\n"
-            "}\n" % (name, name, name))
+            "}\n" % (name, tparams, name, name))
         out = pathlib.Path(d) / "classes"
         out.mkdir()
         rc = compiler.run(None, None, None, jpype.JArray(jpype.JString)(
@@ -434,6 +434,18 @@ class JClassInitializeTestCase(common.JPypeTestCase):
         self.assertFalse(self._ran(name))
         self.assertEqual(cls.class_.getComponentType().getName(), name)
         self.assertFalse(self._ran(name))
+
+    def testGenericName(self):
+        name = self._compile("InitGeneric", "<T>")
+        cls = jpype.JClass(name + "<java.lang.String>", initialize=False)
+        self.assertFalse(self._ran(name))
+        self.assertEqual(cls.method(), 5)
+        self.assertTrue(self._ran(name))
+
+    def testGenericNameInitializesByDefault(self):
+        name = self._compile("InitGenericDefault", "<T>")
+        jpype.JClass(name + "<java.lang.String>")
+        self.assertTrue(self._ran(name))
 
     def testPrimitiveName(self):
         self.assertEqual(jpype.JClass("int", initialize=False), jpype.JInt)

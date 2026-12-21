@@ -106,7 +106,10 @@ class JClass(_jpype._JClass, metaclass=JClassMeta):
         if isinstance(jc, str) and jc.endswith(">"):
             i = jc.find("<")
             params = jc[i + 1:-1]
-            ret = _jpype._getClass(jc[:i])
+            name = jc[:i]
+            if not initialize:
+                name = _lookupUninitialized(name)
+            ret = _jpype._getClass(name)
             acceptParams = len(ret.class_.getTypeParameters())
             if acceptParams == 0:
                 raise TypeError(

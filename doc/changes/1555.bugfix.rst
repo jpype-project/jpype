@@ -4,7 +4,8 @@ ID eagerly, and JNI initializes the declaring class when it does; they are
 now resolved on first use.  Without a ``loader`` the name was also always
 looked up with initialization on; ``initialize=False`` is now honored
 there too, for inner classes written with dots, JNI style names
-(``pkg/Name``) and array names. #1529
+(``pkg/Name``), array names and generic names (a generic name is
+looked up without the ``loader``). #1529
 
 This also applies to a wrapper made from a ``Class`` object that is not yet
 initialized, such as ``JClass(loader.loadClass(name))``: the class is now
