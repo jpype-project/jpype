@@ -151,6 +151,60 @@ class CollectionListCase(common.JPypeTestCase):
             jlist[2:] = []
         self.assertEqual(list(jlist), [1, 2, 3, 4])
 
+    def testListSliceFromStr(self):
+        jlist = JClass("java.util.ArrayList")([1, 2, 3, 4])
+        jlist[0:2] = "ab"
+        self.assertEqual(list(jlist), ["a", "b", 3, 4])
+
+    def testListSliceFromDict(self):
+        jlist = JClass("java.util.ArrayList")([1, 2, 3, 4])
+        jlist[0:2] = {"k": 1, "j": 2}
+        self.assertEqual(list(jlist), ["k", "j", 3, 4])
+
+    def testListSliceFromNone(self):
+        jlist = JClass("java.util.ArrayList")([1, 2, 3, 4])
+        with self.assertRaises(TypeError):
+            jlist[0:2] = None
+        self.assertEqual(list(jlist), [1, 2, 3, 4])
+
+    def testListSliceFromInt(self):
+        jlist = JClass("java.util.ArrayList")([1, 2, 3, 4])
+        with self.assertRaises(TypeError):
+            jlist[0:2] = 5
+        self.assertEqual(list(jlist), [1, 2, 3, 4])
+
+    @common.requireNumpy
+    def testListSliceFromNumpy(self):
+        import numpy as np
+        jlist = JClass("java.util.ArrayList")([1, 2, 3, 4])
+        jlist[0:2] = np.array([5, 6])
+        self.assertEqual(list(jlist), [5, 6, 3, 4])
+        jlist[0:2] = np.array([5.5, 6.5])
+        self.assertEqual(list(jlist), [5.5, 6.5, 3, 4])
+
+    def testListSliceFromLinkedList(self):
+        jlist = JClass("java.util.ArrayList")([1, 2, 3, 4])
+        jlist[0:2] = JClass("java.util.LinkedList")([7, 8])
+        self.assertEqual(list(jlist), [7, 8, 3, 4])
+
+    def testListSliceUnconvertibleItem(self):
+        jlist = JClass("java.util.ArrayList")([1, 2, 3, 4])
+        with self.assertRaises(TypeError):
+            jlist[1:3] = [object(), 1]
+        self.assertEqual(list(jlist), [1, 2, 3, 4])
+
+    def testListSliceFromJavaArrayItemWidths(self):
+        # The items of a Java primitive array keep their width.
+        jlist = JClass("java.util.ArrayList")([1, 2, 3, 4])
+        jlist[0:2] = JArray(JInt)([7, 8, 9])
+        self.assertEqual(list(jlist), [7, 8, 9, 3, 4])
+        self.assertEqual(str(jlist.get(0).getClass().getName()), "java.lang.Integer")
+        jlist[0:3] = JArray(JByte)([5, 6])
+        self.assertEqual(list(jlist), [5, 6, 3, 4])
+        self.assertEqual(str(jlist.get(0).getClass().getName()), "java.lang.Byte")
+        jlist[0:2] = JArray(JLong)([5, 6])
+        self.assertEqual(str(jlist.get(0).getClass().getName()), "java.lang.Long")
+
     def testListDel(self):
         jlist = JClass("java.util.ArrayList")()
         jlist.addAll([1, 2, 3, 4])
