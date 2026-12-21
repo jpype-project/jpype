@@ -141,6 +141,42 @@ class JCharTestCase(common.JPypeTestCase):
         with self.assertRaises(JClass("java.lang.NullPointerException")):
             Runtime.getRuntime().removeShutdownHook(None)
 
+    def testShutdownHookStartedByProgram(self):
+        # A hook the program started itself cannot be started again by
+        # shutdown. The failure is reported on stderr, and the other hooks
+        # and the rest of the shutdown still run.
+        script = textwrap.dedent("""
+            import time
+            import jpype
+            from jpype import JClass
+            jpype.startJVM()
+            Thread = JClass("java.lang.Thread")
+            Runtime = JClass("java.lang.Runtime")
+            @jpype.JImplements("java.lang.Runnable")
+            class Say:
+                def __init__(self, word):
+                    self.word = word
+                @jpype.JOverride
+                def run(self):
+                    time.sleep(0.2)
+                    print(self.word, flush=True)
+            running = Thread(Say("running"))
+            other = Thread(Say("other"))
+            Runtime.getRuntime().addShutdownHook(running)
+            Runtime.getRuntime().addShutdownHook(other)
+            running.start()
+            jpype.shutdownJVM()
+            print("done", flush=True)
+            """)
+        out = subprocess.run([sys.executable, "-c", script], capture_output=True,
+                             text=True, timeout=120)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertIn("JPype shutdown hook failed to start", out.stderr)
+        self.assertIn("IllegalThreadStateException", out.stderr)
+        lines = out.stdout.splitlines()
+        self.assertIn("other", lines)
+        self.assertIn("done", lines)
+
     def testShutdownWrongThread(self):
         Thread = JClass("java.lang.Thread")
         Runnable = JClass("java.lang.Runnable")
