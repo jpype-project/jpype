@@ -61,10 +61,10 @@ def _jmethodGetDoc(method, cls, overloads):
             returns.append(returnName)
         if modifiers & 8:
             classmethods.append("    * %s %s(%s)" %
-                                (returnName, ov.getName(), params))
+                                (returnName, method.__name__, params))
         else:
             methods.append("    * %s %s(%s)" %
-                           (returnName, ov.getName(), params))
+                           (returnName, method.__name__, params))
     if classmethods:
         out.append("  Static Methods:")
         out.extend(classmethods)

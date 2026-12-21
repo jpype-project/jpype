@@ -175,3 +175,9 @@ class SurrogateNamesTestCase(common.JPypeTestCase):
         C, m = self.methodWithSurrogateName()
         self.assertEqual(m.__qualname__, "SurrogateSpell.m\ud83d")
 
+    def testMethodDoc(self):
+        C, m = self.methodWithSurrogateName()
+        doc = m.__doc__
+        self.assertIn("m\ud83d", doc)
+        self.assertNotIn("\ufffd", doc)
+
