@@ -314,8 +314,8 @@ class FieldsTestCase(common.JPypeTestCase):
 
     def testUnderscoreInstanceField(self):
         # A control: instances already set the Java field before classes did,
-        # so this passes without the change.  It pins that an instance and
-        # its class agree (testUnderscoreInstanceFieldOnClass covers the class).
+        # so this passes without the change.  An assignment through an
+        # instance sets the Java field.
         self.obj._underscore_int_field = 11
         self.assertEqual(self.obj.getUnderscoreInt(), 11)
 
