@@ -161,14 +161,17 @@ class JMethodTestCase(common.JPypeTestCase):
         self.assertNotIn("__type_params__", dir(self.obj.substring))
 
     def testMethodPydocDescribe(self):
-        # pydoc and help() describe a Java method by its type, not as a
-        # function.
+        # pydoc and help() do not describe a Java method as a function.
+        # They name its type, _JMethod, or on newer Pythons (3.14 measured)
+        # the kind of object it is, a method descriptor.
         import pydoc
-        self.assertEqual(pydoc.describe(self.obj.substring), "_JMethod")
-        self.assertEqual(pydoc.describe(self.cls.substring), "_JMethod")
-        self.assertNotEqual(pydoc.describe(self.obj.substring), "function")
-        self.assertIn("_JMethod in module _jpype",
-                      pydoc.plain(pydoc.render_doc(self.obj.substring)))
+        for m in (self.obj.substring, self.cls.substring):
+            self.assertIn(pydoc.describe(m),
+                          ("_JMethod", "method descriptor substring"))
+        text = pydoc.plain(pydoc.render_doc(self.obj.substring))
+        self.assertTrue("_JMethod in module _jpype" in text
+                        or "method descriptor substring in module _jpype" in text, text[:200])
+        self.assertNotIn("function substring", text)
 
     def testMethodNotConstructed(self):
         # Only JPype makes methods; one made from Python had no Java method
