@@ -384,7 +384,9 @@ PyObject *PyJPMethod_matchReport(PyJPMethod *self, PyObject *args)
 	PyJPModule_getContext();
 	JPPyObjectVector vargs(args);
 	string report = self->m_Method->matchReport(vargs);
-	return JPPyString::fromStringUTF8(report).keep();
+	// The report holds the parameter and return class names, spelled the way
+	// the class __name__ is, so a surrogate in one does not raise.
+	return JPPyString::fromClassNameUTF8(report).keep();
 	JP_PY_CATCH(nullptr);
 }
 

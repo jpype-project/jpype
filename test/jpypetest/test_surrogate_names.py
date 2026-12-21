@@ -376,6 +376,18 @@ class SurrogateNamesTestCase(common.JPypeTestCase):
         self.assertTrue(hasattr(C, "In\ud83d"))
         self.assertIs(getattr(C, "In\ud83d"), JClass(classes["Outer$In\\ud83d"]))
 
+    def testMatchReportOfSurrogateParameterType(self):
+        C = self.typesAround(
+            "public abstract class User {\n"
+            "  public static void take(P\u4e2d p) {}\n"
+            "  public static P\u4e2d give() { return null; }\n"
+            "}\n")
+        report = C.take.matchReport(None)
+        self.assertIn("(P\\ud83d)", report)
+        self.assertNotIn("\ufffd", report)
+        report = C.give.matchReport()
+        self.assertIn("P\\ud83d (", report)
+
 
 @subrun.TestCase
 class SurrogateNamesConvertStringsTestCase(unittest.TestCase):
