@@ -1,0 +1,3 @@
+Converting a buffer whose last axis has a suboffset, such as the ``ND_PIL``
+arrays of ``_testbuffer``, to a primitive Java array no longer reads the
+elements after the first from the wrong memory.
