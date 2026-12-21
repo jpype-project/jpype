@@ -833,6 +833,24 @@ class DispatchCacheStaleTestCase(common.JPypeTestCase):
             del Plain.__call__
         self.assertEqual(DC.take(Plain()), "take(Object)")
 
+    def testAttributeConversionAddedAfterUse(self):
+        from jpype import JConversion
+
+        class Foo:
+            tag = 1
+
+        @JConversion('java.lang.Object', instanceof=Foo)
+        def _o(jcls, obj):
+            return JString('O')
+        sb = JClass('java.lang.StringBuilder')()
+        sb.append(Foo())
+
+        @JConversion('java.lang.String', attribute='tag')
+        def _s(jcls, obj):
+            return JString('S')
+        sb.append(Foo())
+        self.assertEqual(sb.toString(), 'OS')
+
     def testDeleteMissingSpecialName(self):
         # A failed change raises its own error, even when the name cannot
         # be encoded as UTF-8.
