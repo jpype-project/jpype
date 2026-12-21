@@ -345,6 +345,14 @@ class FieldsTestCase(common.JPypeTestCase):
             base._inherited_field = old
         self.assertEqual(base.getInherited(), old)
 
+    def testFieldNotFoundMessage(self):
+        with self.assertRaisesRegex(AttributeError,
+                                    "^Field 'no_such_field' is not found$"):
+            self.cls.no_such_field = 1
+        # The name is formatted as text, not as UTF-8 bytes.
+        with self.assertRaisesRegex(AttributeError, "^Field 'caf\u00e9' is not found$"):
+            setattr(self.cls, "caf\u00e9", 1)
+
 class FieldInstanceTestCase(common.JPypeTestCase):
     # A field descriptor used directly is given any object; JNI would read
     # or write through whatever it is given.
