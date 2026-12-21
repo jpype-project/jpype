@@ -1,1 +1,1 @@
-Fixed ``dbapi2`` ``callproc()``, ``execute()`` and ``executemany()`` writing into the ``types=`` sequence given (a tuple holding ``None`` raised ``TypeError``, a fully specified tuple raised ``UnboundLocalError``, and a list came back changed).
+Fixed ``dbapi2`` ``callproc()``, ``execute()`` and ``executemany()`` writing into the ``types=`` sequence given (a tuple raised ``TypeError`` when its first entry was ``None`` and ``UnboundLocalError`` otherwise, and a list came back changed).
