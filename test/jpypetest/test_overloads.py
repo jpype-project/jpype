@@ -851,6 +851,19 @@ class DispatchCacheStaleTestCase(common.JPypeTestCase):
         sb.append(Foo())
         self.assertEqual(sb.toString(), 'OS')
 
+    def testJavaClassCustomizedCallable(self):
+        # _customize of a special method drops the cached overloads as
+        # setting the attribute does.
+        DC = JClass('jpype.overloads.DispatchCache')
+        Plain = JClass('jpype.overloads.DispatchCache$Plain')
+        self.assertEqual(DC.take(Plain()), "take(Object)")
+        Plain._customize('__call__', lambda self: 1)
+        try:
+            self.assertEqual(DC.take(Plain()), "take(Supplier)")
+        finally:
+            del Plain.__call__
+        self.assertEqual(DC.take(Plain()), "take(Object)")
+
     def testDeleteMissingSpecialName(self):
         # A failed change raises its own error, even when the name cannot
         # be encoded as UTF-8.
