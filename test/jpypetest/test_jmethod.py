@@ -149,6 +149,27 @@ class JMethodTestCase(common.JPypeTestCase):
         self.assertFalse(hasattr(self.obj.substring, "__builtins__"))
         self.assertNotIn("__builtins__", dir(self.obj.substring))
 
+    @common.unittest.skipIf(sys.version_info < (3, 12),
+                            "__type_params__ exists on functions from 3.12")
+    def testMethodNoTypeParams(self):
+        # A function has __type_params__ from 3.12; a Java method does not.
+        def f():
+            pass
+        self.assertTrue(hasattr(f, "__type_params__"))
+        self.assertFalse(hasattr(self.cls.substring, "__type_params__"))
+        self.assertFalse(hasattr(self.obj.substring, "__type_params__"))
+        self.assertNotIn("__type_params__", dir(self.obj.substring))
+
+    def testMethodPydocDescribe(self):
+        # pydoc and help() describe a Java method by its type, not as a
+        # function.
+        import pydoc
+        self.assertEqual(pydoc.describe(self.obj.substring), "_JMethod")
+        self.assertEqual(pydoc.describe(self.cls.substring), "_JMethod")
+        self.assertNotEqual(pydoc.describe(self.obj.substring), "function")
+        self.assertIn("_JMethod in module _jpype",
+                      pydoc.plain(pydoc.render_doc(self.obj.substring)))
+
     def testMethodNotConstructed(self):
         # Only JPype makes methods; one made from Python had no Java method
         # behind it.
