@@ -407,6 +407,31 @@ class KeywordArgumentTestCase(common.JPypeTestCase):
         self.assertEqual(JInt("12", base=8), 10)
         self.assertEqual(Integer("12", base=8), 10)
 
+    def testExceptionConstructor(self):
+        # The Java constructor must not run for a call that is rejected.
+        KeywordException = JClass("jpype.common.KeywordException")
+        before = KeywordException.created
+        with self.assertRaisesRegex(TypeError, "keyword"):
+            KeywordException("message", bogus=1)
+        self.assertEqual(KeywordException.created, before)
+        KeywordException("message")
+        KeywordException("message", **{})
+        self.assertEqual(KeywordException.created, before + 2)
+
+    def testExceptionCustomizerInit(self):
+        # A customizer __init__ may take keyword arguments, as for objects.
+        seen = []
+
+        @jpype.JImplementationFor("jpype.common.KeywordExceptionInit")
+        class _KeywordExceptionInit:
+            def __init__(self, message, scale=1):
+                seen.append(scale)
+
+        KeywordExceptionInit = JClass("jpype.common.KeywordExceptionInit")
+        KeywordExceptionInit("message", scale=2)
+        KeywordExceptionInit("message")
+        self.assertEqual(seen, [2, 1])
+
 
 class JMethodCodeTestCase(common.JPypeTestCase):
 
