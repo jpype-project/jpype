@@ -116,6 +116,26 @@ class CollectionListCase(common.JPypeTestCase):
             jlist[0:2] = 5
         self.assertEqual(list(jlist), [1, 2, 3])
 
+    def testListSliceLooksUpClassesOnce(self):
+        # Assigning a slice must not look classes up by name each time.
+        import _jpype
+        jlist = JClass("java.util.ArrayList")([1, 2, 3, 4])
+        jlist[0:2] = [5, 6]
+        calls = []
+        real = _jpype.JClass
+
+        def counting(*args, **kwargs):
+            calls.append(args)
+            return real(*args, **kwargs)
+        _jpype.JClass = counting
+        try:
+            for i in range(3):
+                jlist[0:2] = [i, i]
+        finally:
+            _jpype.JClass = real
+        self.assertEqual(calls, [])
+        self.assertEqual(list(jlist), [2, 2, 3, 4])
+
     def testListDel(self):
         jlist = JClass("java.util.ArrayList")()
         jlist.addAll([1, 2, 3, 4])

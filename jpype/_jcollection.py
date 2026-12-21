@@ -68,6 +68,19 @@ def _sliceAdjust(slc, size):
     return slice(start, max(start, stop))
 
 
+_slice_classes = None
+
+
+def _sliceClasses():
+    # The classes cannot be looked up when this module is imported (the JVM
+    # may not be running yet), so they are found on first use and kept.
+    global _slice_classes
+    if _slice_classes is None:
+        _slice_classes = (_jpype.JClass("java.util.ArrayList"),
+                          _jpype.JClass("java.util.Collection"))
+    return _slice_classes
+
+
 @_jcustomizer.JImplementationFor('java.util.List')
 class _JList(object):
     """ Customizer for ``java.util.List``
@@ -96,8 +109,8 @@ class _JList(object):
             # itself) and convert them before anything is removed.  A Java
             # collection is copied in Java.  The new items go in before the
             # old ones are removed, so a list that refuses them is unchanged.
-            ArrayList = _jpype.JClass("java.util.ArrayList")
-            if isinstance(v, _jpype.JClass("java.util.Collection")):
+            ArrayList, Collection = _sliceClasses()
+            if isinstance(v, Collection):
                 items = ArrayList(v)
             else:
                 items = ArrayList(list(v))
