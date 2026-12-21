@@ -611,8 +611,23 @@ class ArrayTestCase(common.JPypeTestCase):
         for fmt in ("<li", "<ii", "ii"):
             with self.subTest(fmt=fmt):
                 buf = ndarray([(1, 2), (3, 4)], shape=[2], format=fmt)
-                with self.assertRaises(TypeError):
+                with self.assertRaisesRegex(TypeError, "type code not supported"):
                     JArray.of(buf)
+
+    def testArrayOfManyFieldsDtype(self):
+        # A dtype names the Java type, not how many fields an item has; the
+        # converter reads one value per item, so a second field would be
+        # dropped silently.
+        try:
+            from _testbuffer import ndarray  # type: ignore[import-not-found]
+        except ImportError:
+            raise common.unittest.SkipTest("_testbuffer not available")
+        for fmt in ("ii", "<ii", "if", "dd"):
+            for jtype in (JInt, JDouble):
+                with self.subTest(fmt=fmt, jtype=jtype):
+                    buf = ndarray([(1, 2), (3, 4)], shape=[2], format=fmt)
+                    with self.assertRaisesRegex(TypeError, "more than one field"):
+                        JArray.of(buf, jtype)
 
     @common.requireInstrumentation
     def testArrayOfFaults(self):

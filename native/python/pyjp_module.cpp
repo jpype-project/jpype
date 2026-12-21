@@ -967,8 +967,9 @@ static PyObject *PyJPModule_convertBuffer(JPPyBuffer& buffer, PyObject *dtype, P
 	// handled by the converter; the type is the code after it.
 	if (memchr("@=<>!", format[0], 5) != nullptr)
 		format++;
-	// Only a single type code names a Java type ('<li' is two fields).
-	bool single = strlen(format) == 1;
+	// Only a single type code names a Java type ('ii' is two fields, and
+	// the converter would read the first of them from each item).
+	bool multi = strlen(format) > 1;
 	const char *code = format;
 	// Standard size for 'l' is 4 in docs, but numpy uses format 'l' for long long
 	if (itemsize == 8 && format[0] == 'l')
@@ -984,9 +985,14 @@ static PyObject *PyJPModule_convertBuffer(JPPyBuffer& buffer, PyObject *dtype, P
 			// Not a primitive type - use fallback path for element-by-element conversion
 			return PyJPModule_convertBufferFallback(source, dtype);
 		}
+		if (multi)
+		{
+			PyErr_Format(PyExc_TypeError, "'%s' has more than one field and cannot be converted to a Java array", code);
+			return nullptr;
+		}
 	} else
 	{
-		switch (single ? format[0] : 0)
+		switch (multi ? 0 : format[0])
 		{
 			case '?': cls = context->_boolean;
 			case 'c': break;
