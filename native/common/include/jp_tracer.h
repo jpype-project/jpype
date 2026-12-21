@@ -54,12 +54,18 @@ class JPypeTracer
 private:
 	string m_Name;
 	bool m_Error;
+	string m_Message;
 	JPypeTracer *m_Last;
 
 public:
 
 	explicit JPypeTracer(const char *name, void *ref = nullptr);
 	~JPypeTracer();
+
+	const char* name() const
+	{
+		return m_Name.c_str();
+	}
 
 	void gotError(const JPStackInfo& info)
 	{
@@ -69,6 +75,7 @@ public:
 			throw; // lgtm [cpp/rethrow-no-exception]
 		} catch (JPBaseError& ex)
 		{
+			m_Message = ex.what();
 			ex.from(info);
 			throw;
 		}
@@ -82,7 +89,7 @@ public:
 	static void trace2(const char *msg1, const char *msg2);
 private:
 	static void traceIn(const char *msg, void *ref);
-	static void traceOut(const char *msg, bool error);
+	static void traceOut(const char *msg, const string *error);
 } ;
 
 extern "C" int _PyJPModule_trace;
