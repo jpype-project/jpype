@@ -1,3 +1,9 @@
 Java methods, fields and arrays whose declared type is a final class, such as
 ``String`` or ``Integer``, return their values faster, as JPype no longer asks
-Java for the class of each one.
+Java for the class of each one. That lookup was also where a pending interrupt
+of the main thread was noticed, so a call returning such a value no longer
+raises ``java.lang.InterruptedException`` for an interrupt that arrived during
+it (as is already the case for calls returning primitives or ``void``). An
+interrupt flag left set by Java code is reported by the next call that still
+asks for the class. Ctrl-C with the default signal handling still raises
+``KeyboardInterrupt``.
