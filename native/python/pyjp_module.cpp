@@ -607,6 +607,11 @@ static PyObject *PyJPModule_arrayFromBuffer(PyObject *module, PyObject *args, Py
 		JPPyBuffer	buffer(source, flags);
 		if (buffer.valid())
 			return PyJPModule_convertBuffer(buffer, dtype, source);
+		// An exporter that fails without saying why is a refusal with no
+		// reason to report; only an exception that is not an Exception
+		// (an interrupt) is passed on.
+		if (!PyErr_Occurred())
+			continue;
 		if (!PyErr_ExceptionMatches(PyExc_Exception))
 			return nullptr;
 		PyObject *type, *value, *traceback;

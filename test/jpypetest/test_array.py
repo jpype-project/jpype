@@ -16,6 +16,7 @@
 #
 # *****************************************************************************
 import sys
+import sysconfig
 import _jpype
 import jpype
 from jpype.types import *
@@ -530,6 +531,39 @@ class ArrayTestCase(common.JPypeTestCase):
 
         with self.assertRaises(KeyboardInterrupt):
             JArray.of(Interrupted())
+
+    @common.unittest.skipIf(sys.implementation.name != "cpython", "needs CPython type layout")
+    @common.unittest.skipIf(hasattr(sys, "gettotalrefcount"), "a debug build asserts on this exporter")
+    @common.unittest.skipIf(bool(sysconfig.get_config_var("Py_GIL_DISABLED")),
+                            "type layout differs on free-threaded builds")
+    def testArrayOfExporterFailingWithoutError(self):
+        # An exporter that returns failure without setting an exception
+        # breaks the buffer protocol.  It is a refusal with no reason to
+        # report, and the result is the usual TypeError, not a SystemError.
+        import ctypes
+
+        class Broken:
+            pass
+
+        word = ctypes.sizeof(ctypes.c_void_p)
+        # tp_name and tp_basicsize identify the layout before it is written to.
+        tp_name = ctypes.c_char_p.from_address(id(Broken) + 3 * word).value
+        tp_basicsize = ctypes.c_ssize_t.from_address(id(Broken) + 4 * word).value
+        if tp_name != b"Broken" or tp_basicsize != Broken.__basicsize__:
+            self.skipTest("unrecognised type object layout")
+        # tp_as_buffer is the 21st field of a type object; the first field
+        # of a PyBufferProcs is bf_getbuffer.
+        as_buffer = ctypes.c_void_p.from_address(id(Broken) + 20 * word).value
+        self.assertTrue(as_buffer)
+        getbuffer = ctypes.PYFUNCTYPE(ctypes.c_int, ctypes.py_object, ctypes.c_void_p, ctypes.c_int)(
+            lambda obj, view, flags: -1)
+        ctypes.c_void_p.from_address(as_buffer).value = ctypes.cast(getbuffer, ctypes.c_void_p).value
+        with self.assertRaises(TypeError) as cm:
+            JArray.of(Broken())
+        self.assertIn("buffer protocol for 'Broken' not supported", str(cm.exception))
+        self.assertIsNone(cm.exception.__cause__)
+        with self.assertRaises(TypeError):
+            JArray.of(Broken(), JInt)
 
     @common.requireNumpy
     def testArrayOfBoolean(self):
