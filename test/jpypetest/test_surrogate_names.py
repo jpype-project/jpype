@@ -256,6 +256,91 @@ class SurrogateNamesTestCase(common.JPypeTestCase):
         self.assertNotIn("\ufffd", doc)
         self.assertIn("K\\ud83d", C.__doc__)
 
+    def surrogateTypes(self, sources):
+        """ Compile classes whose names hold the character U+4E2D, and define
+        each in one loader with that character replaced by an unpaired
+        surrogate, so classes defined later find the earlier ones by name.
+        Returns a dict from the class name, with the surrogate spelled as
+        \\ud83d, to the java.lang.Class. """
+        tmp = pathlib.Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp, True)
+        files = []
+        for name, source in sources:
+            src = tmp / (name + ".java")
+            src.write_text(source, encoding="utf-8")
+            files.append(str(src))
+        compiler = JClass("javax.tools.ToolProvider").getSystemJavaCompiler()
+        if compiler is None:
+            self.skipTest("no system Java compiler")
+        rc = compiler.run(None, None, None, JArray(JString)(
+            ["-encoding", "UTF-8", "-d", str(tmp)] + files))
+        self.assertEqual(rc, 0)
+        loaderSrc = self.compile("DefLoader", (
+            "public class DefLoader extends ClassLoader {\n"
+            "  public Class<?> define(byte[] b) {\n"
+            "    return defineClass(null, b, 0, b.length);\n"
+            "  }\n"
+            "}\n"))
+        url = JClass("java.io.File")(str(loaderSrc)).toURI().toURL()
+        loader = JClass("java.net.URLClassLoader")(JArray(JClass("java.net.URL"))([url]))
+        defLoader = JClass("DefLoader", loader=loader)()
+        classes = {}
+        for name, source in sources:
+            data = (tmp / (name + ".class")).read_bytes()
+            data = data.replace("\u4e2d".encode(), b"\xed\xa0\xbd")
+            cls = defLoader.define(JArray(JByte)(
+                [b - 256 if b > 127 else b for b in data]))
+            classes[name.replace("\u4e2d", "\\ud83d")] = cls
+        return classes
+
+    def typesAround(self, user):
+        """ Classes P and E with a surrogate in the name, and a class that
+        uses them; the user source is given P and E as written in Java. """
+        sources = [
+            ("P\u4e2d", "public interface P\u4e2d {}\n"),
+            ("E\u4e2d", "public class E\u4e2d extends Exception {}\n"),
+            ("User", user),
+        ]
+        classes = self.surrogateTypes(sources)
+        return JClass(classes["User"])
+
+    def testDocInterface(self):
+        C = self.typesAround(
+            "public abstract class User implements P\u4e2d {}\n")
+        self.assertIn("P\\ud83d", C.__doc__)
+
+    def testDocConstructorParameterAndException(self):
+        C = self.typesAround(
+            "public abstract class User {\n"
+            "  public User(P\u4e2d p) throws E\u4e2d {}\n"
+            "}\n")
+        doc = C.__doc__
+        self.assertIn("User(P\\ud83d)", doc)
+        self.assertIn("E\\ud83d: from java", doc)
+
+    def testDocMethodParameter(self):
+        C = self.typesAround(
+            "public abstract class User {\n"
+            "  public abstract void take(P\u4e2d p);\n"
+            "}\n")
+        self.assertIn("void take(P\\ud83d)", C.take.__doc__)
+
+    def testDocMethodReturnType(self):
+        C = self.typesAround(
+            "public abstract class User {\n"
+            "  public abstract P\u4e2d give();\n"
+            "}\n")
+        doc = C.give.__doc__
+        self.assertIn("P\\ud83d give()", doc)
+        self.assertIn("  Returns:\n    P\\ud83d", doc)
+
+    def testDocMethodException(self):
+        C = self.typesAround(
+            "public abstract class User {\n"
+            "  public abstract void fail() throws E\u4e2d;\n"
+            "}\n")
+        self.assertIn("E\\ud83d: from java", C.fail.__doc__)
+
 
 @subrun.TestCase
 class SurrogateNamesConvertStringsTestCase(unittest.TestCase):

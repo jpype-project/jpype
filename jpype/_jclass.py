@@ -49,6 +49,12 @@ def _javaName(name, escape=False):
     return text
 
 
+def _canonicalName(cls):
+    """Spell the canonical name of a java.lang.Class as a Python str, escaping
+    an unpaired surrogate as ``_javaName`` does for a class name."""
+    return str(_javaName(cls.getCanonicalName(), True))
+
+
 def JOverride(*args, **kwargs):
     """Annotation to denote a method as overriding a Java method.
 
@@ -250,7 +256,7 @@ def _jclassDoc(cls):
     intfs = jclass.getInterfaces()
     if intfs:
         out.append("    Interfaces:")
-        words = ", ".join([str(i.getCanonicalName()) for i in intfs])
+        words = ", ".join([_canonicalName(i) for i in intfs])
         wrapper = TextWrapper(initial_indent=' ' * 8,
                               subsequent_indent=' ' * 8)
         out.extend(wrapper.wrap(words))
@@ -265,7 +271,7 @@ def _jclassDoc(cls):
             modifiers = ctor.getModifiers()
             if not modifiers & 1:
                 continue
-            params = ", ".join([str(i.getCanonicalName())
+            params = ", ".join([_canonicalName(i)
                                 for i in ctor.getParameterTypes()])
             ctordecl.append("    * %s(%s)" % (name, params))
             exceptions.extend(ctor.getExceptionTypes())
@@ -276,7 +282,7 @@ def _jclassDoc(cls):
         if exceptions:
             out.append("  Raises:")
             for exc in set(exceptions):
-                out.append("    %s: from java" % exc.getCanonicalName())
+                out.append("    %s: from java" % _canonicalName(exc))
             out.append("")
 
     fields = jclass.getDeclaredFields()

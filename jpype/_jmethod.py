@@ -54,8 +54,8 @@ def _jmethodGetDoc(method, cls, overloads):
     for ov in overloads:
         modifiers = ov.getModifiers()
         exceptions.extend(ov.getExceptionTypes())
-        returnName = ov.getReturnType().getCanonicalName()
-        params = ", ".join([str(i.getCanonicalName())
+        returnName = _jclass._canonicalName(ov.getReturnType())
+        params = ", ".join([_jclass._canonicalName(i)
                             for i in ov.getParameterTypes()])
         if returnName != "void":
             returns.append(returnName)
@@ -78,7 +78,7 @@ def _jmethodGetDoc(method, cls, overloads):
     if exceptions:
         out.append("  Raises:")
         for exc in set(exceptions):
-            out.append("    %s: from java" % exc.getCanonicalName())
+            out.append("    %s: from java" % _jclass._canonicalName(exc))
         out.append("")
 
     if returns:
