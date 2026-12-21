@@ -5,5 +5,8 @@ of the main thread was noticed, so a call returning such a value no longer
 raises ``java.lang.InterruptedException`` for an interrupt that arrived during
 it (as is already the case for calls returning primitives or ``void``). An
 interrupt flag left set by Java code is reported by the next call that still
-asks for the class. Ctrl-C with the default signal handling still raises
+asks for the class. Reading an array item never clears the interrupt flag, so
+after an interrupt the flag stays set until the next method or field call.
+The change matters only when JPype installed its signal handlers
+(``interrupt=False``); with ``interrupt=False``, Ctrl-C still raises
 ``KeyboardInterrupt``.
