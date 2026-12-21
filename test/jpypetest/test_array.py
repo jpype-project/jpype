@@ -629,6 +629,40 @@ class ArrayTestCase(common.JPypeTestCase):
                     with self.assertRaisesRegex(TypeError, "more than one field"):
                         JArray.of(buf, jtype)
 
+    def testArrayOfNamedField(self):
+        # One type code with a field name ('i:x:') is a single field and is
+        # read as that type, with or without a dtype.  No common exporter
+        # emits it, so the format string of a memoryview is replaced in place.
+        import array
+        import ctypes
+        import sys
+        if sys.implementation.name != "cpython" or sys.version_info[:2] != (3, 12):
+            raise common.unittest.SkipTest("memoryview layout known for CPython 3.12 only")
+        a = array.array("i", [1, 2, 3])
+        mv = memoryview(a)
+        fmt = ctypes.create_string_buffer(b"i:x:")
+        # PyMemoryViewObject: head 24, mbuf, hash, flags, exports, then
+        # Py_buffer, whose format member is at offset 40.
+        slot = ctypes.c_void_p.from_address(id(mv) + 24 + 8 + 8 + 8 + 8 + 40)
+        old = slot.value
+        slot.value = ctypes.addressof(fmt)
+        try:
+            if mv.format != "i:x:":
+                raise common.unittest.SkipTest("memoryview layout differs")
+            for dtype in (None, JInt):
+                with self.subTest(dtype=dtype):
+                    ja = JArray.of(mv) if dtype is None else JArray.of(mv, dtype)
+                    self.assertIsInstance(ja, JArray(JInt))
+                    self.assertEqual(list(ja), [1, 2, 3])
+            for bad in (b"i:x:y:", b"i::", b"ii:x:"):
+                with self.subTest(fmt=bad):
+                    fmt2 = ctypes.create_string_buffer(bad)
+                    slot.value = ctypes.addressof(fmt2)
+                    with self.assertRaises(TypeError):
+                        JArray.of(mv, JInt)
+        finally:
+            slot.value = old
+
     def testArrayOfPrefixes(self):
         # Every byte order and alignment prefix is skipped; the size comes
         # from the buffer, so a native 'l' is a long where it is 8 bytes

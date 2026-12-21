@@ -968,8 +968,11 @@ static PyObject *PyJPModule_convertBuffer(JPPyBuffer& buffer, PyObject *dtype, P
 	if (memchr("@=<>!", format[0], 5) != nullptr)
 		format++;
 	// Only a single type code names a Java type ('ii' is two fields, and
-	// the converter would read the first of them from each item).
-	bool multi = strlen(format) > 1;
+	// the converter would read the first of them from each item).  One
+	// code with a field name ('i:x:') is still a single field.
+	size_t flen = strlen(format);
+	bool multi = flen > 1 && !(flen > 3 && format[1] == ':' && format[flen - 1] == ':'
+			&& memchr(format + 2, ':', flen - 3) == nullptr);
 	const char *code = format;
 	// Standard size for 'l' is 4 in docs, but numpy uses format 'l' for long long
 	if (itemsize == 8 && format[0] == 'l')
