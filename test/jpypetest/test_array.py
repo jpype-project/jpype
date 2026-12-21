@@ -532,6 +532,33 @@ class ArrayTestCase(common.JPypeTestCase):
         with self.assertRaises(KeyboardInterrupt):
             JArray.of(Interrupted())
 
+    @common.unittest.skipIf(sys.version_info < (3, 12), "__buffer__ needs Python 3.12")
+    def testArrayOfInterruptOnEachBufferRequest(self):
+        # An interrupt is not a refusal.  It must come back to the caller
+        # whichever of the three requests raises it, and not be cleared
+        # while a simpler request is tried.
+        import inspect
+        flagsOf = inspect.BufferFlags
+
+        def request(flags):
+            if flags & flagsOf.INDIRECT == flagsOf.INDIRECT:
+                return 1
+            if flags & flagsOf.STRIDES == flagsOf.STRIDES:
+                return 2
+            return 3
+
+        for probe in (1, 2, 3):
+            for exc in (KeyboardInterrupt, SystemExit):
+                class Exporter:
+                    def __buffer__(self, flags):
+                        if request(flags) < probe:
+                            raise BufferError("refused")
+                        raise exc
+
+                with self.subTest(probe=probe, exc=exc.__name__):
+                    with self.assertRaises(exc):
+                        JArray.of(Exporter())
+
     @common.unittest.skipIf(sys.implementation.name != "cpython", "needs CPython type layout")
     @common.unittest.skipIf(hasattr(sys, "gettotalrefcount"), "a debug build asserts on this exporter")
     @common.unittest.skipIf(bool(sysconfig.get_config_var("Py_GIL_DISABLED")),
