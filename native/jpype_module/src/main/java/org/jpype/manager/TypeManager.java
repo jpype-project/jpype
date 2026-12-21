@@ -117,8 +117,9 @@ public class TypeManager
    * Checks whether a synthetic class name is that of a lambda class.
    * <p>
    * Lambda classes are named Outer$$Lambda$N/0x... up to JDK 20 and
-   * Outer$$Lambda/0x... from JDK 21, so only the common "$$Lambda" is
-   * matched. On Android, D8 desugars them into Outer$$ExternalSyntheticLambdaN.
+   * Outer$$Lambda/0x... from JDK 21, so the common "$$Lambda" is matched
+   * without the suffix. On Android, D8 desugars them into
+   * Outer$$ExternalSyntheticLambdaN, which is matched as well.
    *
    * @param name is the class name, which may be null.
    * @return true if the name is that of a lambda class, false for null.
