@@ -849,7 +849,9 @@ class CursorTestCase(common.JPypeTestCase):
                     cu.execute("insert into booze(name,price) values(?,?)", empty)
             with self.assertRaises(dbapi2.ProgrammingError):
                 cu.executemany("insert into booze(name,price) values(?,?)", [()])
-            cu.execute("select count(*) from booze where name = 'Pabst Blue Robot'", ())
+            # The failed calls ran nothing: any row they inserted would be
+            # counted, including one with every column NULL.
+            cu.execute("select count(*) from booze", ())
             self.assertEqual(cu.fetchall()[0][0], 1)
 
 
