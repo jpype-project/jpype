@@ -42,6 +42,26 @@ class StartJVMCase(unittest.TestCase):
             jpype.startJVM(convertStrings=False)
             jpype.startJVM(convertStrings=False)
 
+    def testInitializeFalseBeforeStart(self):
+        with self.assertRaises(jpype.JVMNotRunning):
+            jpype.JClass("java.lang.String", initialize=False)
+
+    def testInitializeFalseInOnJVMStart(self):
+        # The hook runs before startup has finished, when the lookup still
+        # has to work and has to honor initialize=False.
+        found = []
+
+        @jpype.onJVMStart
+        def lookup():
+            found.append(jpype.JClass("jpype.classinit.InitProbe",
+                                      initialize=False))
+        jpype.startJVM(classpath=cp, convertStrings=False)
+        System = jpype.JClass("java.lang.System")
+        self.assertIsNone(System.getProperty("jpype.classinit.InitProbe"))
+        self.assertEqual(found[0].value, 1)
+        self.assertEqual(System.getProperty("jpype.classinit.InitProbe"),
+                         "ran")
+
     def testRestart(self):
         """restarts are forbidden."""
         with self.assertRaises(OSError):

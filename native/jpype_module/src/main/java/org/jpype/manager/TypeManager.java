@@ -174,6 +174,20 @@ public class TypeManager
 
   public Class<?> lookupByName(String name)
   {
+    return lookupByName(name, true);
+  }
+
+  /**
+   * Find a class by name.
+   *
+   * @param name is the class name, with dots for inner classes, slashes
+   * for packages or a trailing [] for arrays.
+   * @param initialize is true if the class (and, for an inner class, the
+   * classes that enclose it) should be initialized.
+   * @return the class or null if it cannot be found.
+   */
+  public Class<?> lookupByName(String name, boolean initialize)
+  {
     ClassLoader classLoader = JPypeContext.getInstance().getClassLoader();
 
     // Handle arrays
@@ -185,7 +199,7 @@ public class TypeManager
         dims++;
         name = name.substring(0, name.length() - 2);
       }
-      Class<?> cls = lookupByName(name);
+      Class<?> cls = lookupByName(name, initialize);
       if (cls == null)
         return null;
       return Array.newInstance(cls, new int[dims]).getClass();
@@ -194,7 +208,7 @@ public class TypeManager
     try
     {
       // Attempt direct lookup
-      return Class.forName(name, true, classLoader);
+      return Class.forName(name, initialize, classLoader);
     } catch (ClassNotFoundException ex)
     {
     }
@@ -204,7 +218,7 @@ public class TypeManager
     {
       try
       {
-        return Class.forName(name.replaceAll("/", "."), true, classLoader);
+        return Class.forName(name.replaceAll("/", "."), initialize, classLoader);
       } catch (ClassNotFoundException ex)
       {
       }
@@ -246,13 +260,13 @@ public class TypeManager
         // be named explicitly: the one-argument form only searches the
         // system loader, so classes added with addClassPath() after startup
         // would not be found.
-        Class.forName(sb.toString(), true, classLoader);
+        Class.forName(sb.toString(), initialize, classLoader);
         for (int j = i + 1; j < parts.length; ++j)
         {
           sb.append("$");
           sb.append(parts[j]);
         }
-        return Class.forName(sb.toString(), true, classLoader);
+        return Class.forName(sb.toString(), initialize, classLoader);
       } catch (ClassNotFoundException ex)
       {
       }
