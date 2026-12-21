@@ -1,8 +1,14 @@
 Fixed Java names containing an unpaired UTF-16 surrogate. A class with such a
 member name can now be wrapped, and the member keeps its exact name in
-``__name__``, ``__qualname__``, ``repr``, ``str`` and ``__doc__``. A class whose
-own name holds an unpaired surrogate can be wrapped as well; Python cannot spell
-the surrogate in a type name, so ``__name__`` shows it as a ``\udXXXX`` escape.
+``__name__``, ``__qualname__``, ``repr``, ``str`` and ``__doc__`` (for a method
+``m`` followed by a lone surrogate, ``__doc__`` lists ``int m\ud83d(int)`` and, for a
+public static int field, the class ``__doc__`` lists ``f\ud83d (int): static
+field``, where ``\ud83d`` is the surrogate itself as ``ascii()`` shows it). A class whose own
+name holds an unpaired surrogate can be wrapped as well; Python cannot spell the
+surrogate in a type name, so ``__name__`` shows it as a ``\udXXXX`` escape
+(``K\ud83d``). The wrapper is found by the Java Class object, not by its name:
+class hints and the failed-class cache are keyed by the escaped ``__name__``, so
+a customizer registered under the real Java name does not match such a class.
 A stack frame with such a name is no longer dropped from the Python traceback; it
 keeps the name with the surrogate escaped. A Java exception whose message holds
 an unpaired surrogate no longer aborts the process when it reaches Python, and

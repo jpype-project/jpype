@@ -24,6 +24,25 @@ from . import _jcustomizer
 __all__ = ['JClass', 'JInterface', 'JOverride']
 
 
+def _javaName(name, escape=False):
+    """Spell a java.lang.String holding a Java name as a Python str.
+
+    A Java name may hold an unpaired UTF-16 surrogate, which ``str()`` of a
+    Java String rejects.  The name is built from its UTF-16 code units, so a
+    member name is exact, the same as ``__name__`` of the member.  With
+    ``escape`` the surrogate is written as a ``\\udXXXX`` escape instead, the
+    spelling a Python type name has.
+    """
+    if name is None:
+        return None
+    units = [ord(c) for c in name.toCharArray()]
+    text = b"".join(u.to_bytes(2, "little") for u in units).decode(
+        "utf-16-le", "surrogatepass")
+    if escape:
+        text = text.encode("utf-8", "backslashreplace").decode("utf-8")
+    return text
+
+
 def JOverride(*args, **kwargs):
     """Annotation to denote a method as overriding a Java method.
 
@@ -213,13 +232,13 @@ def _jclassDoc(cls):
     setattr(cls, "__javadoc__", None)
     from textwrap import TextWrapper
     jclass = cls.class_
-    out.append("Java class '%s'" % (jclass.getName()))
+    out.append("Java class '%s'" % _javaName(jclass.getName(), True))
     out.append("")
 
     sup = jclass.getSuperclass()
     if sup:
         out.append("    Extends:")
-        out.append("        %s" % sup.getName())
+        out.append("        %s" % _javaName(sup.getName(), True))
         out.append("")
 
     intfs = jclass.getInterfaces()
@@ -234,7 +253,7 @@ def _jclassDoc(cls):
     ctors = jclass.getDeclaredConstructors()
     if ctors:
         exceptions = []
-        name = jclass.getSimpleName()
+        name = _javaName(jclass.getSimpleName(), True)
         ctordecl = []
         for ctor in ctors:
             modifiers = ctor.getModifiers()
@@ -270,8 +289,8 @@ def _jclassDoc(cls):
                 fieldInfo.append("enum constant")
             else:
                 fieldInfo.append("field")
-            fielddesc.append("    %s (%s): %s" % (field.getName(),
-                                                  field.getType().getName(),
+            fielddesc.append("    %s (%s): %s" % (_javaName(field.getName()),
+                                                  _javaName(field.getType().getName(), True),
                                                   " ".join(fieldInfo)))
         if fielddesc:
             out.append("  Attributes:")

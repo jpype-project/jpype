@@ -323,7 +323,9 @@ JPPyObject JPPyString::fromNameUTF8(const string& str)
  *
  * Python rejects a type name that is not valid UTF-8, so a class whose own
  * name holds an unpaired surrogate gets it spelled out as a \\udXXXX escape.
- * The class is still found by its Java name.
+ * The wrapper is found by the Java Class object, not by this name.  Class
+ * hints and the failed-class cache are keyed by this escaped __name__, so a
+ * customizer registered under the real Java name does not match such a class.
  */
 JPPyObject JPPyString::fromClassNameUTF8(const string& str)
 {

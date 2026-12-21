@@ -208,9 +208,9 @@ class SurrogateNamesTestCase(common.JPypeTestCase):
             g.__delete__(C())
         self.assertIn("g\ud83d", str(cm.exception))
 
-    def testClassWithSurrogateName(self):
-        # The class's own name cannot be a Python type name as it is, so the
-        # wrapper spells the surrogate out; the class still works.
+    def classWithSurrogateName(self):
+        """ Define class K followed by a CJK character, with that character
+        replaced by an unpaired surrogate, and return its wrapper. """
         tmp = self.compile("K中", (
             "public class K中 {\n"
             "  public static int one() { return 1; }\n"
@@ -229,9 +229,28 @@ class SurrogateNamesTestCase(common.JPypeTestCase):
         defLoader = JClass("DefLoader", loader=loader)()
         cls = defLoader.define(JArray(JByte)(
             [b - 256 if b > 127 else b for b in data]))
-        C = JClass(cls)
+        return cls, JClass(cls)
+
+    def testClassWithSurrogateName(self):
+        # The class's own name cannot be a Python type name as it is, so the
+        # wrapper spells the surrogate out; the class still works.
+        cls, C = self.classWithSurrogateName()
         self.assertEqual(C.one(), 1)
         self.assertEqual(C.__name__, "K\\ud83d")
         self.assertEqual(repr(C), "<java class 'K\\ud83d'>")
         # Asking for it again gives the same wrapper.
         self.assertIs(JClass(cls), C)
+
+    def testClassDocWithSurrogateFieldName(self):
+        C = self.fieldClass()
+        doc = C.__doc__
+        self.assertIn("f\ud83d", doc)
+        self.assertIn("g\ud83d", doc)
+        self.assertNotIn("\ufffd", doc)
+
+    def testMethodDocOfClassWithSurrogateName(self):
+        cls, C = self.classWithSurrogateName()
+        doc = C.one.__doc__
+        self.assertIn("K\\ud83d", doc)
+        self.assertNotIn("\ufffd", doc)
+        self.assertIn("K\\ud83d", C.__doc__)

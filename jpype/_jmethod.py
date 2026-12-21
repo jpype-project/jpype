@@ -45,7 +45,7 @@ def _jmethodGetDoc(method, cls, overloads):
     from textwrap import TextWrapper
     out = []
     out.append("Java method dispatch '%s' for '%s'" %
-               (method.__name__, cls.getName()))
+               (method.__name__, _jclass._javaName(cls.getName(), True)))
     out.append("")
     exceptions = []
     returns = []
