@@ -1,7 +1,7 @@
 ``JArray.of()`` with an object type (such as ``java.lang.Integer``) now
 accepts buffers that are not numpy arrays, such as ``bytearray``, ``bytes``,
 ``array.array``, ctypes arrays and multi-dimensional memoryviews, instead of
-raising ``AttributeError`` or ``NotImplementedError``.  The items of such a
-buffer are read as Python values, so with ``JObject`` integers box as
-``java.lang.Long`` and floats as ``java.lang.Double``; a numpy array keeps the
-width of its dtype.
+raising ``AttributeError`` or ``NotImplementedError``.  The items of a buffer
+without a ``shape`` attribute are read as Python values, so with ``JObject``
+integers box as ``java.lang.Long`` and floats as ``java.lang.Double``; a numpy
+array keeps the width of its dtype.

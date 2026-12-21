@@ -571,6 +571,15 @@ class ArrayTestCase(common.JPypeTestCase):
         arr = JArray.of(Grid(), JClass("java.lang.Integer"))
         self.assertEqual([list(row) for row in arr], [[0, 1, 2], [3, 4, 5]])
 
+    def testArrayOfBufferWithoutShapeBoxesPythonValues(self):
+        # Items of a buffer without a shape attribute are read as Python
+        # values: integers box as Long, floats as Double.
+        import array
+        self.assertEqual(type(JArray.of(bytearray(b"\x01"), JObject)[0]).__name__,
+                         "java.lang.Long")
+        self.assertEqual(type(JArray.of(array.array("f", [1.5]), JObject)[0]).__name__,
+                         "java.lang.Double")
+
     def testArrayOfScalarBufferObjectType(self):
         src = memoryview(b"\x05").cast("B", ())
         with self.assertRaisesRegex(TypeError, "0-dimensional"):
