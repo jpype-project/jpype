@@ -615,8 +615,18 @@ class ArrayTestCase(common.JPypeTestCase):
             with self.subTest(exc=exc.__name__, via="cast"):
                 with self.assertRaises(exc):
                     JObject(Exporter(exc), JArray(JInt))
-        # A refusal still falls back to the sequence protocol.
+        # A refusal still falls back to the sequence protocol, both through
+        # the constructor and when matching a method argument.
         self.assertEqual(str(Arrays.toString(JArray(JInt)(Exporter(BufferError("refused"))))), "[1, 1, 1]")
+        IntBuffer = JClass("java.nio.IntBuffer")
+        with self.subTest(via="refused method argument"):
+            buf = IntBuffer.wrap(Exporter(BufferError("refused")))
+            self.assertEqual(buf.capacity(), 3)
+            self.assertEqual([buf.get(i) for i in range(3)], [1, 1, 1])
+        for exc in (KeyboardInterrupt, SystemExit):
+            with self.subTest(exc=exc.__name__, via="interrupted method argument"):
+                with self.assertRaises(exc):
+                    IntBuffer.wrap(Exporter(exc))
 
     @common.unittest.skipIf(sys.implementation.name != "cpython", "needs CPython type layout")
     @common.unittest.skipIf(hasattr(sys, "gettotalrefcount"), "a debug build asserts on this exporter")
