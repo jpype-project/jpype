@@ -1267,10 +1267,11 @@ static PyObject *PyJPClass_cast(PyJPClass *self, PyObject *other)
 		// Otherwise, see if we can convert it
 		if (match.type == JPMatch::_none)
 		{
+			JPPyObject tname = JPPyString::fromClassNameUTF8(type->getCanonicalName());
 			PyErr_Format(PyExc_TypeError,
-					"Unable to cast '%s' to java type '%s'",
+					"Unable to cast '%s' to java type '%U'",
 					Py_TYPE(other)->tp_name,
-					type->getCanonicalName().c_str()
+					tname.get()
 					);
 			return nullptr;
 		}
@@ -1296,10 +1297,12 @@ static PyObject *PyJPClass_cast(PyJPClass *self, PyObject *other)
 
 	if (!otherClass->isAssignableFrom(frame, type))
 	{
+		JPPyObject oname = JPPyString::fromClassNameUTF8(otherClass->getCanonicalName());
+		JPPyObject tname = JPPyString::fromClassNameUTF8(type->getCanonicalName());
 		PyErr_Format(PyExc_TypeError,
-				"Unable to cast '%s' to java type '%s'",
-				otherClass->getCanonicalName().c_str(),
-				type->getCanonicalName().c_str()
+				"Unable to cast '%U' to java type '%U'",
+				oname.get(),
+				tname.get()
 				);
 		return nullptr;
 	}

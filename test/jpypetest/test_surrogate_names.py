@@ -388,6 +388,22 @@ class SurrogateNamesTestCase(common.JPypeTestCase):
         report = C.give.matchReport()
         self.assertIn("P\\ud83d (", report)
 
+    def testCastErrorNamesSurrogateClass(self):
+        cls, C = self.classWithSurrogateName()
+        with self.assertRaises(TypeError) as cm:
+            C._cast(42)
+        self.assertIn("'K\\ud83d'", str(cm.exception))
+        self.assertNotIn("\ufffd", str(cm.exception))
+        # The object is a Java object, whose class is the surrogate one.
+        with self.assertRaises(TypeError) as cm:
+            JClass("java.lang.String")._cast(C())
+        self.assertIn("'K\\ud83d'", str(cm.exception))
+        self.assertNotIn("\ufffd", str(cm.exception))
+        with self.assertRaises(TypeError) as cm:
+            C._cast(JString("x"))
+        self.assertIn("'K\\ud83d'", str(cm.exception))
+        self.assertNotIn("\ufffd", str(cm.exception))
+
 
 @subrun.TestCase
 class SurrogateNamesConvertStringsTestCase(unittest.TestCase):
