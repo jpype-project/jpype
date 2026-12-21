@@ -322,9 +322,6 @@ jvalue JPProxy::getProxy()
 		{
 			instance = frame.CallObjectMethodA(m_Proxy.get(),
 					JPContext_global->m_Proxy_NewInstanceID, nullptr);
-			// The previous instance was collected; drop its weak reference.
-			if (m_Ref != nullptr)
-				JPContext_global->ReleaseWeakGlobalRef(m_Ref);
 			m_Ref = frame.NewWeakGlobalRef(instance);
 		} catch (...)
 		{
