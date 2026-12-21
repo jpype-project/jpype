@@ -630,6 +630,11 @@ class DispatchCacheContentsTestCase(common.JPypeTestCase):
         self.checkHistory(self.Contents.c, "a", "abc")
         self.assertEqual(self.Contents.c("abc"), "c(Object)")
 
+    def testBytesLength(self):
+        # A bytes of length one also converts to char.
+        self.checkHistory(self.Contents.c, b"a", b"abc")
+        self.assertEqual(self.Contents.c(b"abc"), "c(Object)")
+
     def testProxyInterfaces(self):
         run = JProxy("java.lang.Runnable", dict={"run": lambda: None})
         both = JProxy(["java.lang.Runnable", "java.util.concurrent.Callable"],
@@ -645,6 +650,22 @@ class DispatchCacheContentsTestCase(common.JPypeTestCase):
         h = types.FunctionType(g.__code__, globals(), "h", None)
         self.checkHistory(self.Contents.f, g, h)
         self.assertEqual(self.Contents.f(h), "f(Function)")
+
+    def testBoundMethodDefaults(self):
+        # A bound method is hashed by its function and that function's
+        # defaults, which can change between two calls.
+        class Holder:
+            def g(self, x=None):
+                return x
+        bound = Holder().g
+        Holder.g.__defaults__ = None
+        try:
+            self.assertEqual(self.Contents.f(bound), "f(Function)")
+            Holder.g.__defaults__ = (None,)
+            with self.assertRaisesRegex(TypeError, "Ambiguous"):
+                self.Contents.f(bound)
+        finally:
+            Holder.g.__defaults__ = None
 
     def testProtocolInstance(self):
         # SupportsPath is a runtime checkable protocol, which checks the
