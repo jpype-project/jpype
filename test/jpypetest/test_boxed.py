@@ -604,8 +604,8 @@ class BoxedIdentityTestCase(common.JPypeTestCase):
 class HashErrorTestCase(common.JPypeTestCase):
 
     def testHashError(self):
-        # A Java hashCode() that throws used to be reported as a
-        # SystemError (hash returned 0 with an exception set).
+        # hash() of an object whose hashCode() throws raises the Java
+        # exception.
         bad = JClass("jpype.common.BadHash")()
         with self.assertRaises(JClass("java.lang.IllegalStateException")):
             hash(bad)
