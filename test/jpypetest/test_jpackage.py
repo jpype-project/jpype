@@ -59,11 +59,12 @@ class JPackageTestCase(common.JPypeTestCase):
         ObjectName = JClass("javax.management.ObjectName")
         server = ManagementFactory.getPlatformMBeanServer()
         name = ObjectName("com.sun.management:type=DiagnosticCommand")
-        try:
-            if not server.isRegistered(name):
-                raise unittest.SkipTest("no diagnostic command bean")
-        except Exception:
+        # The bean is missing on a JVM that does not provide it; that is the
+        # one case that skips.  Any other failure is an error.
+        if not server.isRegistered(name):
             raise unittest.SkipTest("no diagnostic command bean")
+
+        found = []
 
         def live():
             hist = str(server.invoke(
@@ -72,12 +73,17 @@ class JPackageTestCase(common.JPypeTestCase):
             for line in hist.splitlines():
                 fields = line.split()
                 if fields and fields[-1] == "org.jpype.pkg.JPypePackage":
+                    found.append(True)
                     return int(fields[1])
             return 0
 
         pkg = JPackage("java.util.concurrent.locks")
         dir(pkg)
         before = live()
+        # The row must be found and hold the package's own object, or the
+        # comparison below would pass with nothing measured.
+        self.assertTrue(found, "no JPypePackage row in the class histogram")
+        self.assertGreater(before, 0)
         for _ in range(100):
             del pkg.__dict__["_jpackage"]
             dir(pkg)
