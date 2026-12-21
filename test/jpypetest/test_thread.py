@@ -277,14 +277,23 @@ class ThreadTestCase(common.JPypeTestCase):
         # is skipped.
         # HotSpot names itself "OpenJDK 64-Bit Server VM" or "Java
         # HotSpot(TM) ... VM"; OpenJ9 and ART do not use these names.
-        vm = str(System.getProperty("java.vm.name"))
-        hotspot = any(n in vm for n in ("HotSpot", "Server VM", "Client VM"))
         if not freed:
             msg = "the JVM released no proxies"
         elif not any(freed):
             msg = "no proxy was released during a callback"
         else:
             return
-        if hotspot:
+        vm = str(System.getProperty("java.vm.name"))
+        if any(n in vm for n in ("HotSpot", "Server VM", "Client VM")):
+            # HotSpot started with a collector that never collects (Epsilon)
+            # or with explicit collection disabled ignores System.gc() as
+            # well, so nothing is released and the test cannot see the
+            # regression there. Measured with JDK 21: both options end in
+            # "the JVM released no proxies".
+            options = " ".join(str(o) for o in jpype.JClass(
+                "java.lang.management.ManagementFactory"
+            ).getRuntimeMXBean().getInputArguments())
+            if "UseEpsilonGC" in options or "+DisableExplicitGC" in options:
+                self.skipTest(msg + ": the JVM options disable collection")
             self.fail(msg)
         self.skipTest(msg)
