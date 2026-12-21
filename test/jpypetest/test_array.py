@@ -576,6 +576,26 @@ class ArrayTestCase(common.JPypeTestCase):
         with self.assertRaisesRegex(TypeError, "0-dimensional"):
             JArray.of(src, JClass("java.lang.Integer"))
 
+    def testArrayOfScalarBufferPrimitiveType(self):
+        # A scalar buffer has no axis to index; a primitive type reports it
+        # the same way as the object-type route.
+        src = memoryview(b"\x05").cast("B", ())
+        with self.assertRaisesRegex(TypeError, "0-dimensional"):
+            JArray.of(src, JInt)
+        with self.assertRaisesRegex(TypeError, "0-dimensional"):
+            JArray.of(memoryview(b"\x05\x00\x00\x00").cast("i", ()))
+
+    def testArrayOfShapeErrorObjectType(self):
+        # A shape that fails for a reason other than being absent is an error,
+        # not a reason to read the buffer without it.
+        class BadShape(bytearray):
+            @property
+            def shape(self):
+                raise ValueError("no shape today")
+
+        with self.assertRaisesRegex(ValueError, "no shape today"):
+            JArray.of(BadShape(b"\x01\x02"), JClass("java.lang.Integer"))
+
     @common.requireNumpy
     def testArrayOfNumpyObjectTypeKeepsWidth(self):
         # Items of a numpy array keep their numpy type, so JObject boxes them
