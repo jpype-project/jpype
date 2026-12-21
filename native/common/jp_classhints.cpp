@@ -198,11 +198,14 @@ static PyObject *getAttr(PyObject *obj, const char *name)
 
 // An object of a built-in type without an instance dictionary gets its
 // attributes from its type, so even an instance check that reads the object
-// gives the same answer for every object of that type.
+// gives the same answer for every object of that type.  A type that
+// overrides attribute lookup (weakref.proxy forwards it to the referent)
+// does not.
 static bool attributesFromType(PyObject *obj)
 {
 	PyTypeObject *type = Py_TYPE(obj);
-	return !(type->tp_flags & Py_TPFLAGS_HEAPTYPE) && type->tp_dictoffset == 0;
+	return !(type->tp_flags & Py_TPFLAGS_HEAPTYPE) && type->tp_dictoffset == 0
+			&& type->tp_getattro == PyObject_GenericGetAttr;
 }
 
 static bool instanceCheckReadsObject(PyObject *type)

@@ -676,6 +676,39 @@ class DispatchCacheContentsTestCase(common.JPypeTestCase):
         self.checkHistory(self.Contents.m, marked, plain)
         self.assertEqual(self.Contents.m(plain), "m(Number)")
 
+    def testWeakProxyForwardsAttributes(self):
+        # A weak proxy has no instance dictionary but reads its referent's
+        # attributes, so what it matches is not decided by its type.
+        # Ordinary str, int and list calls staying cached is pinned by
+        # testTypeDecidedStillCached.
+        import weakref
+        Meta = JClass('jpype.overloads.DispatchCache$Meta')
+
+        class Checks(type):
+            def __instancecheck__(cls, obj):
+                return getattr(obj, "marked", False)
+
+        class Marked(metaclass=Checks):
+            pass
+
+        @jpype.JConversion(Meta, instanceof=Marked)
+        def _toMeta(jcls, obj):
+            return jcls()
+
+        class Marker:
+            def __index__(self):
+                return 1
+
+        class Plain:
+            def __index__(self):
+                return 1
+        marked, plain = Marker(), Plain()
+        marked.marked = True
+        # Both overloads apply to the marked proxy only.
+        self.checkHistory(self.Contents.m, weakref.proxy(marked),
+                          weakref.proxy(plain))
+        self.assertEqual(self.Contents.m(weakref.proxy(plain)), "m(Number)")
+
     def protocol(self):
         from typing import Protocol, runtime_checkable
 
