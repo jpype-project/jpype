@@ -1,0 +1,2 @@
+The fault-injection tests run in their own JVM, so an injected fault can no
+longer leave a class failed for unrelated tests.
