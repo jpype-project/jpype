@@ -159,13 +159,19 @@ class JPypeClassLoaderAddURLTestCase(common.JPypeTestCase):
 
     def testHttpURL(self):
         url = self.URL("http://example.invalid/some.jar")
+        code = self.loader.getCode()
         self.loader.addURL(url)
         self.assertIn(url, list(self.loader.getURLs()))
+        # The package cache must still be refreshed for a URL that is not
+        # scanned.
+        self.assertNotEqual(self.loader.getCode(), code)
 
     def testJarURL(self):
         url = self.URL("jar:file:/no/such/file.jar!/")
+        code = self.loader.getCode()
         self.loader.addURL(url)
         self.assertIn(url, list(self.loader.getURLs()))
+        self.assertNotEqual(self.loader.getCode(), code)
 
     @common.unittest.skipIf(sys.platform == "win32",
                             "a UNC path on Windows, which would look up the host")
@@ -181,6 +187,9 @@ class JPypeClassLoaderAddURLTestCase(common.JPypeTestCase):
         self.assertIn(url, list(self.loader.getURLs()))
 
     def testFileURLStillChangesCode(self):
+        # A control: a local file URL behaved this way before the change, so
+        # this passes on the old code.  The http and jar tests above are the
+        # ones that pin the cache refresh for URLs that are not scanned.
         code = self.loader.getCode()
         self.loader.addURL(self.URL("file:/no/such/file.jar"))
         self.assertNotEqual(self.loader.getCode(), code)
