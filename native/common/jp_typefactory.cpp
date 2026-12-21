@@ -117,6 +117,24 @@ JNIEXPORT void JNICALL Java_org_jpype_manager_TypeFactoryNative_destroy(
 	JP_JAVA_CATCH();  // GCOVR_EXCL_LINE
 }
 
+JNIEXPORT void JNICALL Java_org_jpype_manager_TypeFactoryNative_destroyNow(
+		JNIEnv *env, jobject self, jlong contextPtr,
+		jlongArray resources,
+		jint sz)
+{
+	JPJavaFrame frame = JPJavaFrame::external(env);
+	JP_JAVA_TRY("JPTypeFactory_destroyNow");
+	JPPrimitiveArrayAccessor<jlongArray, jlong*> accessor(frame, resources,
+			&JPJavaFrame::GetLongArrayElements, &JPJavaFrame::ReleaseLongArrayElements);
+	jlong* values = accessor.get();
+	for (int i = 0; i < sz; ++i)
+	{
+		delete (JPResource*) values[i];
+	}
+	return;
+	JP_JAVA_CATCH();  // GCOVR_EXCL_LINE
+}
+
 JNIEXPORT jlong JNICALL Java_org_jpype_manager_TypeFactoryNative_defineMethodDispatch(
 		JNIEnv *env, jobject self, jlong contextPtr,
 		jlong clsPtr,
