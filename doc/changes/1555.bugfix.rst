@@ -13,3 +13,7 @@ initialized when one of its members is first used, as in Java, not when the
 wrapper is made.  Code that relied on wrapping to run a static initializer,
 for example to register a JDBC driver, should use
 ``JClass(name, loader=loader)``, which initializes it.
+
+An error in a static initializer, or in a reflected member that cannot be
+resolved, is now raised when the member is first used rather than when the
+wrapper is made.
