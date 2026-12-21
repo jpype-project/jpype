@@ -1597,7 +1597,10 @@ Hot patching
   ``setattr(cls, ".alias", getattr(cls, ".field"))``, or replace a member with
   a Python function.  The change is seen only by Python lookups on that class:
   Java code, and Java classes that have their own member of that name, are not
-  affected.
+  affected.  The class is the one every object of that Java type shares, so
+  patching ``type(obj)`` patches all of them; for a lambda this is the
+  interface it implements.  Only the first ``.`` is removed, so ``"..x"``
+  stores under ``".x"``.
 
 ``class_`` Attribute
   For Java classes there is a special attribute called ``class``.  This

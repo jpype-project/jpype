@@ -395,6 +395,37 @@ class FieldsTestCase(common.JPypeTestCase):
         with self.assertRaisesRegex(AttributeError, "not_a_member"):
             delattr(self.cls, ".not_a_member")
 
+    def testHotpatchTypeOfObject(self):
+        # type(obj) is the class every object of that Java type shares, so a
+        # patch made through it is seen by all of them.  For a lambda this is
+        # the interface itself.
+        Function = JClass("java.util.function.Function")
+        first = Function.identity()
+        second = Function.identity()
+        self.assertIs(type(first), Function)
+        self.assertIs(type(second), Function)
+        try:
+            setattr(type(first), "._hotpatch_shared", 5)
+            self.assertEqual(getattr(type(second), "._hotpatch_shared"), 5)
+            self.assertEqual(getattr(Function, "._hotpatch_shared"), 5)
+        finally:
+            delattr(type(first), "._hotpatch_shared")
+        self.assertFalse(hasattr(Function, "._hotpatch_shared"))
+
+    def testHotpatchOddNames(self):
+        # Python attribute names may be any string, so only the first "." is
+        # taken off and the rest is the name.
+        probe = object()
+        for name, stored in (("..x", ".x"), (".x.y", "x.y"), (". ", " ")):
+            with self.subTest(name=name):
+                try:
+                    setattr(self.cls, name, probe)
+                    self.assertIs(self.cls.__dict__[stored], probe)
+                    self.assertIs(getattr(self.cls, name), probe)
+                finally:
+                    delattr(self.cls, name)
+                self.assertNotIn(stored, self.cls.__dict__)
+
 
 class FieldInstanceTestCase(common.JPypeTestCase):
     # A field descriptor used directly is given any object; JNI would read
