@@ -39,6 +39,7 @@ class _Config(object):
         return self.options[name]
 
 
+@common.threadUnsafe
 class ChildCoverageOptionTestCase(common.unittest.TestCase):
     """ Children only run under the coverage agent when --jacoco asks. """
 
@@ -56,6 +57,7 @@ class ChildCoverageOptionTestCase(common.unittest.TestCase):
                              "import jpype\njpype.startJVM()\n")
 
 
+@common.threadUnsafe
 @common.unittest.skipIf(common.isAndroid(), "needs a subprocess and startJVM")
 class ChildCoverageTestCase(common.JPypeTestCase):
     """ A child's JVM, started by childStartJVM() under --jacoco, is measured. """
