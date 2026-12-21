@@ -1,0 +1,1 @@
+Fixed ``Cursor.executemany()`` to report an unknown row count when JDBC cannot determine the count for any statement in the batch.
