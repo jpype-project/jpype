@@ -22,6 +22,10 @@ import jpype
 from jpype.types import *
 from jpype import JPackage, java
 import common
+
+# ctypes callbacks installed as a buffer slot by testArrayOfExporterFailingWithoutError
+# are kept for the life of the process, because the type still names them.
+_keepAliveGetBuffer = []
 try:
     import numpy as np
 except ImportError:
@@ -656,13 +660,21 @@ class ArrayTestCase(common.JPypeTestCase):
         self.assertTrue(as_buffer)
         getbuffer = ctypes.PYFUNCTYPE(ctypes.c_int, ctypes.py_object, ctypes.c_void_p, ctypes.c_int)(
             lambda obj, view, flags: -1)
-        ctypes.c_void_p.from_address(as_buffer).value = ctypes.cast(getbuffer, ctypes.c_void_p).value
-        with self.assertRaises(TypeError) as cm:
-            JArray.of(Broken())
-        self.assertIn("buffer protocol for 'Broken' not supported", str(cm.exception))
-        self.assertIsNone(cm.exception.__cause__)
-        with self.assertRaises(TypeError):
-            JArray.of(Broken(), JInt)
+        # The type keeps pointing at the callback, so it must outlive the
+        # test; the slot is also put back as it was.
+        _keepAliveGetBuffer.append(getbuffer)
+        slot = ctypes.c_void_p.from_address(as_buffer)
+        original = slot.value
+        slot.value = ctypes.cast(getbuffer, ctypes.c_void_p).value
+        try:
+            with self.assertRaises(TypeError) as cm:
+                JArray.of(Broken())
+            self.assertIn("buffer protocol for 'Broken' not supported", str(cm.exception))
+            self.assertIsNone(cm.exception.__cause__)
+            with self.assertRaises(TypeError):
+                JArray.of(Broken(), JInt)
+        finally:
+            slot.value = original
 
     @common.requireNumpy
     def testArrayOfBoolean(self):
