@@ -364,7 +364,7 @@ class FieldsTestCase(common.JPypeTestCase):
                 "except AttributeError as ex:\n"
                 "    print('AttributeError', len(str(ex)))\n")
         p = subprocess.run([sys.executable, "-c", code],
-                           capture_output=True, text=True)
+                           capture_output=True, text=True, timeout=60)
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertIn("AttributeError", p.stdout)
 
