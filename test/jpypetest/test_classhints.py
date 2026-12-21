@@ -196,6 +196,38 @@ class ClassHintsTestCase(common.JPypeTestCase):
         finally:
             failing[0] = False
 
+    def testConvertExcludesErrorBeatsOtherOverload(self):
+        # e(Number) accepts an object with __index__, so the call could
+        # succeed without e(Excluded).  The error from isinstance() in
+        # excludes= must still be raised, not left pending behind a
+        # result, which Python reports as a SystemError.  Conversions are
+        # global, so it only fails during this test; the excludes= stays
+        # registered on Excluded afterwards, where its __instancecheck__
+        # returns False.
+        Excluded = jpype.JClass("jpype.overloads.DispatchCache$Excluded")
+        Contents = jpype.JClass("jpype.overloads.DispatchCache$Contents")
+        failing = [True]
+
+        class Failing(type):
+            def __instancecheck__(cls, obj):
+                if failing[0]:
+                    raise LookupError("isinstance failed")
+                return False
+
+        class Marker(metaclass=Failing):
+            pass
+
+        class Indexed:
+            def __index__(self):
+                return 1
+        jpype.JConversion(Excluded, excludes=Marker)
+        try:
+            with self.assertRaisesRegex(LookupError, "isinstance failed"):
+                Contents.e(Indexed())
+        finally:
+            failing[0] = False
+        self.assertEqual(Contents.e(Indexed()), "e(Number)")
+
     def testPath(self):
         import pathlib
         JPath = jpype.JClass("java.nio.file.Path")
