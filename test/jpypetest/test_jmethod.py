@@ -22,6 +22,7 @@ from jpype.types import *
 import common
 import types
 import weakref
+import threading
 import functools
 import inspect
 
@@ -151,6 +152,41 @@ class JMethodTestCase(common.JPypeTestCase):
         m.tag = 1
         self.assertEqual(m.tag, 1)
         self.assertIs(weakref.ref(m)(), m)
+
+    @common.unittest.skipIf(not hasattr(sys, "_is_gil_enabled") or
+                            sys._is_gil_enabled(),
+                            "needs a free-threaded interpreter running without the GIL")
+    def testLazyFieldsThreaded(self):
+        # The documentation, annotations and code are made on first use
+        # and can be replaced, from any thread.
+        errors = []
+
+        def work(methods, kind):
+            for m in methods:
+                try:
+                    if kind == 0:
+                        m.__doc__
+                        m.__annotations__
+                        m.__code__
+                    elif kind == 1:
+                        m.__doc__ = "x"
+                        m.__annotations__ = {}
+                    else:
+                        m.__doc__
+                        m.__annotations__ = {"a": 1}
+                        m.__code__
+                except Exception as ex:
+                    errors.append(repr(ex))
+
+        for i in range(20):
+            methods = [self.obj.substring for j in range(1000)]
+            threads = [threading.Thread(target=work, args=(methods, k % 3))
+                       for k in range(8)]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join()
+        self.assertEqual(errors[:3], [])
 
     def testMethodInspectRoutine(self):
         self.assertTrue(inspect.isroutine(self.cls.substring))

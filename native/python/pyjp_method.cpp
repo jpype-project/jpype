@@ -36,6 +36,63 @@ struct PyJPMethod
 	PyObject* m_WeakRefs;
 } ;
 
+#if PY_VERSION_HEX < 0x030D0000
+// Critical sections only exist in 3.13 and later; before that the GIL
+// protects the lazily filled fields.
+#define Py_BEGIN_CRITICAL_SECTION(op) {
+#define Py_END_CRITICAL_SECTION() }
+#endif
+
+// The lazily filled fields (m_Doc, m_Annotations, m_CodeRep) can be read,
+// filled and replaced from several threads on a free-threaded build, so
+// each access takes the object's lock and never touches the field again
+// after it has dropped it.
+
+// A new reference to the field, or nullptr if it is not set.
+static PyObject *methodGetField(PyJPMethod *self, PyObject **field)
+{
+	PyObject *out;
+	Py_BEGIN_CRITICAL_SECTION(self);
+	out = *field;
+	Py_XINCREF(out);
+	Py_END_CRITICAL_SECTION();
+	return out;
+}
+
+// Replace the field with a new reference to value (which may be null).
+static void methodSetField(PyJPMethod *self, PyObject **field, PyObject *value)
+{
+	PyObject *old;
+	Py_XINCREF(value);
+	Py_BEGIN_CRITICAL_SECTION(self);
+	old = *field;
+	*field = value;
+	Py_END_CRITICAL_SECTION();
+	Py_XDECREF(old);
+}
+
+// Fill the field with value, the new reference the caller made, unless
+// another thread filled it first.  Returns a new reference to the value
+// that is in the field, and consumes the one passed in.
+static PyObject *methodFillField(PyJPMethod *self, PyObject **field, PyObject *value)
+{
+	PyObject *out;
+	bool filled = false;
+	Py_BEGIN_CRITICAL_SECTION(self);
+	if (*field == nullptr)
+	{
+		// The field takes the reference that was passed in.
+		*field = value;
+		filled = true;
+	}
+	out = *field;
+	Py_INCREF(out);
+	Py_END_CRITICAL_SECTION();
+	if (!filled)
+		Py_DECREF(value);
+	return out;
+}
+
 static int PyJPMethod_traverse(PyJPMethod *self, visitproc visit, void *arg)
 {
 #if PY_VERSION_HEX >= 0x03090000
@@ -95,16 +152,8 @@ static PyObject *PyJPMethod_get(PyJPMethod *self, PyObject *obj, PyObject *type)
 		return (PyObject*) self;
 	}
 	PyJPMethod *out = (PyJPMethod*) PyJPMethod_create(self->m_Method, obj).keep();
-	if (self->m_Doc != nullptr)
-	{
-		out->m_Doc = self->m_Doc;
-		Py_INCREF(out->m_Doc);
-	}
-	if (self->m_Annotations != nullptr)
-	{
-		out->m_Annotations = self->m_Annotations;
-		Py_INCREF(out->m_Annotations);
-	}
+	out->m_Doc = methodGetField(self, &self->m_Doc);
+	out->m_Annotations = methodGetField(self, &self->m_Annotations);
 	return (PyObject*) out;
 	JP_PY_CATCH(nullptr); // GCOVR_EXCL_LINE
 }
@@ -208,11 +257,9 @@ static PyObject *PyJPMethod_getDoc(PyJPMethod *self, void *ctxt)
 	JP_PY_TRY("PyJPMethod_getDoc");
 	JPContext *context = PyJPModule_getContext();
 	JPJavaFrame frame = JPJavaFrame::outer();
-	if (self->m_Doc)
-	{
-		Py_INCREF(self->m_Doc);
-		return self->m_Doc;
-	}
+	PyObject *cached = methodGetField(self, &self->m_Doc);
+	if (cached != nullptr)
+		return cached;
 
 	// Convert the overloads
 	JP_TRACE("Convert overloads");
@@ -237,9 +284,10 @@ static PyObject *PyJPMethod_getDoc(PyJPMethod *self, void *ctxt)
 		JPPyObject obj(context->_java_lang_Class->convertToPythonObject(frame, v, true));
 		JPPyObject args = JPPyTuple_Pack(self, obj.get(), ov.get());
 		JP_TRACE("Call Python");
-		self->m_Doc = PyObject_Call(_JMethodDoc, args.get(), nullptr);
-		Py_XINCREF(self->m_Doc);
-		return self->m_Doc;
+		PyObject *doc = PyObject_Call(_JMethodDoc, args.get(), nullptr);
+		if (doc == nullptr)
+			return nullptr;
+		return methodFillField(self, &self->m_Doc, doc);
 	}
 	JP_PY_CATCH(nullptr); // GCOVR_EXCL_LINE
 }
@@ -247,9 +295,7 @@ static PyObject *PyJPMethod_getDoc(PyJPMethod *self, void *ctxt)
 int PyJPMethod_setDoc(PyJPMethod *self, PyObject *obj, void *ctxt)
 {
 	JP_PY_TRY("PyJPMethod_setDoc");
-	Py_CLEAR(self->m_Doc);
-	self->m_Doc = obj;
-	Py_XINCREF(self->m_Doc);
+	methodSetField(self, &self->m_Doc, obj);
 	return 0;
 	JP_PY_CATCH(-1); // GCOVR_EXCL_LINE
 }
@@ -259,11 +305,9 @@ PyObject *PyJPMethod_getAnnotations(PyJPMethod *self, void *ctxt)
 	JP_PY_TRY("PyJPMethod_getAnnotations");
 	JPContext *context = PyJPModule_getContext();
 	JPJavaFrame frame = JPJavaFrame::outer();
-	if (self->m_Annotations)
-	{
-		Py_INCREF(self->m_Annotations);
-		return self->m_Annotations;
-	}
+	PyObject *cached = methodGetField(self, &self->m_Annotations);
+	if (cached != nullptr)
+		return cached;
 
 	// Convert the overloads
 	JP_TRACE("Convert overloads");
@@ -288,19 +332,17 @@ PyObject *PyJPMethod_getAnnotations(PyJPMethod *self, void *ctxt)
 		JPPyObject obj(context->_java_lang_Class->convertToPythonObject(frame, v, true));
 		JPPyObject args = JPPyTuple_Pack(self, obj.get(), ov.get());
 		JP_TRACE("Call Python");
-		self->m_Annotations = PyObject_Call(_JMethodAnnotations, args.get(), nullptr);
+		PyObject *annotations = PyObject_Call(_JMethodAnnotations, args.get(), nullptr);
+		if (annotations == nullptr)
+			return nullptr;
+		return methodFillField(self, &self->m_Annotations, annotations);
 	}
-
-	Py_XINCREF(self->m_Annotations);
-	return self->m_Annotations;
 	JP_PY_CATCH(nullptr); // GCOVR_EXCL_LINE
 }
 
 int PyJPMethod_setAnnotations(PyJPMethod *self, PyObject* obj, void *ctx)
 {
-	Py_CLEAR(self->m_Annotations);
-	self->m_Annotations = obj;
-	Py_XINCREF(self->m_Annotations);
+	methodSetField(self, &self->m_Annotations, obj);
 	return 0;
 }
 
@@ -308,17 +350,19 @@ PyObject *PyJPMethod_getCodeAttr(PyJPMethod *self, void *ctx, const char *attr)
 {
 	JP_PY_TRY("PyJPMethod_getCodeAttr");
 	PyJPModule_getContext();
-	if (self->m_CodeRep == nullptr)
+	JPPyObject rep = JPPyObject::accept(methodGetField(self, &self->m_CodeRep));
+	if (rep.get() == nullptr)
 	{
 		JPPyObject args = JPPyTuple_Pack(self);
 		JP_TRACE("Call Python");
-		self->m_CodeRep = PyObject_Call(_JMethodCode, args.get(), nullptr);
+		PyObject *made = PyObject_Call(_JMethodCode, args.get(), nullptr);
 		// Failed (e.g. at the recursion limit): its error is raised, and the
 		// next access tries again.
-		if (self->m_CodeRep == nullptr)
+		if (made == nullptr)
 			return nullptr;
+		rep = JPPyObject::claim(methodFillField(self, &self->m_CodeRep, made));
 	}
-	return PyObject_GetAttrString(self->m_CodeRep, attr);
+	return PyObject_GetAttrString(rep.get(), attr);
 	JP_PY_CATCH(nullptr);
 }
 
