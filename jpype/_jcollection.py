@@ -108,14 +108,21 @@ class _JList(object):
             # As Python does: take the new items (any iterable, or this list
             # itself) and convert them before anything is removed.  A Java
             # collection is copied in Java.  The new items go in before the
-            # old ones are removed, so a list that refuses them is unchanged.
+            # old ones are removed, so a list that refuses them is unchanged;
+            # if the old ones then cannot be removed the new ones are taken
+            # out again.
             ArrayList, Collection = _sliceClasses()
             if isinstance(v, Collection):
                 items = ArrayList(v)
             else:
                 items = ArrayList(list(v))
             self.addAll(ndx.stop, items)
-            self[ndx.start:ndx.stop].clear()
+            try:
+                self[ndx.start:ndx.stop].clear()
+            except BaseException:
+                for _ in range(items.size()):
+                    self.remove_(_jtypes.JInt(ndx.stop))
+                raise
         else:
             if ndx < 0:
                 ndx += self.size()

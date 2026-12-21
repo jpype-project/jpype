@@ -136,6 +136,21 @@ class CollectionListCase(common.JPypeTestCase):
         self.assertEqual(calls, [])
         self.assertEqual(list(jlist), [2, 2, 3, 4])
 
+    def testListSliceClearFailureKeepsList(self):
+        # The old items cannot be removed: the list is left as it was, not
+        # holding both the new and the old items.
+        jlist = JClass("jpype.collection.FailingRangeList")()
+        jlist.addAll([1, 2, 3, 4])
+        with self.assertRaises(JClass("java.lang.IllegalStateException")):
+            jlist[0:2] = [9, 9]
+        self.assertEqual(list(jlist), [1, 2, 3, 4])
+        with self.assertRaises(JClass("java.lang.IllegalStateException")):
+            jlist[1:3] = [7, 8, 9]
+        self.assertEqual(list(jlist), [1, 2, 3, 4])
+        with self.assertRaises(JClass("java.lang.IllegalStateException")):
+            jlist[2:] = []
+        self.assertEqual(list(jlist), [1, 2, 3, 4])
+
     def testListDel(self):
         jlist = JClass("java.util.ArrayList")()
         jlist.addAll([1, 2, 3, 4])
