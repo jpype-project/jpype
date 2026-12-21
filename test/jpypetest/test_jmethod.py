@@ -126,6 +126,29 @@ class JMethodTestCase(common.JPypeTestCase):
         self.assertFalse(isinstance(self.cls.substring, types.FunctionType))
         self.assertFalse(inspect.isfunction(self.obj.substring))
 
+    def testMethodDescriptorAndSource(self):
+        # Bound and unbound methods are method descriptors, and have no
+        # Python source to show.
+        self.assertTrue(inspect.ismethoddescriptor(self.cls.substring))
+        self.assertTrue(inspect.ismethoddescriptor(self.obj.substring))
+        with self.assertRaises(TypeError):
+            inspect.getsource(self.cls.substring)
+        with self.assertRaises(TypeError):
+            inspect.getsource(self.obj.substring)
+
+    def testMethodAutospecSignature(self):
+        # A mock made from a Java method does not check the arguments.
+        import unittest.mock
+        mock = unittest.mock.create_autospec(self.obj.substring)
+        self.assertEqual(str(inspect.signature(mock)), "(*args, **kwargs)")
+        mock(1, 2, 3)
+        mock.assert_called_once_with(1, 2, 3)
+
+    def testMethodNoBuiltins(self):
+        self.assertFalse(hasattr(self.cls.substring, "__builtins__"))
+        self.assertFalse(hasattr(self.obj.substring, "__builtins__"))
+        self.assertNotIn("__builtins__", dir(self.obj.substring))
+
     def testMethodNotConstructed(self):
         # Only JPype makes methods; one made from Python had no Java method
         # behind it.
@@ -160,6 +183,7 @@ class JMethodTestCase(common.JPypeTestCase):
         # The documentation, annotations and code are made on first use
         # and can be replaced, from any thread.
         errors = []
+        finished = []
 
         def work(methods, kind):
             for m in methods:
@@ -177,6 +201,7 @@ class JMethodTestCase(common.JPypeTestCase):
                         m.__code__
                 except Exception as ex:
                     errors.append(repr(ex))
+            finished.append(kind)
 
         for i in range(20):
             methods = [self.obj.substring for j in range(1000)]
@@ -186,7 +211,8 @@ class JMethodTestCase(common.JPypeTestCase):
                 t.start()
             for t in threads:
                 t.join()
-        self.assertEqual(errors[:3], [])
+        self.assertEqual(errors, [])
+        self.assertEqual(len(finished), 20 * 8)
 
     def testMethodInspectRoutine(self):
         self.assertTrue(inspect.isroutine(self.cls.substring))
