@@ -293,7 +293,12 @@ class ThreadTestCase(common.JPypeTestCase):
             options = " ".join(str(o) for o in jpype.JClass(
                 "java.lang.management.ManagementFactory"
             ).getRuntimeMXBean().getInputArguments())
-            if "UseEpsilonGC" in options or "+DisableExplicitGC" in options:
+            # Only the enabled forms count: "-XX:-UseEpsilonGC" turns Epsilon
+            # off and must still fail. A JVM flags file (-XX:Flags=) or a
+            # JAVA_OPTIONS_FILE is not among the input arguments, so options
+            # set there are not seen and leave a loud failure, not a skip.
+            disabling = ("-XX:+UseEpsilonGC", "-XX:+DisableExplicitGC")
+            if any(o in options.split() for o in disabling):
                 self.skipTest(msg + ": the JVM options disable collection")
             self.fail(msg)
         self.skipTest(msg)
