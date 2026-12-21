@@ -145,7 +145,7 @@ class JCharTestCase(common.JPypeTestCase):
         self.assertIn("done", lines)
 
     def testShutdownHookRemoveNull(self):
-        # Runtime.removeShutdownHook(null) raises NullPointerException.
+        # The null reaches the JDK through JPype's removal and raises NullPointerException.
         Runtime = JClass("java.lang.Runtime")
         with self.assertRaises(JClass("java.lang.NullPointerException")):
             Runtime.getRuntime().removeShutdownHook(None)
