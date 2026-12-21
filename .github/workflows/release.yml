@@ -91,6 +91,10 @@ jobs:
           # cibuildwheel 4 dropped CPython 3.8 and 3.13t, both shipped with 1.7.1.
           - {version: "3.4.1", build: "cp38-* cp313t-*", enable: cpython-freethreading}
         exclude:
+          # The cibuildwheel entry below must match the cp38/cp313t entry of the
+          # matrix above exactly (version, build and enable); if that entry
+          # changes, change this one too, or the exclusion silently stops
+          # matching and the job runs.
           # No CPython 3.8 for Windows arm64, and free-threaded Windows wheels
           # are skipped, so this job would have nothing to build.
           - runner: {os: windows-11-arm, archs: ARM64}
