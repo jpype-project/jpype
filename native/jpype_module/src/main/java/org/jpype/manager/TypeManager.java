@@ -120,11 +120,13 @@ public class TypeManager
    * Outer$$Lambda/0x... from JDK 21, so only the common "$$Lambda" is
    * matched. On Android, D8 desugars them into Outer$$ExternalSyntheticLambdaN.
    *
-   * @param name is the class name.
-   * @return true if the name is that of a lambda class.
+   * @param name is the class name, which may be null.
+   * @return true if the name is that of a lambda class, false for null.
    */
   public static boolean isLambdaClassName(String name)
   {
+    if (name == null)
+      return false;
     return name.contains("$$Lambda") || name.contains("$$ExternalSyntheticLambda");
   }
 

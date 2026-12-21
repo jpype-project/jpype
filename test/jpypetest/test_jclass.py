@@ -315,6 +315,11 @@ class JClassLambdaTestCase(common.JPypeTestCase):
                      "Outer$Inner", "Outer$1"):
             self.assertFalse(isLambda(name), name)
 
+    def testLambdaClassNameNull(self):
+        # A null name is not a lambda's; it must not raise.
+        isLambda = jpype.JClass("org.jpype.manager.TypeManager").isLambdaClassName
+        self.assertFalse(isLambda(None))
+
     def testRegularClassesUnaffected(self):
         # A synthetic or hidden-looking name must not matter for ordinary
         # classes, only for lambda proxies.
