@@ -368,6 +368,22 @@ class FieldsTestCase(common.JPypeTestCase):
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertIn("AttributeError", p.stdout)
 
+    def testUnderscoreMetaclassDescriptorNames(self):
+        # Java fields named like the data descriptors of every Python type
+        # do not replace them: the type attribute is the one assigned.
+        cls = JClass("jpype.common.DunderFields")
+        old_name, old_doc = cls.__name__, cls.__doc__
+        try:
+            cls.__name__ = "renamed"
+            cls.__doc__ = "redocumented"
+            self.assertEqual(cls.__name__, "renamed")
+            self.assertEqual(cls.__doc__, "redocumented")
+            self.assertEqual(cls.class_.getField("__name__").get(None), "java name")
+            self.assertEqual(cls.class_.getField("__doc__").get(None), "java doc")
+        finally:
+            cls.__name__ = old_name
+            cls.__doc__ = old_doc
+
 class FieldInstanceTestCase(common.JPypeTestCase):
     # A field descriptor used directly is given any object; JNI would read
     # or write through whatever it is given.
