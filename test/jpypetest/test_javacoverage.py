@@ -112,7 +112,9 @@ class JavaCoverageTestCase(common.JPypeTestCase):
             @JOverride
             def destroyNow(self, context, resources, sz):
                 for i in range(sz):
-                    del self.entities[resources[i]]
+                    # a handle of 0 means none
+                    if resources[i] != 0:
+                        del self.entities[resources[i]]
         manager = TypeManager()
         factory = TF()
         manager = TypeManager(62621463, factory)
@@ -159,3 +161,112 @@ class JavaCoverageTestCase(common.JPypeTestCase):
 
         # See if we leaked any entities
         self.assertEqual(len(factory.entities), 0)
+
+    def _recordingFactory(self, fieldLimit=None):
+        # A TypeFactory that records what was destroyed at once (destroyNow)
+        # and what was only queued for shutdown (destroy).
+        TypeFactory = JClass("org.jpype.manager.TypeFactory")
+
+        @JImplements(TypeFactory)
+        class TF(object):
+            def __init__(self):
+                self.id = 0
+                self.entities = {}
+                self.fields = 0
+                self.now = []
+                self.queued = []
+
+            def define(self, name):
+                self.id += 1
+                self.entities[self.id] = name
+                return self.id
+
+            @JOverride
+            def newWrapper(self, context, cls):
+                pass
+
+            @JOverride
+            def defineArrayClass(self, context, cls, name, superClass, componentPtr, modifiers):
+                return self.define(name)
+
+            @JOverride
+            def defineObjectClass(self, context, cls, name, superClass, interfaces, modifiers):
+                return self.define(name)
+
+            @JOverride
+            def definePrimitive(self, context, name, cls, boxedPtr, modifiers):
+                return self.define(name)
+
+            @JOverride
+            def assignMembers(self, context, cls, ctorMethod, methodList, fieldList):
+                return
+
+            @JOverride
+            def defineField(self, context, cls, name, field, fieldType, modifiers):
+                self.fields += 1
+                if fieldLimit is not None and self.fields > fieldLimit:
+                    raise java.lang.IllegalStateException("field limit")
+                return self.define(name)
+
+            @JOverride
+            def defineMethod(self, context, cls, name, method, overloadList, modifiers):
+                return self.define(name)
+
+            @JOverride
+            def populateMethod(self, context, method, returnType, argumentTypes):
+                return
+
+            @JOverride
+            def defineMethodDispatch(self, context, cls, name, overloadList, modifiers):
+                return self.define(name)
+
+            @JOverride
+            def destroy(self, context, resources, sz):
+                # a handle of 0 means none
+                self.queued.extend(r for r in resources[:sz] if r != 0)
+
+            @JOverride
+            def destroyNow(self, context, resources, sz):
+                for i in range(sz):
+                    if resources[i] != 0:
+                        self.now.append(resources[i])
+                        del self.entities[resources[i]]
+        return TF()
+
+    def _populateFailing(self, factory):
+        TypeManager = JClass("org.jpype.manager.TypeManager")
+        Needs = JClass("jpype.classloader.MissingDependency").load()
+        manager = TypeManager(62621463, factory)
+        manager.init()
+        manager.findClass(Needs)
+        return manager, Needs
+
+    @common.skipOnAndroid("URLClassLoader can't define JVM bytecode on Android")
+    def testDiscardWithUnfilledEntries(self):
+        # A populate that fails part way leaves the tail of the field array
+        # unfilled (handle 0).  Discarding the members must skip those rather
+        # than hand them to the destroy call, and the original error must
+        # reach the caller.
+        factory = self._recordingFactory(fieldLimit=100)
+        manager, Needs = self._populateFailing(factory)
+        with self.assertRaisesRegex(JException, "field limit"):
+            manager.populateMembers(Needs)
+        # the 100 fields that were defined are destroyed at once
+        self.assertEqual(len(factory.now), 100)
+        manager.shutdown()
+
+    @common.skipOnAndroid("URLClassLoader can't define JVM bytecode on Android")
+    def testDiscardDestroysEveryMemberAtOnce(self):
+        # Needs fails when its methods are reflected, after its 200 fields and
+        # its constructor and constructor dispatch have been defined.  All of
+        # them must be destroyed at once, not queued for shutdown.
+        factory = self._recordingFactory()
+        manager, Needs = self._populateFailing(factory)
+        before = len(factory.entities)
+        with self.assertRaises(JException):
+            manager.populateMembers(Needs)
+        self.assertEqual(factory.queued, [])
+        # 200 fields, a constructor and the constructor dispatch
+        self.assertEqual(len(factory.now), 202)
+        self.assertEqual(len(factory.entities), before)
+        manager.shutdown()
