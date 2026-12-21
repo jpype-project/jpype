@@ -1580,9 +1580,8 @@ Set attribute
   Python private attributes, unless the class has a Java field of that name.
   Assigning to such a field through the class sets a static field, and raises
   ``AttributeError`` for an instance field or a final field; ``del`` on it
-  raises ``AttributeError``.  JPype's own class attributes, such as ``_hints``,
-  and the attributes every Python type has, such as ``__name__`` and
-  ``__doc__``, still come before a Java field of the same name: assigning to
+  raises ``AttributeError``.  The attributes ``_hints``, ``__name__`` and
+  ``__doc__`` still come before a Java field of the same name: assigning to
   them sets the Python attribute and leaves the Java field alone.  Other
   private attributes are handled by the default Python attribute handler,
   allowing data to be attached to the Python handle.  This data is invisible
