@@ -21,6 +21,7 @@ import jpype
 from jpype.types import *
 import common
 import types
+import weakref
 import functools
 import inspect
 
@@ -138,6 +139,18 @@ class JMethodTestCase(common.JPypeTestCase):
         m.tag = 1
         self.assertEqual(m.tag, 1)
         self.assertEqual(vars(m), {"tag": 1})
+
+    def testMethodOffsetsNotAttributes(self):
+        # The slots that allow attributes and weak references are layout
+        # details, not attributes of the method.
+        m = self.obj.substring
+        for name in ("__dictoffset__", "__weaklistoffset__"):
+            self.assertNotIn(name, dir(m))
+            self.assertFalse(hasattr(m, name))
+        # They still work.
+        m.tag = 1
+        self.assertEqual(m.tag, 1)
+        self.assertIs(weakref.ref(m)(), m)
 
     def testMethodInspectRoutine(self):
         self.assertTrue(inspect.isroutine(self.cls.substring))

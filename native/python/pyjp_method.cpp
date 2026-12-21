@@ -389,12 +389,16 @@ struct PyGetSetDef methodGetSet[] = {
 	{nullptr},
 };
 
-// Attributes and weak references, as a function allows.
+#if PY_VERSION_HEX >= 0x03090000
+// Attributes and weak references, as a function allows.  Python 3.8 does
+// not read these from a spec and would leave them visible as attributes,
+// so there the offsets are set directly in PyJPMethod_initType.
 static PyMemberDef methodMembers[] = {
 	{"__dictoffset__", T_PYSSIZET, offsetof(PyJPMethod, m_Dict), READONLY, nullptr},
 	{"__weaklistoffset__", T_PYSSIZET, offsetof(PyJPMethod, m_WeakRefs), READONLY, nullptr},
 	{nullptr},
 };
+#endif
 
 static PyType_Slot methodSlots[] = {
 	{Py_tp_new,       (void*) PyJPMethod_new},
@@ -407,7 +411,9 @@ static PyType_Slot methodSlots[] = {
 	{Py_tp_descr_get, (void*) PyJPMethod_get},
 	{Py_tp_methods,   (void*) methodMethods},
 	{Py_tp_getset,    (void*) methodGetSet},
+#if PY_VERSION_HEX >= 0x03090000
 	{Py_tp_members,   (void*) methodMembers},
+#endif
 	{0}
 };
 
