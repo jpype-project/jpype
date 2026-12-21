@@ -16,6 +16,8 @@
 #
 # *****************************************************************************
 """Edge cases of the org.jpype support classes that need a running JVM."""
+import threading
+
 import jpype
 from jpype.types import JArray, JByte, JInt, JObject
 import common
@@ -27,6 +29,23 @@ class ByteBufferInputStreamTestCase(common.JPypeTestCase):
     def setUp(self):
         common.JPypeTestCase.setUp(self)
         self.stream = jpype.JClass("org.jpype.pickle.ByteBufferInputStream")()
+
+    def readArray(self, buf, offset, length, timeout=20):
+        """read(byte[], int, int) on a thread, so a read that never
+        returns fails the test instead of hanging the suite."""
+        result = []
+
+        def run():
+            result.append(self.stream.read(buf, offset, length))
+        thread = threading.Thread(target=run, daemon=True)
+        thread.start()
+        thread.join(timeout)
+        if thread.is_alive():
+            # Closing empties the stream, which lets a looping read return.
+            self.stream.close()
+            thread.join(timeout)
+            self.fail("read(byte[], int, int) did not return")
+        return result[0]
 
     def testReadEmpty(self):
         self.assertEqual(self.stream.read(), -1)
@@ -48,7 +67,7 @@ class ByteBufferInputStreamTestCase(common.JPypeTestCase):
         self.stream.put(JArray(JByte)(0))
         self.stream.put(JArray(JByte)([4, 5]))
         buf = JArray(JByte)(8)
-        self.assertEqual(self.stream.read(buf, 1, 4), 4)
+        self.assertEqual(self.readArray(buf, 1, 4), 4)
         self.assertEqual(list(buf[:6]), [0, 1, 2, 3, 4, 0])
         self.assertEqual(self.stream.read(buf), 1)
         self.assertEqual(buf[0], 5)
@@ -57,7 +76,9 @@ class ByteBufferInputStreamTestCase(common.JPypeTestCase):
     def testReadArrayArguments(self):
         buf = JArray(JByte)(4)
         self.assertEqual(self.stream.read(buf, 0, 0), 0)
-        with self.assertRaises(jpype.JClass("java.lang.NullPointerException")):
+        # The stream rejects it itself, rather than failing on buffer.length.
+        with self.assertRaisesRegex(jpype.JClass("java.lang.NullPointerException"),
+                                    "Buffer cannot be null"):
             self.stream.read(None, 0, 1)
         with self.assertRaises(jpype.JClass("java.lang.IndexOutOfBoundsException")):
             self.stream.read(buf, -1, 1)
@@ -123,6 +144,8 @@ class JPypeContextTestCase(common.JPypeTestCase):
         hook = Thread()
         runtime.addShutdownHook(hook)
         self.assertTrue(runtime.removeShutdownHook(hook))
+        # It is gone, so a second removal finds nothing to remove.
+        self.assertFalse(runtime.removeShutdownHook(hook))
         # A thread that was never registered falls through to Java's own
         # Runtime, which reports that it was not registered.
         self.assertFalse(runtime.removeShutdownHook(Thread()))
@@ -130,9 +153,25 @@ class JPypeContextTestCase(common.JPypeTestCase):
 
 class JPypeReferenceQueueTestCase(common.JPypeTestCase):
 
+    def setUp(self):
+        common.JPypeTestCase.setUp(self)
+        self.queue = jpype.JClass("org.jpype.ref.JPypeReferenceQueue").getInstance()
+
     def testQueueState(self):
-        queue = jpype.JClass("org.jpype.ref.JPypeReferenceQueue").getInstance()
-        self.assertTrue(queue.isRunning())
-        self.assertGreaterEqual(queue.getQueueSize(), 0)
-        # A reference without a cleanup function is ignored.
-        queue.registerRef(JObject("x"), 1, 0)
+        self.assertTrue(self.queue.isRunning())
+        # Each live proxy holds a Python object until Java collects it.
+        @jpype.JImplements("java.lang.Runnable")
+        class Task:
+            @jpype.JOverride
+            def run(self):
+                pass
+        proxies = [JObject(Task(), "java.lang.Runnable") for i in range(20)]
+        self.assertGreaterEqual(self.queue.getQueueSize(), len(proxies))
+
+    def testRegisterRefIgnoresMissingCleanup(self):
+        # A reference without a cleanup function is ignored, not held.
+        objects = [jpype.JClass("java.lang.Object")() for i in range(50)]
+        before = self.queue.getQueueSize()
+        for obj in objects:
+            self.queue.registerRef(obj, 1, 0)
+        self.assertLess(self.queue.getQueueSize(), before + len(objects))
