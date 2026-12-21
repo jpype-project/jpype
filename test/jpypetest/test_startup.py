@@ -32,6 +32,24 @@ cp = str(cp_p)
 test_jar = str(test_jar_p)
 
 
+def _javaMajorVersion(jvmpath):
+    """Major version of the JDK that owns jvmpath, from its ``release`` file.
+
+    Needed before the JVM starts, when jpype.getJVMVersion() is not available.
+    Returns None if the file cannot be found.
+    """
+    import re
+    for parent in Path(jvmpath).resolve().parents:
+        release = parent / "release"
+        if release.is_file():
+            m = re.search(r'JAVA_VERSION="(\d+)(?:\.(\d+))?',
+                          release.read_text())
+            if m:
+                major = int(m.group(1))
+                return int(m.group(2)) if major == 1 else major
+    return None
+
+
 @subrun.TestCase(individual=True)
 class StartJVMCase(unittest.TestCase):
     def setUp(self):
@@ -326,7 +344,9 @@ class StartJVMCase(unittest.TestCase):
 
     def testNativeAccessUserOverrideNotDuplicated(self):
         # A caller-supplied --enable-native-access option should not be
-        # dropped or duplicated by the default we add.
+        # dropped or duplicated by the default we add.  The final check
+        # separates the unfixed code from the fix only before JDK 21: from 21
+        # on, the unfixed code passed the option on as well.
         jpype.startJVM(self.jvmpath, "--enable-native-access=ALL-UNNAMED",
                         classpath=cp)
         if jpype.getJVMVersion()[0] >= 21:
@@ -340,3 +360,19 @@ class StartJVMCase(unittest.TestCase):
         passed = [str(a) for a in mx.getInputArguments()
                   if str(a).startswith("--enable-native-access")]
         self.assertEqual(passed, ["--enable-native-access=ALL-UNNAMED"])
+
+    def testNativeAccessUnrecognizedOptionPolicy(self):
+        # Passing --enable-native-access also makes the JVM ignore every other
+        # option it does not recognize, but only on a JDK not known to be 21
+        # or later; on 21+ a bad option still stops the JVM from starting.
+        major = _javaMajorVersion(self.jvmpath)
+        if major is None:
+            self.skipTest("cannot tell the JDK version before starting")
+        args = ("--enable-native-access=ALL-UNNAMED", "-Xbogus")
+        if major >= 21:
+            with self.assertRaisesRegex(RuntimeError, "Unable to start JVM"):
+                jpype.startJVM(self.jvmpath, *args, classpath=cp)
+        else:
+            jpype.startJVM(self.jvmpath, *args, classpath=cp)
+            mx = jpype.JClass("java.lang.management.ManagementFactory").getRuntimeMXBean()
+            self.assertIn("-Xbogus", [str(a) for a in mx.getInputArguments()])
