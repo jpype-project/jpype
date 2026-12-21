@@ -66,9 +66,11 @@ static void checkInstance(JPJavaFrame &frame, JPField *field, PyObject *obj)
 	jobject inst = PyJPValue_getJValue(frame, obj).l;
 	if (inst != nullptr && !frame.IsInstanceOf(inst, field->getClass()->getJavaClass()))
 	{
-		PyErr_Format(PyExc_TypeError, "Field '%s' requires an instance of '%s', not '%s'",
-				field->getName().c_str(), field->getClass()->getCanonicalName().c_str(),
-				oc->getCanonicalName().c_str());
+		JPPyObject fname = JPPyString::fromNameUTF8(field->getName());
+		JPPyObject fcls = JPPyString::fromNameUTF8(field->getClass()->getCanonicalName());
+		JPPyObject ocls = JPPyString::fromNameUTF8(oc->getCanonicalName());
+		PyErr_Format(PyExc_TypeError, "Field '%U' requires an instance of '%U', not '%U'",
+				fname.get(), fcls.get(), ocls.get());
 		JP_RAISE_PYTHON();
 	}
 }
@@ -98,8 +100,8 @@ static int PyJPField_set(PyJPField *self, PyObject *obj, PyObject *pyvalue)
 	// A delete arrives here with no value; a Java field can't be removed.
 	if (pyvalue == nullptr)
 	{
-		PyErr_Format(PyExc_AttributeError, "Java field '%s' can't be deleted",
-				self->m_Field->getName().c_str());
+		JPPyObject fname = JPPyString::fromNameUTF8(self->m_Field->getName());
+		PyErr_Format(PyExc_AttributeError, "Java field '%U' can't be deleted", fname.get());
 		return -1;
 	}
 	JPJavaFrame frame = JPJavaFrame::outer();
@@ -133,10 +135,9 @@ static PyObject *PyJPField_repr(PyJPField *self)
 {
 	JP_PY_TRY("PyJPField_repr");
 	JPJavaFrame frame = JPJavaFrame::outer();
-	return PyUnicode_FromFormat("<java field '%s' of '%s'>",
-			self->m_Field->getName().c_str(),
-			self->m_Field->getClass()->getCanonicalName().c_str()
-			);
+	JPPyObject fname = JPPyString::fromNameUTF8(self->m_Field->getName());
+	JPPyObject fcls = JPPyString::fromNameUTF8(self->m_Field->getClass()->getCanonicalName());
+	return PyUnicode_FromFormat("<java field '%U' of '%U'>", fname.get(), fcls.get());
 	JP_PY_CATCH(nullptr);
 }
 

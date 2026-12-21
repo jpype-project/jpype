@@ -181,3 +181,30 @@ class SurrogateNamesTestCase(common.JPypeTestCase):
         self.assertIn("m\ud83d", doc)
         self.assertNotIn("\ufffd", doc)
 
+    def fieldClass(self):
+        return self.surrogateClass("SurrogateField", (
+            "public class SurrogateField {\n"
+            "  public static int f中 = 11;\n"
+            "  public int g中 = 5;\n"
+            "}\n"))
+
+    def testFieldRepr(self):
+        C = self.fieldClass()
+        f = C.__dict__["f\ud83d"]
+        self.assertEqual(repr(f), "<java field 'f\ud83d' of 'SurrogateField'>")
+
+    def testFieldWrongInstanceError(self):
+        # The error for a field used on the wrong object names the field.
+        C = self.fieldClass()
+        g = C.__dict__["g\ud83d"]
+        with self.assertRaises(TypeError) as cm:
+            g.__get__(JClass("java.lang.Object")(), C)
+        self.assertIn("g\ud83d", str(cm.exception))
+
+    def testFieldDeleteError(self):
+        C = self.fieldClass()
+        g = C.__dict__["g\ud83d"]
+        with self.assertRaises(AttributeError) as cm:
+            g.__delete__(C())
+        self.assertIn("g\ud83d", str(cm.exception))
+
