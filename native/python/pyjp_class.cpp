@@ -789,7 +789,12 @@ static JPPyObject PyJPClass_hotpatchName(PyObject *name, Py_ssize_t len)
 		PyErr_SetString(PyExc_AttributeError, "a hot patch name needs a name after '.'");
 		return {};
 	}
-	return JPPyObject::accept(PyUnicode_Substring(name, 1, len));
+	// Not accept(): it would clear a failure and leave the caller with a null
+	// result and no exception set.
+	PyObject *stored = PyUnicode_Substring(name, 1, len);
+	if (stored == nullptr)
+		return {};
+	return JPPyObject::claim(stored);
 }
 
 // Whether the metaclass has a data descriptor of this name, which Python's
