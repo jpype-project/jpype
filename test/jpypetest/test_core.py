@@ -144,6 +144,12 @@ class JCharTestCase(common.JPypeTestCase):
         self.assertIn("victim ran", lines)
         self.assertIn("done", lines)
 
+    def testShutdownHookRemoveNull(self):
+        # Runtime.removeShutdownHook(null) raises NullPointerException.
+        Runtime = JClass("java.lang.Runtime")
+        with self.assertRaises(JClass("java.lang.NullPointerException")):
+            Runtime.getRuntime().removeShutdownHook(None)
+
     def testShutdownHookStartedByProgram(self):
         # A hook the program started itself cannot be started again by
         # shutdown. The failure is reported on stderr, and the other hooks
