@@ -208,3 +208,30 @@ class SurrogateNamesTestCase(common.JPypeTestCase):
             g.__delete__(C())
         self.assertIn("g\ud83d", str(cm.exception))
 
+    def testClassWithSurrogateName(self):
+        # The class's own name cannot be a Python type name as it is, so the
+        # wrapper spells the surrogate out; the class still works.
+        tmp = self.compile("K中", (
+            "public class K中 {\n"
+            "  public static int one() { return 1; }\n"
+            "}\n"))
+        loaderSrc = self.compile("DefLoader", (
+            "public class DefLoader extends ClassLoader {\n"
+            "  public Class<?> define(byte[] b) {\n"
+            "    return defineClass(null, b, 0, b.length);\n"
+            "  }\n"
+            "}\n"))
+        data = (tmp / "K中.class").read_bytes()
+        self.assertIn("中".encode(), data)
+        data = data.replace("中".encode(), b"\xed\xa0\xbd")
+        url = JClass("java.io.File")(str(loaderSrc)).toURI().toURL()
+        loader = JClass("java.net.URLClassLoader")(JArray(JClass("java.net.URL"))([url]))
+        defLoader = JClass("DefLoader", loader=loader)()
+        cls = defLoader.define(JArray(JByte)(
+            [b - 256 if b > 127 else b for b in data]))
+        C = JClass(cls)
+        self.assertEqual(C.one(), 1)
+        self.assertEqual(C.__name__, "K\\ud83d")
+        self.assertEqual(repr(C), "<java class 'K\\ud83d'>")
+        # Asking for it again gives the same wrapper.
+        self.assertIs(JClass(cls), C)

@@ -319,6 +319,20 @@ JPPyObject JPPyString::fromNameUTF8(const string& str)
 	return JPPyObject::call(PyUnicode_FromEncodedObject(bytes.get(), "UTF-8", "surrogatepass"));
 }
 
+/** Create the name of a Python type for a Java class.
+ *
+ * Python rejects a type name that is not valid UTF-8, so a class whose own
+ * name holds an unpaired surrogate gets it spelled out as a \\udXXXX escape.
+ * The class is still found by its Java name.
+ */
+JPPyObject JPPyString::fromClassNameUTF8(const string& str)
+{
+	JPPyObject name = fromNameUTF8(str);
+	JPPyObject bytes = JPPyObject::call(
+			PyUnicode_AsEncodedString(name.get(), "UTF-8", "backslashreplace"));
+	return JPPyObject::call(PyUnicode_FromEncodedObject(bytes.get(), "UTF-8", "strict"));
+}
+
 string JPPyString::asStringUTF8(PyObject* pyobj)
 {
 	JP_TRACE_IN("JPPyUnicode::asStringUTF8");

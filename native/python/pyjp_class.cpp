@@ -1760,7 +1760,7 @@ JPPyObject PyJPClass_getBases(JPJavaFrame &frame, JPClass* cls)
  */
 static void PyJPClass_raiseFailed(JPClass *cls)
 {
-	JPPyObject name = JPPyString::fromStringUTF8(cls->getCanonicalName());
+	JPPyObject name = JPPyString::fromClassNameUTF8(cls->getCanonicalName());
 	JPPyObject args = JPPyTuple_Pack(name.get());
 	// _jclassFailed always raises the recorded error.
 	JPPyObject::call(PyObject_Call(_JClassFailed, args.get(), nullptr));
@@ -1797,7 +1797,7 @@ void PyJPClass_hook(JPJavaFrame &frame, JPClass* cls)
 
 	JPPyObject members = JPPyObject::call(PyDict_New());
 	JPPyObject args = JPPyTuple_Pack(
-			JPPyString::fromNameUTF8(cls->getCanonicalName()).get(),
+			JPPyString::fromClassNameUTF8(cls->getCanonicalName()).get(),
 			PyJPClass_getBases(frame, cls).get(),
 			members.get());
 

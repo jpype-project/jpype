@@ -202,6 +202,7 @@ public:
 	 */
 	static JPPyObject fromStringUTF8(const string& str);
 	static JPPyObject fromNameUTF8(const string& str);
+	static JPPyObject fromClassNameUTF8(const string& str);
 
 	/** Get a UTF-8 encoded string from Python
 	 */
