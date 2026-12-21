@@ -1858,9 +1858,13 @@ But unlike Python numerical types they can take an additional state
 corresponding to being equal to a null pointer.  A null boxed value such as
 ``JObject(None, java.lang.Integer)`` is intended for selecting an overload or
 passing a typed null to Java; Java methods, fields and arrays that hold null
-return ``None`` instead.  The Python methods are not aware of this state and
-treat a null boxed value as zero in arithmetic, indexing, formatting and
-``math`` functions.
+return ``None`` instead.  The Python methods are not aware of this state.
+A null boxed ``Integer`` or ``Double`` reads as zero in arithmetic (``b+1``
+is 1), in ``bool()`` (false), and, for ``Integer``, as an index and in ``%d``
+formatting.  It does not read as zero everywhere: ``int()``, ``float()``,
+``math.sqrt()`` of a null ``Integer`` and ordering comparisons such as ``<``
+raise ``TypeError``.  A null ``Character`` is stricter and raises
+``TypeError`` in arithmetic.  Hashing a null boxed value gives ``hash(None)``.
 
 To test for null, cast the boxed type to a Python type explicitly and the
 result will be checked.  Casting null pointer will raise a ``TypeError``.
