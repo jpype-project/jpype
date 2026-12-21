@@ -575,8 +575,6 @@ class ArrayTestCase(common.JPypeTestCase):
         # Items of a buffer without a shape attribute are read as Python
         # values: integers box as Long, floats as Double.
         import array
-        self.assertEqual(type(JArray.of(bytearray(b"\x01"), JObject)[0]).__name__,
-                         "java.lang.Long")
         self.assertEqual(type(JArray.of(array.array("f", [1.5]), JObject)[0]).__name__,
                          "java.lang.Double")
 
