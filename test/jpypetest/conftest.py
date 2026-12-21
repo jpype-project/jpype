@@ -55,13 +55,13 @@ def _usesSubTest(code):
                if isinstance(c, type(code)))
 
 
-def jacocoAgent():
+def jacocoAgent(destfile="build/coverage/jacoco.exec"):
     """ The -javaagent option that puts a JVM under the JaCoCo coverage agent. """
     from pathlib import Path
     root = Path(__file__).parent.resolve()
     jar = (root / "../../lib/org.jacoco.agent-0.8.5-runtime.jar").resolve()
     assert jar.exists()
-    destfile = Path("build/coverage/jacoco.exec").resolve()
+    destfile = Path(destfile).resolve()
     # JPypeClassLoader defines some classes (Reflector0) from bytes with no
     # code source location, which JaCoCo skips unless told otherwise.
     return (f"-javaagent:{jar}=destfile={destfile},includes=org.jpype.*,"

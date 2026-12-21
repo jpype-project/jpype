@@ -55,3 +55,57 @@ class ChildCoverageOptionTestCase(common.unittest.TestCase):
             self.assertEqual(common.childStartJVM(),
                              "import jpype\njpype.startJVM()\n")
 
+
+@common.unittest.skipIf(common.isAndroid(), "needs a subprocess and startJVM")
+class ChildCoverageTestCase(common.JPypeTestCase):
+    """ A child's JVM, started by childStartJVM() under --jacoco, is measured. """
+
+    def covered(self, report, cls, method):
+        import xml.etree.ElementTree as ET
+        for c in ET.parse(report).getroot().iter("class"):
+            if c.get("name") != cls:
+                continue
+            for m in c.iter("method"):
+                if m.get("name") == method:
+                    for k in m.findall("counter"):
+                        if k.get("type") == "INSTRUCTION":
+                            return int(k.get("covered")), int(k.get("missed"))
+        self.fail("%s.%s is not in the report" % (cls, method))
+
+    def testChildJvmIsMeasured(self):
+        import subprocess
+        import sys
+        import tempfile
+        from pathlib import Path
+        conftest = _conftest()
+        cli = (Path(common.__file__).resolve().parent
+               / "../../lib/org.jacoco.cli-0.8.5-nodeps.jar").resolve()
+        if not cli.exists():
+            self.fail("the JaCoCo command line is missing: " + str(cli))
+        java = Path(str(jpype.java.lang.System.getProperty("java.home"))) / "bin" / "java"
+        jar = str(jpype.JClass("org.jpype.JPypeContext").class_
+                  .getProtectionDomain().getCodeSource().getLocation().getPath())
+        with tempfile.TemporaryDirectory() as tmp:
+            exe = Path(tmp) / "child.exec"
+            xml = Path(tmp) / "child.xml"
+            with mock.patch.dict(os.environ,
+                                 {"JPYPE_TEST_JACOCO": conftest.jacocoAgent(exe)}):
+                code = (common.childStartJVM() +
+                        "queue = jpype.JClass('org.jpype.ref.JPypeReferenceQueue').getInstance()\n"
+                        "print('size', queue.getQueueSize() >= 0)\n")
+                p = subprocess.run([sys.executable, "-c", code],
+                                   capture_output=True, text=True, timeout=120)
+            self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+            self.assertIn("size True", p.stdout)
+            self.assertTrue(exe.exists(), "the child wrote no coverage data")
+            r = subprocess.run([str(java), "-jar", str(cli), "report", str(exe),
+                                "--classfiles", jar, "--xml", str(xml)],
+                               capture_output=True, text=True, timeout=120)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            queue = "org/jpype/ref/JPypeReferenceQueue"
+            covered, missed = self.covered(xml, queue, "getQueueSize")
+            self.assertGreater(covered, 0)
+            # stop() runs while JPype shuts down, after the agent's own exit
+            # hook has run, so only the dump the post hook adds records it.
+            covered, missed = self.covered(xml, queue, "stop")
+            self.assertGreater(covered, 0)
