@@ -631,16 +631,21 @@ class ArrayTestCase(common.JPypeTestCase):
 
     def testArrayOfPrefixes(self):
         # Every byte order and alignment prefix is skipped; the size comes
-        # from the buffer, so '@l' (8 bytes) is a long and '=l' (4) an int.
+        # from the buffer, so a native 'l' is a long where it is 8 bytes
+        # (Linux and macOS on 64 bits) and an int where it is 4 (Windows and
+        # 32-bit platforms), and '=l' is always 4 bytes, an int.
+        import struct
         try:
             from _testbuffer import ndarray  # type: ignore[import-not-found]
         except ImportError:
             raise common.unittest.SkipTest("_testbuffer not available")
+        nativeLong = struct.calcsize("@l")
+        nativeLongType = JLong if nativeLong == 8 else JInt
         for fmt, itemsize, jtype, values in (
                 ("@i", 4, JInt, [1, -3]), ("=i", 4, JInt, [1, -3]),
                 ("!i", 4, JInt, [1, -3]), ("!h", 2, JShort, [1, 300]),
                 ("!d", 8, JDouble, [1.5, -3.0]),
-                ("@l", 8, JLong, [1, -3]), ("=l", 4, JInt, [1, -3])):
+                ("@l", nativeLong, nativeLongType, [1, -3]), ("=l", 4, JInt, [1, -3])):
             with self.subTest(fmt=fmt):
                 buf = ndarray(values, shape=[2], format=fmt)
                 self.assertEqual(buf.itemsize, itemsize)
