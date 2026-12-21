@@ -106,6 +106,41 @@ class JCharTestCase(common.JPypeTestCase):
         self.assertNotIn("late", lines)
         self.assertIn("done", lines)
 
+    def testShutdownHookRemovalRefusedDuringShutdown(self):
+        # Once the hooks are taken to run, removing one would not stop it
+        # running, so it is refused as adding is.
+        script = textwrap.dedent("""
+            import jpype
+            from jpype import JClass
+            jpype.startJVM()
+            Thread = JClass("java.lang.Thread")
+            Runtime = JClass("java.lang.Runtime")
+            @jpype.JImplements("java.lang.Runnable")
+            class Remove:
+                @jpype.JOverride
+                def run(self):
+                    try:
+                        print("removed", Runtime.getRuntime().removeShutdownHook(Thread()), flush=True)
+                    except JClass("java.lang.IllegalStateException"):
+                        print("remove refused", flush=True)
+            Runtime.getRuntime().addShutdownHook(Thread(Remove()))
+            jpype.shutdownJVM()
+            print("done", flush=True)
+            """)
+        out = subprocess.run([sys.executable, "-c", script], capture_output=True,
+                             text=True, timeout=120)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        lines = out.stdout.splitlines()
+        self.assertIn("remove refused", lines)
+        self.assertNotIn("removed False", lines)
+        self.assertIn("done", lines)
+
+    def testShutdownHookRemoveNull(self):
+        # Runtime.removeShutdownHook(null) raises NullPointerException.
+        Runtime = JClass("java.lang.Runtime")
+        with self.assertRaises(JClass("java.lang.NullPointerException")):
+            Runtime.getRuntime().removeShutdownHook(None)
+
     def testShutdownWrongThread(self):
         Thread = JClass("java.lang.Thread")
         Runnable = JClass("java.lang.Runnable")
