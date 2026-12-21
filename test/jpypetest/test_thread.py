@@ -207,6 +207,8 @@ class ThreadTestCase(common.JPypeTestCase):
         inflight = [0]
         # For each proxy the JVM released, how many callbacks were running.
         freed = []
+        # What each pool-thread callback computed.
+        slices = []
 
         class Methods(dict):
             def __del__(self):
@@ -218,7 +220,7 @@ class ThreadTestCase(common.JPypeTestCase):
                 events.append("c")
                 inflight[0] += 1
             try:
-                IntArray(range(10))[2:5]
+                slices.append(list(IntArray(range(10))[2:5]))
                 str(jpype.JString("x"))
                 # Give up the GIL so other callbacks, the main thread and
                 # the release of finished proxies overlap this one.
@@ -262,14 +264,27 @@ class ThreadTestCase(common.JPypeTestCase):
             pool.awaitTermination(60, TimeUnit.SECONDS)
         self.assertTrue(pool.isTerminated())
         self.assertEqual(events.count("c"), count)
+        self.assertEqual(slices, [[2, 3, 4]] * count)
         # The callbacks ran in between the main thread's work, not after it.
         switches = sum(1 for a, b in zip(events, events[1:]) if a != b)
         self.assertGreater(switches, 10)
         # The point of the test: Java released a proxy while other Java
         # threads were calling into Python. System.gc() is a request, not a
-        # promise, so a JVM that collected nothing or only collected after
-        # every callback had finished is skipped rather than failed.
+        # promise. HotSpot honours it, so there a run that released nothing,
+        # or only released after every callback had finished, is a failure:
+        # the regression this test exists for would otherwise show as a skip,
+        # which reads as a pass. Another JVM may collect later or never, and
+        # is skipped.
+        # HotSpot names itself "OpenJDK 64-Bit Server VM" or "Java
+        # HotSpot(TM) ... VM"; OpenJ9 and ART do not use these names.
+        vm = str(System.getProperty("java.vm.name"))
+        hotspot = any(n in vm for n in ("HotSpot", "Server VM", "Client VM"))
         if not freed:
-            self.skipTest("the JVM collected no proxies")
-        if not any(freed):
-            self.skipTest("no proxy was released during a callback")
+            msg = "the JVM released no proxies"
+        elif not any(freed):
+            msg = "no proxy was released during a callback"
+        else:
+            return
+        if hotspot:
+            self.fail(msg)
+        self.skipTest(msg)
