@@ -293,6 +293,50 @@ class BufferElementTestCase(common.JPypeTestCase):
         finally:
             _jpype.fault(None)
 
+    def testStridedView(self):
+        # A view that skips items is not read as a buffer of bytes, so its
+        # items are converted one by one and no overload takes it as stored.
+        import array
+        view = memoryview(array.array("B", range(6)))[::2]
+        self.assertEqual(JArray(JByte)._canConvertToJava(view), "implicit")
+        self.assertEqual(list(JArray(JByte)(view)), [0, 2, 4])
+        with self.assertRaisesRegex(TypeError, "Ambiguous"):
+            self.take(view)
+
+    def exporter(self, fmt, values):
+        # A buffer of one format, which array and numpy only export with
+        # their own spelling of it.
+        try:
+            from _testbuffer import ndarray  # type: ignore[import-not-found]
+        except ImportError:
+            raise common.unittest.SkipTest("_testbuffer not available")
+        return memoryview(ndarray(values, shape=[2], format=fmt))
+
+    def testFormatPrefixes(self):
+        # A byte order or alignment prefix does not change what an item is.
+        for prefix in ("", "@", "=", "<", ">", "!"):
+            with self.subTest(prefix=prefix):
+                view = self.exporter(prefix + "i", [1, -2])
+                self.assertEqual(JArray(JInt)._canConvertToJava(view), "derived")
+                self.assertEqual(list(JArray(JInt)(view)), [1, -2])
+
+    def testNativeLong(self):
+        # A native "l" is as wide as the platform's C long (8 bytes on
+        # Linux and macOS, 4 on Windows), so it is a Java long or int to
+        # match; a standard "=l" is always 4 bytes.
+        import array
+        import struct
+        nativeLong = struct.calcsize("@l")
+        same, other = (JLong, JInt) if nativeLong == 8 else (JInt, JLong)
+        native = array.array("l", [1, -2])
+        self.assertEqual(native.itemsize, nativeLong)
+        self.assertEqual(JArray(same)._canConvertToJava(native), "derived")
+        self.assertEqual(JArray(other)._canConvertToJava(native), "implicit")
+        self.assertEqual(self.take(native), "long[1, -2]" if nativeLong == 8 else "int[1, -2]")
+        standard = self.exporter("=l", [1, -2])
+        self.assertEqual(standard.itemsize, 4)
+        self.assertEqual(JArray(JInt)._canConvertToJava(standard), "derived")
+
     @common.requireNumpy
     def testNumpy(self):
         import numpy as np
@@ -326,8 +370,9 @@ class BufferElementTestCase(common.JPypeTestCase):
             with self.assertRaisesRegex(TypeError, "Ambiguous"):
                 self.take(np.array([1, 2], dtype=dtype))
         # A two dimensional buffer is not a buffer of bytes.
+        # Its items are only convertible, so no overload takes it as stored.
         byte = JArray(JByte)
-        self.assertNotEqual(byte._canConvertToJava(np.zeros((2, 2), dtype=np.uint8)), "derived")
+        self.assertEqual(byte._canConvertToJava(np.zeros((2, 2), dtype=np.uint8)), "implicit")
         self.assertEqual(byte._canConvertToJava(np.zeros(2, dtype=np.uint8)), "derived")
         self.assertEqual(byte._canConvertToJava(np.zeros(0, dtype=np.uint8)), "derived")
         self.assertEqual(JArray(JChar)._canConvertToJava(np.zeros(2, dtype=np.uint8)), "implicit")
