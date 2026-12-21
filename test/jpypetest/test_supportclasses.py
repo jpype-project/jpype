@@ -183,8 +183,25 @@ class JPypeReferenceQueueTestCase(common.JPypeTestCase):
 
     def testRegisterRefIgnoresMissingCleanup(self):
         # A reference without a cleanup function is ignored, not held.
-        objects = [jpype.JClass("java.lang.Object")() for i in range(50)]
+        System = jpype.JClass("java.lang.System")
+        Thread = jpype.JClass("java.lang.Thread")
+        # Let Java release what it can before the first read.  What is left
+        # is held by live Python objects, so the size can no longer shrink
+        # while the references are registered, and a bound of "no larger
+        # than before" cannot be met by a release in between unless the
+        # release is larger than the number of references registered.
+        stable = 0
+        last = -1
+        for i in range(100):
+            System.gc()
+            Thread.sleep(20)
+            size = self.queue.getQueueSize()
+            stable = stable + 1 if size == last else 0
+            last = size
+            if stable >= 3:
+                break
+        objects = [jpype.JClass("java.lang.Object")() for i in range(500)]
         before = self.queue.getQueueSize()
         for obj in objects:
             self.queue.registerRef(obj, 1, 0)
-        self.assertLess(self.queue.getQueueSize(), before + len(objects))
+        self.assertLessEqual(self.queue.getQueueSize(), before)
