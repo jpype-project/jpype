@@ -24,7 +24,10 @@ from jpype import JPackage, java
 import common
 
 # ctypes callbacks installed as a buffer slot by testArrayOfExporterFailingWithoutError
-# are kept for the life of the process, because the type still names them.
+# are kept for the life of the process.  The test restores the slot in a finally
+# block, so the type no longer names a callback after it; either the restore or
+# this list removes the danger of a dangling slot, and the list is a
+# belt-and-braces keepalive.
 _keepAliveGetBuffer = []
 try:
     import numpy as np
