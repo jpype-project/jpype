@@ -1,5 +1,15 @@
-Fixed Java names containing an unpaired UTF-16 surrogate: a class with such a
-member name can now be wrapped (the member keeps its exact name), and a stack
-frame with such a name no longer drops itself and the frames inside it from the
-Python traceback. A Java exception whose message holds an unpaired surrogate
-no longer aborts the process when it reaches Python. Fixes #1577
+Fixed Java names containing an unpaired UTF-16 surrogate. A class with such a
+member name can now be wrapped, and the member keeps its exact name in
+``__name__``, ``__qualname__``, ``repr``, ``str`` and ``__doc__``. A class whose
+own name holds an unpaired surrogate can be wrapped as well; Python cannot spell
+the surrogate in a type name, so ``__name__`` shows it as a ``\udXXXX`` escape.
+A stack frame with such a name is no longer dropped from the Python traceback; it
+keeps the name with the surrogate escaped. A Java exception whose message holds
+an unpaired surrogate no longer aborts the process when it reaches Python, and
+``str()`` of the exception returns the text with the surrogate in it. That text
+cannot be written to a stream whose encoding rejects surrogates, so ``print()`` to
+a strict UTF-8 stdout raises ``UnicodeEncodeError``; use ``errors="replace"`` on
+the stream. ``str()`` of a Java ``String`` with an unpaired surrogate still
+raises ``UnicodeDecodeError``. An internal error whose message is not valid
+UTF-8 now keeps its intended exception type with a placeholder message, where it
+raised ``UnicodeDecodeError``. Fixes #1577
