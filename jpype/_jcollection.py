@@ -119,9 +119,14 @@ class _JList(object):
             self.addAll(ndx.stop, items)
             try:
                 self[ndx.start:ndx.stop].clear()
-            except BaseException:
-                for _ in range(items.size()):
-                    self.remove_(_jtypes.JInt(ndx.stop))
+            except BaseException as err:
+                # The caller must see why the clear failed, even when the
+                # list also refuses to take the new items out again.
+                try:
+                    for _ in range(items.size()):
+                        self.remove_(_jtypes.JInt(ndx.stop))
+                except BaseException as undo_failure:
+                    raise err from undo_failure
                 raise
         else:
             if ndx < 0:

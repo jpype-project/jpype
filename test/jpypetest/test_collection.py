@@ -151,6 +151,18 @@ class CollectionListCase(common.JPypeTestCase):
             jlist[2:] = []
         self.assertEqual(list(jlist), [1, 2, 3, 4])
 
+    def testListSliceUndoFailureKeepsOriginalError(self):
+        # The list refuses to remove the old items and then refuses the
+        # attempt to take the new items out again.  The caller still sees the
+        # first failure, with the second chained as its cause.
+        jlist = JClass("jpype.collection.FailingRemoveList")()
+        jlist.addAll([1, 2, 3, 4])
+        ISE = JClass("java.lang.IllegalStateException")
+        UOE = JClass("java.lang.UnsupportedOperationException")
+        with self.assertRaises(ISE) as cm:
+            jlist[0:2] = [9, 9]
+        self.assertIsInstance(cm.exception.__cause__, UOE)
+
     def testListSliceFromStr(self):
         jlist = JClass("java.util.ArrayList")([1, 2, 3, 4])
         jlist[0:2] = "ab"
