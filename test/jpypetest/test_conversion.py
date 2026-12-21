@@ -243,6 +243,19 @@ class BufferElementTestCase(common.JPypeTestCase):
             pair(Items(b"\x01"))
         self.assertEqual(self.take(Items(b"AB")), "byte[65, 66]")
 
+    def testBytearrayRatingIgnoresLength(self):
+        # An exact bytearray rates the same against a primitive array type
+        # whether or not it is empty, which is why one cached choice serves
+        # every exact bytearray.  byte[] takes it as stored; the others
+        # convert its int items.
+        for jtype, rating in ((JByte, "derived"), (JChar, "implicit"),
+                              (JShort, "implicit"), (JInt, "implicit"),
+                              (JLong, "implicit"), (JFloat, "implicit"),
+                              (JDouble, "implicit"), (JBoolean, "implicit")):
+            for data in (bytearray(), bytearray(b"AB"), bytearray(b"\x00")):
+                with self.subTest(jtype=jtype.__name__, size=len(data)):
+                    self.assertEqual(JArray(jtype)._canConvertToJava(data), rating)
+
     @common.requireInstrumentation
     def testBytearrayOverloadCached(self):
         # An exact bytearray always has format "B", so its overload is
