@@ -952,3 +952,11 @@ class ArrayFromObjectBufferTestCase(common.JPypeTestCase):
             JArray(JInt)([[1, 2], [3, 4]])
         with self.assertRaises(TypeError):
             JArray(JInt)(np.array([[1, 2], [3, 4]], dtype=object))
+
+    def testArrayOfCtypes(self):
+        # A ctypes array has no shape attribute.
+        import ctypes
+        self.assertEqual(list(JArray.of((ctypes.py_object * 3)(1, 2, 3), JInt)), [1, 2, 3])
+        rows = ((ctypes.py_object * 2) * 3)((1, 2), (3, 4), (5, 6))
+        a = JArray.of(rows, JInt)
+        self.assertEqual([list(r) for r in a], [[1, 2], [3, 4], [5, 6]])
