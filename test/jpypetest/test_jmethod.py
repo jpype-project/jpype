@@ -401,7 +401,7 @@ class KeywordArgumentTestCase(common.JPypeTestCase):
                                (Integer, 1), (JClass("java.lang.Double"), 1.0),
                                (JBoolean, True), (JClass("java.lang.Boolean"), True),
                                (JChar, "a"), (JClass("java.lang.Character"), "a")):
-            with self.assertRaises(TypeError, msg=factory):
+            with self.subTest(factory=factory), self.assertRaises(TypeError):
                 factory(value, bogus=1)
         # int() and float() keywords still apply to the Python conversion.
         self.assertEqual(JInt("12", base=8), 10)
@@ -431,6 +431,27 @@ class KeywordArgumentTestCase(common.JPypeTestCase):
         KeywordExceptionInit("message", scale=2)
         KeywordExceptionInit("message")
         self.assertEqual(seen, [2, 1])
+
+    def testEmptyKeywordsFactories(self):
+        Integer = JClass("java.lang.Integer")
+        self.assertEqual(JInt(1, **{}), 1)
+        self.assertEqual(JDouble(1.5, **{}), 1.5)
+        self.assertEqual(Integer(1, **{}), 1)
+        self.assertEqual(JChar("a", **{}), "a")
+        self.assertTrue(JBoolean(True, **{}))
+        self.assertEqual(len(JArray(JInt)([1, 2], **{})), 2)
+
+    def testKeywordsWithoutPositional(self):
+        for factory in (JInt, JLong, JByte, JFloat, JShort, JDouble,
+                        JClass("java.math.BigInteger")):
+            with self.subTest(factory=factory), self.assertRaises(TypeError):
+                factory(bogus=1)
+
+    def testArrayCopyKeywords(self):
+        existing = JArray(JInt)([1, 2, 3])
+        with self.assertRaisesRegex(TypeError, "keyword"):
+            JArray(JInt)(existing, bogus=1)
+        self.assertEqual(len(JArray(JInt)(existing)), 3)
 
 
 class JMethodCodeTestCase(common.JPypeTestCase):
