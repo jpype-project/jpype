@@ -629,6 +629,32 @@ class ArrayTestCase(common.JPypeTestCase):
                     with self.assertRaisesRegex(TypeError, "more than one field"):
                         JArray.of(buf, jtype)
 
+    def testArrayOfPrefixes(self):
+        # Every byte order and alignment prefix is skipped; the size comes
+        # from the buffer, so '@l' (8 bytes) is a long and '=l' (4) an int.
+        try:
+            from _testbuffer import ndarray  # type: ignore[import-not-found]
+        except ImportError:
+            raise common.unittest.SkipTest("_testbuffer not available")
+        for fmt, itemsize, jtype, values in (
+                ("@i", 4, JInt, [1, -3]), ("=i", 4, JInt, [1, -3]),
+                ("!i", 4, JInt, [1, -3]), ("!h", 2, JShort, [1, 300]),
+                ("!d", 8, JDouble, [1.5, -3.0]),
+                ("@l", 8, JLong, [1, -3]), ("=l", 4, JInt, [1, -3])):
+            with self.subTest(fmt=fmt):
+                buf = ndarray(values, shape=[2], format=fmt)
+                self.assertEqual(buf.itemsize, itemsize)
+                ja = JArray.of(buf)
+                self.assertIsInstance(ja, JArray(jtype))
+                self.assertEqual(list(ja), values)
+
+    def testArrayOfScalarPrefix(self):
+        # A buffer with no axis is refused for what it is, whatever its
+        # format prefix.
+        import ctypes
+        with self.assertRaisesRegex(TypeError, "0-dimensional"):
+            JArray.of(memoryview(ctypes.c_int(5)))
+
     @common.requireInstrumentation
     def testArrayOfFaults(self):
         b = bytes([1, 2, 3])
