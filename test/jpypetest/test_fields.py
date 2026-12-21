@@ -353,6 +353,21 @@ class FieldsTestCase(common.JPypeTestCase):
         with self.assertRaisesRegex(AttributeError, "^Field 'caf\u00e9' is not found$"):
             setattr(self.cls, "caf\u00e9", 1)
 
+    def testFieldNotFoundLoneSurrogate(self):
+        # A name that cannot be encoded as UTF-8 is an AttributeError, not a
+        # crash of the interpreter.
+        code = ("import jpype\n"
+                "jpype.startJVM()\n"
+                "C = jpype.JClass('java.lang.Object')\n"
+                "try:\n"
+                "    setattr(C, chr(0xd800) + 'x', 1)\n"
+                "except AttributeError as ex:\n"
+                "    print('AttributeError', len(str(ex)))\n")
+        p = subprocess.run([sys.executable, "-c", code],
+                           capture_output=True, text=True)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn("AttributeError", p.stdout)
+
 class FieldInstanceTestCase(common.JPypeTestCase):
     # A field descriptor used directly is given any object; JNI would read
     # or write through whatever it is given.
