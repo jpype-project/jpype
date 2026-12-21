@@ -1579,12 +1579,13 @@ Set attribute
   classes and objects.  Attributes that begin with an underbar are consider to be
   Python private attributes, unless the class has a Java field of that name, in
   which case the Java field is set.  JPype's own class attributes, such as
-  ``_hints``, still come before a Java field of the same name.  Private attributes are handled by the
-  default Python attribute handler, allowing data to be attached to the Python
-  handle.  This data is invisible to Java and it is retained only on the Python
-  instance.  If an object with Python meta data is passed to Java and Java
-  returns the object, the new Python handle will not contain any of the
-  attached data as this data was lost when the object was passed to Java.
+  ``_hints``, still come before a Java field of the same name.  Private
+  attributes are handled by the default Python attribute handler, allowing data
+  to be attached to the Python handle.  This data is invisible to Java and it is
+  retained only on the Python instance.  If an object with Python meta data is
+  passed to Java and Java returns the object, the new Python handle will not
+  contain any of the attached data as this data was lost when the object was
+  passed to Java.
 
 Hot patching
   A name with a leading ``.`` reaches what the class stores under the name
