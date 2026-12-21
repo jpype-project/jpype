@@ -1861,10 +1861,10 @@ passing a typed null to Java; Java methods, fields and arrays that hold null
 return ``None`` instead.  The Python methods are not aware of this state.
 A null boxed ``Integer`` or ``Double``, for example
 ``i = JObject(None, java.lang.Integer)``, reads as zero in arithmetic
-(``i+1`` is 1), in ``bool()`` (false), and, for ``Integer``, as an index and in ``%d``
-formatting.  It does not read as zero everywhere: ``int()``, ``float()``,
-``math.sqrt()`` of a null ``Integer`` and ordering comparisons such as ``<``
-raise ``TypeError``.  A null ``Character`` is stricter and raises
+(``i+1`` is 1), in ``bool()`` (false), and, for ``Integer``, as an index and
+in ``%d`` formatting.  It does not read as zero everywhere: ``int()``,
+``float()``, ``math.sqrt()`` of a null ``Integer`` and ordering comparisons
+such as ``<`` raise ``TypeError``.  A null ``Character`` is stricter and raises
 ``TypeError`` in arithmetic.  Hashing a null boxed value gives ``hash(None)``.
 
 To test for null, cast the boxed type to a Python type explicitly and the
