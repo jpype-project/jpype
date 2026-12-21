@@ -218,7 +218,7 @@ def _jclassPostImpl(res):
             if cls.getModifiers() & 1 == 0:
                 continue
             wrapper = _jpype.JClass(cls)
-            res._customize(str(cls.getSimpleName()), wrapper)
+            res._customize(_javaName(cls.getSimpleName()), wrapper)
 
 
 def _jclassDoc(cls):

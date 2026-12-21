@@ -257,10 +257,12 @@ class SurrogateNamesTestCase(common.JPypeTestCase):
         self.assertNotIn("\ufffd", doc)
         self.assertIn("K\\ud83d", C.__doc__)
 
-    def surrogateTypes(self, sources):
+    def surrogateTypes(self, sources, nested=()):
         """ Compile classes whose names hold the character U+4E2D, and define
         each in one loader with that character replaced by an unpaired
         surrogate, so classes defined later find the earlier ones by name.
+        The names in nested are classes the sources compile to, which are
+        defined before the sources.
         Returns a dict from the class name, with the surrogate spelled as
         \\ud83d, to the java.lang.Class. """
         tmp = pathlib.Path(tempfile.mkdtemp())
@@ -286,7 +288,7 @@ class SurrogateNamesTestCase(common.JPypeTestCase):
         loader = JClass("java.net.URLClassLoader")(JArray(JClass("java.net.URL"))([url]))
         defLoader = JClass("DefLoader", loader=loader)()
         classes = {}
-        for name, source in sources:
+        for name in list(nested) + [name for name, source in sources]:
             data = (tmp / (name + ".class")).read_bytes()
             data = data.replace("\u4e2d".encode(), b"\xed\xa0\xbd")
             cls = defLoader.define(JArray(JByte)(
@@ -360,6 +362,19 @@ class SurrogateNamesTestCase(common.JPypeTestCase):
     def testFieldReprOfClassWithSurrogateName(self):
         cls, C = self.classWithSurrogateName()
         self.assertEqual(repr(C.__dict__["f"]), "<java field 'f' of 'K\\ud83d'>")
+
+    def testWrapOuterClassWithSurrogateInnerClass(self):
+        # Wrapping a class attaches its public inner classes by simple name;
+        # a surrogate in that name must not make the outer class unusable.
+        classes = self.surrogateTypes([("Outer", (
+            "public class Outer {\n"
+            "  public static class In\u4e2d {}\n"
+            "  public static int one() { return 1; }\n"
+            "}\n"))], nested=["Outer$In\u4e2d"])
+        C = JClass(classes["Outer"])
+        self.assertEqual(C.one(), 1)
+        self.assertTrue(hasattr(C, "In\ud83d"))
+        self.assertIs(getattr(C, "In\ud83d"), JClass(classes["Outer$In\\ud83d"]))
 
 
 @subrun.TestCase
