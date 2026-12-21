@@ -115,6 +115,9 @@ class CallerSensitiveFallbackTestCase(common.JPypeTestCase):
         getDriver = jpype.JClass('java.sql.DriverManager').class_.getMethod('getDriver', String)
         getName = Class.class_.getMethod('getName')
         toString = jpype.JClass('java.lang.Object').class_.getMethod('toString')
+        cast = Class.class_.getMethod('cast', jpype.JClass('java.lang.Object'))
+        getAnnotation = Class.class_.getMethod('getAnnotation', Class.class_)
         self.assertTrue(TypeManager.isCallerSensitiveFallback(forName1))
-        for method in (forName3, getName, getDriver, toString):
+        for method in (forName3, getName, getDriver, toString, cast,
+                       getAnnotation):
             self.assertFalse(TypeManager.isCallerSensitiveFallback(method), str(method))
