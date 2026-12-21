@@ -243,6 +243,44 @@ class BufferElementTestCase(common.JPypeTestCase):
             pair(Items(b"\x01"))
         self.assertEqual(self.take(Items(b"AB")), "byte[65, 66]")
 
+    @common.requireInstrumentation
+    def testBytearrayOverloadCached(self):
+        # An exact bytearray always has format "B", so its overload is
+        # chosen by type and reused.  The fault fires if the call resolves
+        # its overload again instead of using the cache.
+        valueOf = JClass("java.lang.String").valueOf
+        self.assertEqual(str(valueOf(bytearray(b"AB"))), "AB")
+        _jpype.fault("JPMethodDispatch::findOverload::resolve")
+        try:
+            self.assertEqual(str(valueOf(bytearray())), "")
+            self.assertEqual(str(valueOf(bytearray(b"C"))), "C")
+        finally:
+            _jpype.fault(None)
+
+    @common.requireInstrumentation
+    def testBytearraySubclassNotCached(self):
+        # A subclass can change its items, so an overload chosen for one
+        # call is resolved again from the next call's contents.
+        class Items(bytearray):
+            def __getitem__(self, index):
+                return 1.5 if bytearray.__getitem__(self, index) == 0 else 7
+        valueOf = JClass("java.lang.String").valueOf
+        # The exact bytearray fills the cache with the char[] overload.
+        self.assertEqual(str(valueOf(bytearray(b"AB"))), "AB")
+        # The subclass reads its items as 7, which char[] accepts.
+        self.assertEqual(str(valueOf(Items(b"AB"))), "\x07\x07")
+        # Item 0 reads as 1.5, which no overload accepts.  Had the cached
+        # char[] choice been reused, this would convert instead.
+        with self.assertRaises(TypeError):
+            valueOf(Items(b"\x00"))
+        valueOf(Items(b"AB"))
+        _jpype.fault("JPMethodDispatch::findOverload::resolve")
+        try:
+            with self.assertRaises(SystemError):
+                valueOf(Items(b"AB"))
+        finally:
+            _jpype.fault(None)
+
     @common.requireNumpy
     def testNumpy(self):
         import numpy as np
