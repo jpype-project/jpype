@@ -533,10 +533,13 @@ class ArrayTestCase(common.JPypeTestCase):
             JArray.of(Interrupted())
 
     @common.unittest.skipIf(sys.version_info < (3, 12), "__buffer__ needs Python 3.12")
-    def testArrayOfInterruptOnEachBufferRequest(self):
-        # An interrupt is not a refusal.  It must come back to the caller
-        # whichever of the three requests raises it, and not be cleared
-        # while a simpler request is tried.
+    def testArrayOfInterruptStillPropagatesOnEachBufferRequest(self):
+        # Pins behaviour that JArray.of() already has: an interrupt is not a
+        # refusal, so it comes back to the caller whichever of the three
+        # requests raises it.  The loop in arrayFromBuffer lets it through,
+        # and the change that routes the other buffer probes through
+        # JPPyBuffer::clearRefusal() does not touch that loop, so this test
+        # does not fail without that change.
         import inspect
         flagsOf = inspect.BufferFlags
 
