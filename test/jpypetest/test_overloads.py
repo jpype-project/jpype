@@ -833,6 +833,17 @@ class DispatchCacheStaleTestCase(common.JPypeTestCase):
             del Plain.__call__
         self.assertEqual(DC.take(Plain()), "take(Object)")
 
+    def testDeleteMissingSpecialName(self):
+        # A failed change raises its own error, even when the name cannot
+        # be encoded as UTF-8.
+        String = JClass('java.lang.String')
+        # The first case passes without the fix (a baseline); the lone
+        # surrogate below is the regression check.
+        with self.assertRaises(AttributeError):
+            del String.__missing__
+        with self.assertRaises(AttributeError):
+            delattr(String, "__a\ud800bc")
+
     @common.requireInstrumentation
     def testUnchangedClassesStillCached(self):
         # A user class, and an instance call on a Java object, keep using
