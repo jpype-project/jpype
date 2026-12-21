@@ -610,6 +610,21 @@ class DispatchCacheContentsTestCase(common.JPypeTestCase):
         with self.assertRaisesRegex(TypeError, "Ambiguous"):
             method(ambiguous)
 
+    def callCached(self, method, arg):
+        # Call twice. When the build is instrumented, the second call must
+        # come from the cache: the fault fires if it resolves its overload.
+        # The fault is armed only around that call, so a failure here
+        # cannot reach the next one.  Without _jpype.fault it only calls
+        # twice and does not check the cache.
+        method(arg)
+        if not hasattr(_jpype, "fault"):
+            return method(arg)
+        _jpype.fault("JPMethodDispatch::findOverload::resolve")
+        try:
+            return method(arg)
+        finally:
+            _jpype.fault(None)
+
     def testStringLength(self):
         # A one character string also converts to char.
         self.checkHistory(self.Contents.c, "a", "abc")
@@ -766,7 +781,8 @@ class DispatchCacheContentsTestCase(common.JPypeTestCase):
             @property  # type: ignore[misc]
             def __class__(self):
                 raise RuntimeError("no class")
-        self.assertEqual(JClass("java.lang.Math").abs(Bad(-1.5)), 1.5)
+        self.assertEqual(self.callCached(JClass("java.lang.Math").abs,
+                                         Bad(-1.5)), 1.5)
 
     @common.requireInstrumentation
     def testTypeDecidedStillCached(self):
@@ -808,8 +824,10 @@ class DispatchCacheContentsTestCase(common.JPypeTestCase):
         JL = JArray(JLong)
         JD = JArray(JDouble)
         for _ in range(3):
-            self.assertEqual(self.Contents.h(JD([1.5])), "h(double[])")
-            self.assertEqual(self.Contents.h(JL([1, 2])), "h(long[])")
+            self.assertEqual(self.callCached(self.Contents.h, JD([1.5])),
+                             "h(double[])")
+            self.assertEqual(self.callCached(self.Contents.h, JL([1, 2])),
+                             "h(long[])")
 
 
 class VarArgsHierarchyTestCase(common.JPypeTestCase):
