@@ -3,3 +3,5 @@ exactly ``T``.  It also accepted subclasses of ``T``, and anything else
 ``isinstance(obj, T)`` accepts, as ``instanceof=`` does.  The built-in
 ``datetime`` to ``java.time.Instant`` conversion now uses ``instanceof=``,
 so subclasses such as ``pandas.Timestamp`` still convert.
+Code that relied on ``exact=`` accepting subclasses, ABCs or runtime
+checkable ``Protocol`` types, as 1.7.1 did, must now use ``instanceof=``.
