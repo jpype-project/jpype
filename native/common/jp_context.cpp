@@ -54,6 +54,21 @@ static struct sigaction jvmSignalSnapshot[jvmSignalCount];
 static bool preJVMSignalsSaved = false;
 static bool jvmSignalsSaved = false;
 
+// The JVM also replaces the handlers for SIGINT, SIGTERM and SIGHUP unless
+// the signal is ignored or -Xrs is given, and for SIGQUIT (thread dumps)
+// unless -Xrs is given.  After DestroyJavaVM they hand the signal to a
+// dispatcher that is gone, so the signal is dropped.
+static const int userSignals[] = {SIGINT, SIGTERM, SIGHUP, SIGQUIT};
+static const size_t userSignalCount = sizeof (userSignals) / sizeof (userSignals[0]);
+static struct sigaction preJVMUserSignals[userSignalCount];
+static struct sigaction jvmUserSignals[userSignalCount];
+
+static void snapshotUserSignals(struct sigaction* dest)
+{
+	for (size_t i = 0; i < userSignalCount; i++)
+		sigaction(userSignals[i], nullptr, &dest[i]);
+}
+
 static void snapshotSignals(struct sigaction* dest)
 {
 	// Querying a valid signal cannot fail, so no error handling here.
@@ -104,6 +119,20 @@ static void restorePreJVMSignals()
 		return;  // GCOVR_EXCL_LINE
 	for (size_t i = 0; i < jvmSignalCount; i++)
 		sigaction(jvmSignals[i], &preJVMSignalSnapshot[i], nullptr);
+	// Only where the JVM's handler is still installed: one set since, such
+	// as Python's signal.signal(), is kept.
+	if (!jvmSignalsSaved)
+		return;  // GCOVR_EXCL_LINE
+	for (size_t i = 0; i < userSignalCount; i++)
+	{
+		struct sigaction current;
+		if (sigaction(userSignals[i], nullptr, &current) != 0)
+			continue;  // GCOVR_EXCL_LINE
+		if (activeHandler(current) != activeHandler(jvmUserSignals[i])
+				|| activeHandler(current) == activeHandler(preJVMUserSignals[i]))
+			continue;
+		sigaction(userSignals[i], &preJVMUserSignals[i], nullptr);
+	}
 }
 #endif
 
@@ -271,6 +300,7 @@ void JPContext::startJVM(const string& vmPath, const StringVector& args,
 	JP_TRACE("Create JVM");
 #ifndef WIN32
 	snapshotSignals(preJVMSignalSnapshot);
+	snapshotUserSignals(preJVMUserSignals);
 	preJVMSignalsSaved = true;
 #endif
 	try
@@ -294,6 +324,7 @@ void JPContext::startJVM(const string& vmPath, const StringVector& args,
 
 #ifndef WIN32
 	snapshotSignals(jvmSignalSnapshot);
+	snapshotUserSignals(jvmUserSignals);
 	jvmSignalsSaved = true;
 #endif
 
