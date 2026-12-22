@@ -1,0 +1,5 @@
+On Android, ``java.lang.Class.forName(String)`` called from Python now finds
+the application's classes.  JPype routed every method of ``Class``,
+``ClassLoader`` and ``DriverManager`` through a reflective call there, which
+made ``forName`` use the boot class loader; now only ``forName`` gets special
+handling and the other methods are called directly.
