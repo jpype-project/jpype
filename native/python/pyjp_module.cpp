@@ -942,6 +942,19 @@ void PyJPModule_rethrow(const JPStackInfo& info)
 	JP_TRACE_OUT; // GCOVR_EXCL_LINE
 }
 
+// Convert a buffer of Python objects to a primitive array item by item, as a
+// list is. The number of dimensions comes from the buffer, because the source
+// need not have a shape (a ctypes array does not).
+static PyObject *PyJPModule_convertObjectBuffer(PyObject *source, PyObject *dtype, int ndim)
+{
+	JP_PY_TRY("PyJPModule_convertObjectBuffer");
+	JPPyObject jpype_module = JPPyObject::call(PyImport_ImportModule("jpype"));
+	JPPyObject JArray = JPPyObject::call(PyObject_GetAttrString(jpype_module.get(), "JArray"));
+	JPPyObject array_type = JPPyObject::call(PyObject_CallFunction(JArray.get(), "Oi", dtype, ndim));
+	return PyObject_CallFunctionObjArgs(array_type.get(), source, nullptr);
+	JP_PY_CATCH(nullptr);
+}
+
 static PyObject *PyJPModule_convertBuffer(JPPyBuffer& buffer, PyObject *dtype, PyObject *source)
 {
 	JPContext *context = PyJPModule_getContext();
@@ -977,6 +990,10 @@ static PyObject *PyJPModule_convertBuffer(JPPyBuffer& buffer, PyObject *dtype, P
 			// Not a primitive type - use fallback path for element-by-element conversion
 			return PyJPModule_convertBufferFallback(source, dtype);
 		}
+		// A buffer of Python objects is converted item by item, as a list is.
+		// A 0-d buffer is reported below.
+		if (isObjectFormat(view.format) && view.ndim >= 1)
+			return PyJPModule_convertObjectBuffer(source, dtype, view.ndim);
 	} else
 	{
 		switch (format[0])
