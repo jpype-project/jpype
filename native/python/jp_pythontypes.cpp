@@ -483,6 +483,13 @@ JPPyBuffer::JPPyBuffer(PyObject* obj, int flags)
 	m_Valid = (ret != -1);
 }
 
+void JPPyBuffer::clearRefusal()
+{
+	if (PyErr_Occurred() && !PyErr_ExceptionMatches(PyExc_Exception))
+		JP_RAISE_PYTHON();
+	PyErr_Clear();
+}
+
 JPPyBuffer::~JPPyBuffer()
 {
 	if (m_Valid)

@@ -234,7 +234,7 @@ void JPFloatType::setArrayRange(JPJavaFrame& frame, jarray a,
 			return;
 		} else
 		{
-			PyErr_Clear();
+			JPPyBuffer::clearRefusal();
 		}
 	}
 

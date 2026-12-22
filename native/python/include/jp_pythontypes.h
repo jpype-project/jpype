@@ -411,6 +411,17 @@ public:
 	JPPyBuffer(PyObject* obj, int flags);
 	~JPPyBuffer();
 
+	/**
+	 * Discard the error left by a refused request so that an alternative
+	 * method can be tried.
+	 *
+	 * A refusal is an Exception (BufferError, or ValueError from numpy).
+	 * Anything else, such as KeyboardInterrupt or SystemExit, is not a
+	 * refusal and is thrown as a Python error instead of being cleared.
+	 * Nothing is thrown if no error is set.
+	 */
+	static void clearRefusal();
+
 	char *getBufferPtr(std::vector<Py_ssize_t>& indices) const;
 
 	Py_buffer& getView()
