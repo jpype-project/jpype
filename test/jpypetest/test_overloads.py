@@ -877,6 +877,188 @@ class DispatchCacheContentsTestCase(common.JPypeTestCase):
                              "h(long[])")
 
 
+class DispatchCacheStaleTestCase(common.JPypeTestCase):
+    """A cached overload is not reused after something that changes the
+    resolution: a conversion added later, or a change to the argument's
+    class."""
+
+    def testConversionAddedAfterUse(self):
+        # A conversion added later can make another overload the better
+        # match.
+        from jpype import JConversion
+
+        class Foo:
+            pass
+
+        @JConversion('java.lang.Object', instanceof=Foo)
+        def _o(jcls, obj):
+            return JString('O')
+        sb = JClass('java.lang.StringBuilder')()
+        sb.append(Foo())
+
+        @JConversion('java.lang.String', instanceof=Foo)
+        def _s(jcls, obj):
+            return JString('S')
+        sb.append(Foo())
+        self.assertEqual(sb.toString(), 'OS')
+
+    def testAbcRegisterAfterUse(self):
+        # abc.register changes what an argument is an instance of without
+        # changing its type, so a conversion for the abstract class applies
+        # to the next call.
+        import abc
+        from jpype import JConversion
+
+        class Abc(abc.ABC):
+            pass
+
+        class Foo:
+            pass
+
+        @JConversion('java.lang.Object', instanceof=Foo)
+        def _o(jcls, obj):
+            return JString('O')
+
+        @JConversion('java.lang.String', instanceof=Abc)
+        def _s(jcls, obj):
+            return JString('S')
+        sb = JClass('java.lang.StringBuilder')()
+        sb.append(Foo())
+        sb.append(Foo())
+        Abc.register(Foo)
+        sb.append(Foo())
+        self.assertEqual(sb.toString(), 'OOS')
+
+    @common.requireInstrumentation
+    def testExclusionAddedAfterUse(self):
+        # An exclusion added later is seen by the next call, even when it
+        # does not concern the overload that was cached.  The fault fires
+        # if that call is served from the cache instead of being resolved.
+        from jpype import JConversion
+
+        class Foo:
+            pass
+
+        class Other:
+            pass
+
+        @JConversion('java.lang.Object', instanceof=Foo)
+        def _o(jcls, obj):
+            return JString('O')
+
+        @JConversion('java.lang.String', instanceof=Foo)
+        def _s(jcls, obj):
+            return JString('S')
+        sb = JClass('java.lang.StringBuilder')()
+        sb.append(Foo())
+        JConversion('java.lang.String', excludes=Other)
+        _jpype.fault("JPMethodDispatch::findOverload::resolve")
+        try:
+            with self.assertRaises(SystemError):
+                sb.append(Foo())
+        finally:
+            _jpype.fault(None)
+        # An exclusion of the argument's own type changes the result.
+        JConversion('java.lang.String', excludes=Foo)
+        sb.append(Foo())
+        self.assertEqual(sb.toString(), 'SO')
+
+    def testTypeGainsIndex(self):
+        # A class changed after a call resolves as a fresh class would.
+        # The two calls with A are back to back: the cache holds only the
+        # last overload chosen.
+        Math = JClass('java.lang.Math')
+
+        class B:
+            def __float__(self):
+                return -5.0
+
+            def __index__(self):
+                return -5
+        self.assertEqual(repr(Math.abs(B())), '5')
+
+        class A:
+            def __float__(self):
+                return -5.0
+        self.assertEqual(repr(Math.abs(A())), '5.0')
+        A.__index__ = lambda self: -5
+        self.assertEqual(repr(Math.abs(A())), '5')
+
+    def testJavaClassMadeCallable(self):
+        # A Java class given __call__ after a call matches a functional
+        # interface, as a fresh call would find.
+        DC = JClass('jpype.overloads.DispatchCache')
+        Plain = JClass('jpype.overloads.DispatchCache$Plain')
+        self.assertEqual(DC.take(Plain()), "take(Object)")
+        Plain.__call__ = lambda self: 1
+        try:
+            self.assertEqual(DC.take(Plain()), "take(Supplier)")
+        finally:
+            del Plain.__call__
+        self.assertEqual(DC.take(Plain()), "take(Object)")
+
+    def testAttributeConversionAddedAfterUse(self):
+        from jpype import JConversion
+
+        class Foo:
+            tag = 1
+
+        @JConversion('java.lang.Object', instanceof=Foo)
+        def _o(jcls, obj):
+            return JString('O')
+        sb = JClass('java.lang.StringBuilder')()
+        sb.append(Foo())
+
+        @JConversion('java.lang.String', attribute='tag')
+        def _s(jcls, obj):
+            return JString('S')
+        sb.append(Foo())
+        self.assertEqual(sb.toString(), 'OS')
+
+    def testJavaClassCustomizedCallable(self):
+        # _customize of a special method drops the cached overloads as
+        # setting the attribute does.
+        DC = JClass('jpype.overloads.DispatchCache')
+        Plain = JClass('jpype.overloads.DispatchCache$Plain')
+        self.assertEqual(DC.take(Plain()), "take(Object)")
+        Plain._customize('__call__', lambda self: 1)
+        try:
+            self.assertEqual(DC.take(Plain()), "take(Supplier)")
+        finally:
+            del Plain.__call__
+        self.assertEqual(DC.take(Plain()), "take(Object)")
+
+    def testDeleteMissingSpecialName(self):
+        # A failed change raises its own error, even when the name cannot
+        # be encoded as UTF-8.
+        String = JClass('java.lang.String')
+        # The first case passes without the fix (a baseline); the lone
+        # surrogate below is the regression check.
+        with self.assertRaises(AttributeError):
+            del String.__missing__
+        with self.assertRaises(AttributeError):
+            delattr(String, "__a\ud800bc")
+
+    @common.requireInstrumentation
+    def testUnchangedClassesStillCached(self):
+        # A user class, and an instance call on a Java object, keep using
+        # the cache.
+        class A:
+            def __float__(self):
+                return -5.0
+        Math = JClass('java.lang.Math')
+        sb = JClass('java.lang.StringBuilder')()
+        calls = [(Math.abs, A), (sb.append, lambda: "a"),
+                 (sb.append, lambda: JInt(1))]
+        for method, make in calls:
+            method(make())
+            _jpype.fault("JPMethodDispatch::findOverload::resolve")
+            try:
+                method(make())
+            finally:
+                _jpype.fault(None)
+
+
 class VarArgsHierarchyTestCase(common.JPypeTestCase):
     """Fixed-arity vs varargs overload specificity across primitives,
     Object, a Parent/Child hierarchy, and an unrelated type.
