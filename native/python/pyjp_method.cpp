@@ -133,7 +133,17 @@ static PyObject *PyJPMethod_get(PyJPMethod *self, PyObject *obj, PyObject *type)
 static PyObject *PyJPMethod_call(PyJPMethod *self, PyObject *args, PyObject *kwargs)
 {
 	JP_PY_TRY("PyJPMethod_call");
+	// A method object can outlive shutdownJVM(), which frees its class, so
+	// the frame (which raises JVMNotRunning) comes before anything reads it.
 	JPJavaFrame frame = JPJavaFrame::outer();
+	// Java has no keyword arguments, so they would otherwise be dropped.
+	if (kwargs != nullptr && PyDict_Size(kwargs) > 0)
+	{
+		PyErr_Format(PyExc_TypeError, "%s.%s() takes no keyword arguments",
+				self->m_Method->getClass()->getCanonicalName().c_str(),
+				self->m_Method->getName().c_str());
+		return nullptr;
+	}
 	JP_TRACE(self->m_Method->getName());
 	// Clear any pending interrupts if we are on the main thread
 	if (hasInterrupt())
@@ -152,7 +162,7 @@ static PyObject *PyJPMethod_call(PyJPMethod *self, PyObject *args, PyObject *kwa
 	JP_PY_CATCH(nullptr); // GCOVR_EXCL_LINE
 }
 
-static PyObject *PyJPMethod_matches(PyJPMethod *self, PyObject *args, PyObject *kwargs)
+static PyObject *PyJPMethod_matches(PyJPMethod *self, PyObject *args)
 {
 	JP_PY_TRY("PyJPMethod_matches");
 	JPJavaFrame frame = JPJavaFrame::outer();
