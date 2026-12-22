@@ -229,7 +229,7 @@ protected:
 	JPClassRef           m_Class;
 	JPClass*             m_SuperClass;
 	JPClassList          m_Interfaces;
-	JPMethodDispatch*    m_Constructors;
+	JPMethodDispatch*    m_Constructors{};
 	JPMethodDispatchList m_Methods;
 	JPFieldList          m_Fields;
 	string               m_CanonicalName;
