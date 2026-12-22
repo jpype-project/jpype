@@ -166,6 +166,157 @@ class CustomizerTestCase(common.JPypeTestCase):
         with self.assertRaises(AttributeError):
             IStackImpl().remove(None)
 
+    def testStickyRetroactive(self):
+        # A sticky method registered after the JVM started also reaches the
+        # classes that already exist, not only the ones created later
+        # (#1644).
+        ILate = jpype.JClass("jpype.override.Overrides.ILate")
+        ILateImpl = jpype.JClass("jpype.override.Overrides.ILateImpl")
+        ILateOverride = jpype.JClass("jpype.override.Overrides.ILateOverride")
+
+        class PythonDefined(ILateImpl, internal=True):
+            pass
+
+        class PythonOverride(ILateOverride, internal=True):
+            def remove(self, obj):
+                return 3
+        own = PythonOverride.__dict__["remove"]
+        seen = []
+
+        @jpype.JImplementationFor("jpype.override.Overrides.ILate")
+        class _Late:
+            def __jclass_init__(cls):
+                # Hooks run before the sticky methods are installed, as
+                # for a class created later.
+                seen.append((cls, isinstance(cls.__dict__.get("remove"), jpype.JMethod)))
+
+            @jpype.JOverride(sticky=True, rename="remove_")
+            def remove(self, obj):
+                return self.remove_(obj) + 100
+
+        ILateSub = jpype.JClass("jpype.override.Overrides.ILateSub")
+        self.assertEqual(ILateImpl().remove(None), 101)
+        self.assertEqual(ILateOverride().remove(None), 102)
+        self.assertEqual(ILateSub().remove(None), 101)
+        # A class defined in Python inherits the sticky method, but keeps a
+        # method it defines itself, as when registered up front.
+        self.assertIs(PythonDefined.remove, _Late.__dict__["remove"])
+        self.assertIs(PythonOverride.__dict__["remove"], own)
+        for cls in (ILate, ILateImpl, ILateOverride, ILateSub):
+            self.assertIs(cls.__dict__["remove"], _Late.__dict__["remove"])
+            self.assertEqual(str(cls.remove_), cls.__name__ + ".remove")
+        self.assertIn((ILateImpl, True), seen)
+        self.assertIn((ILateOverride, True), seen)
+        self.assertIn((ILateSub, True), seen)
+
+    # Pins the run-once behaviour.  It passes without the once-only guard,
+    # because no class is created while the walk runs; the test that fails
+    # without the guard is testJClassInitRunsOnceWhenHookLoadsClass.
+    def testStickyRetroactiveStacked(self):
+        # Several sticky customizers registered after the classes exist
+        # give the result they give when registered up front (see
+        # testStickyMismatchedRenameStack): the last of equal renames wins
+        # and the true original survives under the rename; a different
+        # rename leaves its target unset.  Each customizer's hook runs once
+        # per class.
+        name = "jpype.override.Overrides.ILateStack"
+        ILateStack = jpype.JClass(name)
+        ILateStackImpl = jpype.JClass(name + "Impl")
+        seen = {}
+
+        def hook(tag):
+            def init(cls):
+                seen[(tag, cls.__name__)] = seen.get((tag, cls.__name__), 0) + 1
+            return init
+
+        @jpype.JImplementationFor(name)
+        class _LateA:
+            __jclass_init__ = hook("A")
+
+            @jpype.JOverride(sticky=True, rename="remove_")
+            def remove(self, obj):
+                return self.remove_(obj) + 100
+
+        self.assertEqual(ILateStackImpl().remove(None), 101)
+
+        @jpype.JImplementationFor(name)
+        class _LateB:
+            __jclass_init__ = hook("B")
+
+            @jpype.JOverride(sticky=True, rename="remove_")
+            def remove(self, obj):
+                return self.remove_(obj) + 1000
+
+        self.assertEqual(ILateStackImpl().remove(None), 1001)
+
+        @jpype.JImplementationFor(name)
+        class _LateC:
+            __jclass_init__ = hook("C")
+
+            @jpype.JOverride(sticky=True, rename="orig_remove")
+            def remove(self, obj):
+                return self.orig_remove(obj) + 10000
+
+        ILateStackSub = jpype.JClass(name + "Sub")
+        for cls in (ILateStack, ILateStackImpl, ILateStackSub):
+            self.assertIs(cls.__dict__["remove"], _LateC.__dict__["remove"])
+            self.assertEqual(str(cls.remove_), cls.__name__ + ".remove")
+            self.assertIsNone(cls.__dict__.get("orig_remove"))
+        for cls in (ILateStackImpl, ILateStackSub):
+            with self.assertRaises(AttributeError):
+                cls().remove(None)
+        for tag in "ABC":
+            for cls in (ILateStack, ILateStackImpl, ILateStackSub):
+                self.assertEqual(seen.get((tag, cls.__name__)), 1,
+                                 (tag, cls.__name__))
+
+    # Pins the run-once behaviour.  It passes without the once-only guard,
+    # because no class is created while the walk runs; the test that fails
+    # without the guard is testJClassInitRunsOnceWhenHookLoadsClass.
+    def testJClassInitRunsOnceRetroactive(self):
+        # A hook registered after the classes exist runs exactly once for
+        # each class: the target, a class that already exists, and a class
+        # created afterward.
+        name = "jpype.override.Overrides.IHookCount"
+        IHookCount = jpype.JClass(name)
+        IHookCountImpl = jpype.JClass(name + "Impl")
+        seen = []
+
+        @jpype.JImplementationFor(name)
+        class _Count:
+            def __jclass_init__(cls):
+                seen.append(cls)
+
+            @jpype.JOverride(sticky=True, rename="remove_")
+            def remove(self, obj):
+                return self.remove_(obj) + 100
+
+        IHookCountSub = jpype.JClass(name + "Sub")
+        for cls in (IHookCount, IHookCountImpl, IHookCountSub):
+            self.assertEqual(seen.count(cls), 1, cls.__name__)
+        self.assertEqual(len(seen), 3)
+        self.assertEqual(IHookCountSub().remove(None), 101)
+
+    def testJClassInitRunsOnceWhenHookLoadsClass(self):
+        # A class created by the hook while the existing classes are being
+        # customized is found by the walk as well as by its own creation.
+        # The hook must still run once for it.
+        name = "jpype.override.Overrides.IHookLoad"
+        IHookLoad = jpype.JClass(name)
+        IHookLoadImpl = jpype.JClass(name + "Impl")
+        seen = []
+
+        @jpype.JImplementationFor(name)
+        class _Load:
+            def __jclass_init__(cls):
+                seen.append(cls.__name__)
+                if cls.__name__ == IHookLoad.__name__:
+                    jpype.JClass(name + "Sub")
+
+        self.assertEqual(sorted(seen), [IHookLoad.__name__,
+                                        IHookLoadImpl.__name__,
+                                        name + "Sub"])
+
     def testRetroactiveCustomizerComposition(self):
         # https://github.com/jpype-project/jpype/issues/1476
         #
