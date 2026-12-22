@@ -14,7 +14,9 @@
    See NOTICE file for details.
  *****************************************************************************/
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
+#include <cstring>
 #include <Python.h>
 #include <frameobject.h>
 #include <structmember.h>
@@ -258,6 +260,8 @@ PyObject* PyJPClass_FromSpecWithBases(PyType_Spec *spec, PyObject *bases, Py_ssi
 #else
 	// Python lacks a FromSpecWithMeta so we are going to have to fake it here.
 	auto* type = (PyTypeObject*) PyJPClass_Type->tp_alloc(PyJPClass_Type, 0);
+	if (type == nullptr)
+		return nullptr;
 	auto* heap = (PyHeapTypeObject*) type;
 	type->tp_flags = spec->flags | Py_TPFLAGS_HEAPTYPE;
 	type->tp_name = spec->name;
@@ -406,8 +410,14 @@ PyObject* PyJPClass_FromSpecWithBases(PyType_Spec *spec, PyObject *bases, Py_ssi
 			case Py_nb_floor_divide:
 				heap->as_number.nb_floor_divide = (binaryfunc) slot->pfunc;
 				break;
+			case Py_nb_true_divide:
+				heap->as_number.nb_true_divide = (binaryfunc) slot->pfunc;
+				break;
 			case Py_nb_divmod:
 				heap->as_number.nb_divmod = (binaryfunc) slot->pfunc;
+				break;
+			case Py_nb_remainder:
+				heap->as_number.nb_remainder = (binaryfunc) slot->pfunc;
 				break;
 			case Py_tp_getset:
 				type->tp_getset = (PyGetSetDef*) slot->pfunc;
@@ -464,7 +474,7 @@ PyObject* PyJPClass_FromSpecWithBases(PyType_Spec *spec, PyObject *bases, Py_ssi
 	((PyJPClass*) type)->nullBoxed = nullptr;
 
 	PyType_Ready(type);
-	PyDict_SetItemString(type->tp_dict, "__module__", PyUnicode_FromString("_jpype"));
+	PyDict_SetItemString(type->tp_dict, "__module__", JPPyObject::call(PyUnicode_FromString("_jpype")).get());
 
 	if (offset == -1 && PyJPClass_concrete(type) == -1)
 	{
@@ -714,9 +724,17 @@ int PyJPClass_init(PyObject *self, PyObject *args, PyObject *kwargs)
 static void PyJPClass_dealloc(PyJPClass *self)
 {
 	JP_PY_TRY("PyJPClass_dealloc");
-	PyObject_GC_UnTrack(self);
-	PyJPClass_clear(self);
-	Py_TYPE(self)->tp_free(self);
+	// Our own field; type_dealloc frees the rest of the type (its bases,
+	// names and place among its bases' subclasses).  The type's reference
+	// to this metaclass, a heap type, is ours to drop, as subtype_dealloc
+	// does for a metaclass written in Python.
+	// m_Doc is released after the type is untracked and freed.
+	PyTypeObject *meta = Py_TYPE(self);
+	PyObject *doc = self->m_Doc;
+	self->m_Doc = nullptr;
+	PyType_Type.tp_dealloc((PyObject*) self);
+	Py_XDECREF(doc);
+	Py_DECREF(meta);
 	JP_PY_CATCH_NONE(); // GCOVR_EXCL_LINE
 }
 
@@ -781,6 +799,25 @@ PyObject* PyJPClass_mro(PyTypeObject *self)
 	return obj;
 }
 
+// Whether the metaclass has a data descriptor of this name, which Python's
+// own setattr would use ahead of anything in the class.
+static bool PyJPClass_hasMetaDataDescriptor(PyTypeObject *meta, PyObject *name)
+{
+	PyObject *mro = meta->tp_mro;
+	if (mro == nullptr)
+		return false;
+	for (Py_ssize_t i = 0; i < PyTuple_Size(mro); ++i)
+	{
+		PyObject *dict = ((PyTypeObject*) PyTuple_GetItem(mro, i))->tp_dict;
+		if (dict == nullptr)
+			continue;
+		PyObject *attr = PyDict_GetItem(dict, name);
+		if (attr != nullptr)
+			return Py_TYPE(attr)->tp_descr_set != nullptr;
+	}
+	return false;
+}
+
 PyObject *PyJPClass_getattro(PyObject *obj, PyObject *name)
 {
 	JP_PY_TRY("PyJPClass_getattro");
@@ -810,10 +847,30 @@ PyObject *PyJPClass_getattro(PyObject *obj, PyObject *name)
 	if (!PyObject_IsInstance(attr.get(), (PyObject*) & PyProperty_Type))
 		return attr.keep();
 
-	const char *name_str = PyUnicode_AsUTF8(name);
-	PyErr_Format(PyExc_AttributeError, "Field '%s' is static", name_str);
+	// %U takes the name object, so a name with an unpaired surrogate works.
+	PyErr_Format(PyExc_AttributeError, "Field '%U' is static", name);
 	return nullptr;
 	JP_PY_CATCH(nullptr);
+}
+
+// A special method (__call__, __index__, ...) added to or removed from a
+// Java class can change which overload its instances match, so the cached
+// overloads are dropped.  JPype's own setup (_hints, inner classes,
+// __javadoc__) does not.
+static void dropCachedOverloads(PyObject *name)
+{
+	if (!PyUnicode_Check(name) || PyUnicode_GetLength(name) < 5)
+		return;
+	const char *s = PyUnicode_AsUTF8(name);
+	if (s == nullptr)
+	{
+		PyErr_Clear();
+		return;
+	}
+	size_t n = strlen(s);
+	if (strncmp(s, "__", 2) == 0 && strcmp(s + n - 2, "__") == 0
+			&& strcmp(s, "__javadoc__") != 0)
+		JPClassHints::s_Generation++;
 }
 
 int PyJPClass_setattro(PyObject *self, PyObject *attr_name, PyObject *v)
@@ -828,15 +885,28 @@ int PyJPClass_setattro(PyObject *self, PyObject *attr_name, PyObject *v)
 		return -1;
 	}
 
-	// Private members are accessed directly
-	if (PyUnicode_GetLength(attr_name) && PyUnicode_ReadChar(attr_name, 0) == '_')
-		return PyType_Type.tp_setattro(self, attr_name, v);
-
 	JPPyObject f = JPPyObject::accept(PyJP_GetAttrDescriptor((PyTypeObject*) self, attr_name));
+	if (f.isNull() && PyErr_Occurred())
+		return -1;
+
+	// Private members are accessed directly, unless the name is a Java
+	// field, as Java names may start with "_" too.  A data descriptor of the
+	// metaclass, such as _hints, still comes first, as it does in Python.
+	if (PyUnicode_GetLength(attr_name) && PyUnicode_ReadChar(attr_name, 0) == '_'
+			&& (f.isNull() || Py_TYPE(f.get()) != PyJPField_Type
+			|| PyJPClass_hasMetaDataDescriptor(Py_TYPE(self), attr_name)))
+	{
+		int ret = PyType_Type.tp_setattro(self, attr_name, v);
+		// A failed change leaves its own error, which the name check
+		// must not clear.
+		if (ret == 0)
+			dropCachedOverloads(attr_name);
+		return ret;
+	}
+
 	if (f.isNull())
 	{
-		const char *name_str = PyUnicode_AsUTF8(attr_name);
-		PyErr_Format(PyExc_AttributeError, "Field '%s' is not found", name_str);
+		PyErr_Format(PyExc_AttributeError, "Field '%U' is not found", attr_name);
 		return -1;
 	}
 
@@ -845,10 +915,9 @@ int PyJPClass_setattro(PyObject *self, PyObject *attr_name, PyObject *v)
 		return desc(f.get(), self, v);
 
 	// Not a descriptor
-	const char *name_str = PyUnicode_AsUTF8(attr_name);
 	PyErr_Format(PyExc_AttributeError,
-			"Static field '%s' is not settable on Java '%s' object",
-			name_str, ((PyTypeObject*) self)->tp_name);
+			"Static field '%U' is not settable on Java '%s' object",
+			attr_name, ((PyTypeObject*) self)->tp_name);
 	return -1;
 	JP_PY_CATCH(-1);
 }
@@ -1247,6 +1316,73 @@ static PyObject *PyJPClass_array(PyJPClass *self, PyObject *item)
 	JP_PY_CATCH(nullptr);
 }
 
+// Java (long)d: NaN is 0, out of range saturates.
+static jlong PyJPClass_saturate(jdouble d)
+{
+	if (d != d)
+		return 0;
+	if (d >= 9223372036854775807.0)
+		return INT64_MAX;
+	if (d <= -9223372036854775808.0)
+		return INT64_MIN;
+	return (jlong) d;
+}
+
+// Truncate a source which is not an integer toward zero, saturated to a long.
+// NaN is 0.  Returns false with the Python error set.
+static bool PyJPClass_truncate(PyObject *other, jlong &w)
+{
+	PyNumberMethods *nb = Py_TYPE(other)->tp_as_number;
+	bool exact = nb->nb_int != nullptr;
+#if PY_VERSION_HEX < 0x030b0000
+	// Fraction has no __int__ before 3.11, so int() uses its __trunc__.
+	exact = exact || PyObject_HasAttrString((PyObject*) Py_TYPE(other), "__trunc__");
+#endif
+	if (!exact)
+	{
+		jdouble d = PyFloat_AsDouble(other);
+		if (d == -1.0 && PyErr_Occurred())
+			return false;
+		w = PyJPClass_saturate(d);
+		return true;
+	}
+
+	// Exact for any size of number
+	PyObject *integer = PyNumber_Long(other);
+	if (integer != nullptr)
+	{
+		int overflow = 0;
+		w = (jlong) PyLong_AsLongLongAndOverflow(integer, &overflow);
+		if (overflow != 0)
+			w = overflow > 0 ? INT64_MAX : INT64_MIN;
+		Py_DECREF(integer);
+		return true;
+	}
+
+	// NaN and the infinities have no integer value, so ask for the float.
+	if (nb->nb_float == nullptr || (!PyErr_ExceptionMatches(PyExc_ValueError)
+			&& !PyErr_ExceptionMatches(PyExc_OverflowError)))
+		return false;
+	PyObject *type, *value, *trace;
+	PyErr_Fetch(&type, &value, &trace);
+	jdouble d = PyFloat_AsDouble(other);
+	bool failed = PyErr_Occurred() != nullptr;
+	// Keep an interrupt from __float__; otherwise the first error stands.
+	bool interrupted = failed && !PyErr_ExceptionMatches(PyExc_Exception);
+	if (!interrupted && (failed || std::isfinite(d)))
+	{
+		PyErr_Restore(type, value, trace);
+		return false;
+	}
+	Py_XDECREF(type);
+	Py_XDECREF(value);
+	Py_XDECREF(trace);
+	if (interrupted)
+		return false;
+	w = PyJPClass_saturate(d);
+	return true;
+}
+
 static PyObject *PyJPClass_cast(PyJPClass *self, PyObject *other)
 {
 	JP_PY_TRY("PyJPClass_cast");
@@ -1264,15 +1400,98 @@ static PyObject *PyJPClass_cast(PyJPClass *self, PyObject *other)
 	// Cast on non-Java
 	if (valCls == nullptr || valCls->isPrimitive())
 	{
+		// A number cast to an integral primitive follows JLS 5.1.3.  Other
+		// targets must not touch the source here, as reading it can fail.
+		JPPrimitiveType *prim = dynamic_cast<JPPrimitiveType*> (type);
+		// A boxed target casts as its primitive does, then boxes, unless the
+		// boxed class converts the source itself (null, user conversions).
+		JPBoxedType *boxed = dynamic_cast<JPBoxedType*> (type);
+		if (boxed != nullptr)
+		{
+			JPMatch own(&frame, other);
+			if (boxed->JPClass::findJavaConversion(own) == JPMatch::_none)
+				prim = boxed->getPrimitive();
+		}
+		char target = (prim != nullptr) ? prim->getTypeCode() : 'Z';
+		if (target == 'B' || target == 'C' || target == 'S' || target == 'I'
+				|| target == 'J')
+		{
+			jlong w = 0;
+			bool real = false;
+			bool isNumber = false;
+			if (valCls != nullptr)
+			{
+				// A Java primitive source, boolean excluded.
+				JPPrimitiveType *src = dynamic_cast<JPPrimitiveType*> (valCls);
+				char code = (src != nullptr) ? src->getTypeCode() : 'Z';
+				real = (code == 'F' || code == 'D');
+				isNumber = (code != 'Z');
+				if (isNumber)
+				{
+					jvalue sv = PyJPValue_getJValue(frame, other);
+					w = real ? PyJPClass_saturate(src->getAsDouble(sv))
+							: src->getAsLong(sv);
+				}
+			} else if (PyIndex_Check(other))
+			{
+				// An integer rolls; __index__ is called only once.
+				JPPyObject index = JPPyObject::call(PyNumber_Index(other));
+				int overflow = 0;
+				w = (jlong) PyLong_AsLongLongAndOverflow(index.get(), &overflow);
+				if (overflow != 0)
+					w = (jlong) PyLong_AsUnsignedLongLongMask(index.get());
+				isNumber = true;
+			} else if (!PyUnicode_Check(other) && !PyBytes_Check(other))
+			{
+				// A string subclass with __int__ is still a string.
+				PyNumberMethods *nb = Py_TYPE(other)->tp_as_number;
+				if (nb != nullptr && (nb->nb_int != nullptr || nb->nb_float != nullptr))
+				{
+					if (!PyJPClass_truncate(other, w))
+						return nullptr;
+					real = true;
+					isNumber = true;
+				}
+			}
+			if (isNumber)
+			{
+				// A real source saturates to an int before it narrows further.
+				if (real && target != 'J')
+					w = std::max<jlong>(INT32_MIN, std::min<jlong>(INT32_MAX, w));
+				jvalue cv = jvalue();
+				switch (target)
+				{
+					case 'B':
+						cv.b = (jbyte) w;
+						break;
+					case 'C':
+						cv.c = (jchar) w;
+						break;
+					case 'S':
+						cv.s = (jshort) w;
+						break;
+					case 'I':
+						cv.i = (jint) w;
+						break;
+					default:
+						cv.j = w;
+						break;
+				}
+				if (boxed != nullptr)
+					cv.l = boxed->box(frame, cv);
+				return type->convertToPythonObject(frame, cv, true).keep();
+			}
+		}
 		JPMatch match(&frame, other);
 		type->findJavaConversion(match);
 		// Otherwise, see if we can convert it
 		if (match.type == JPMatch::_none)
 		{
+			JPPyObject tname = JPPyString::fromClassNameUTF8(type->getCanonicalName());
 			PyErr_Format(PyExc_TypeError,
-					"Unable to cast '%s' to java type '%s'",
+					"Unable to cast '%s' to java type '%U'",
 					Py_TYPE(other)->tp_name,
-					type->getCanonicalName().c_str()
+					tname.get()
 					);
 			return nullptr;
 		}
@@ -1298,10 +1517,12 @@ static PyObject *PyJPClass_cast(PyJPClass *self, PyObject *other)
 
 	if (!otherClass->isAssignableFrom(frame, type))
 	{
+		JPPyObject oname = JPPyString::fromClassNameUTF8(otherClass->getCanonicalName());
+		JPPyObject tname = JPPyString::fromClassNameUTF8(type->getCanonicalName());
 		PyErr_Format(PyExc_TypeError,
-				"Unable to cast '%s' to java type '%s'",
-				otherClass->getCanonicalName().c_str(),
-				type->getCanonicalName().c_str()
+				"Unable to cast '%U' to java type '%U'",
+				oname.get(),
+				tname.get()
 				);
 		return nullptr;
 	}
@@ -1412,6 +1633,7 @@ PyObject* PyJPClass_customize(PyJPClass *self, PyObject *args, PyObject *kwargs)
 		return nullptr;
 	if (PyType_Type.tp_setattro((PyObject*) self, name, value) == -1)
 		return nullptr;
+	dropCachedOverloads(name);
 	Py_RETURN_NONE;
 	JP_PY_CATCH(nullptr);
 }
@@ -1762,7 +1984,7 @@ JPPyObject PyJPClass_getBases(JPJavaFrame &frame, JPClass* cls)
  */
 static void PyJPClass_raiseFailed(JPClass *cls)
 {
-	JPPyObject name = JPPyString::fromStringUTF8(cls->getCanonicalName());
+	JPPyObject name = JPPyString::fromClassNameUTF8(cls->getCanonicalName());
 	JPPyObject args = JPPyTuple_Pack(name.get());
 	// _jclassFailed always raises the recorded error.
 	JPPyObject::call(PyObject_Call(_JClassFailed, args.get(), nullptr));
@@ -1799,7 +2021,7 @@ void PyJPClass_hook(JPJavaFrame &frame, JPClass* cls)
 
 	JPPyObject members = JPPyObject::call(PyDict_New());
 	JPPyObject args = JPPyTuple_Pack(
-			JPPyString::fromStringUTF8(cls->getCanonicalName()).get(),
+			JPPyString::fromClassNameUTF8(cls->getCanonicalName()).get(),
 			PyJPClass_getBases(frame, cls).get(),
 			members.get());
 
@@ -1811,13 +2033,13 @@ void PyJPClass_hook(JPJavaFrame &frame, JPClass* cls)
 	const JPFieldList & instFields = cls->getFields();
 	for (auto instField : instFields)
 	{
-		JPPyObject fieldName(JPPyString::fromStringUTF8(instField->getName()));
+		JPPyObject fieldName(JPPyString::fromNameUTF8(instField->getName()));
 		PyDict_SetItem(members.get(), fieldName.get(), PyJPField_create(instField).get());
 	}
 	const JPMethodDispatchList& m_Methods = cls->getMethods();
 	for (auto m_Method : m_Methods)
 	{
-		JPPyObject methodName(JPPyString::fromStringUTF8(m_Method->getName()));
+		JPPyObject methodName(JPPyString::fromNameUTF8(m_Method->getName()));
 		PyDict_SetItem(members.get(), methodName.get(),
 				PyJPMethod_create(m_Method, nullptr).get());
 	}
@@ -1827,7 +2049,7 @@ void PyJPClass_hook(JPJavaFrame &frame, JPClass* cls)
 		const JPMethodDispatchList& m_Methods2 = context->_java_lang_Object->getMethods();
 		for (auto m_Method : m_Methods2)
 		{
-			JPPyObject methodName(JPPyString::fromStringUTF8(m_Method->getName()));
+			JPPyObject methodName(JPPyString::fromNameUTF8(m_Method->getName()));
 			PyDict_SetItem(members.get(), methodName.get(),
 					PyJPMethod_create(m_Method, nullptr).get());
 		}

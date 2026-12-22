@@ -1361,6 +1361,30 @@ trying to call a specific method overload.   For example, if we have a Java
 ``String`` and ``Object`` we would need to select the overload with
 ``foo(java.lang.Object@a)``.
 
+Casting a number to a primitive integral type, such as ``JInt@1e30`` or
+``JByte@300``, follows the Java cast rules (JLS 5.1.3), as if written
+``(int)1e30`` or ``(byte)300`` in Java.  An integer rolls, keeping the low
+bits that fit the target, so ``JByte@300`` is 44.  A floating point value
+saturates at the limits of the target, so ``JInt@1e30`` is
+``Integer.MAX_VALUE``, and NaN is 0.  A ``byte``, ``short`` or ``char`` target
+narrows through ``int``.
+
+This applies to the targets ``JByte``, ``JShort``, ``JChar``, ``JInt`` and
+``JLong``.  The source may be a real number, including a numpy scalar, or a
+Java primitive.  A Python ``bool`` or numpy bool is accepted as 0 or 1, as in
+the constructor.  Other numbers which are not integers, such as ``Decimal``
+and ``Fraction``, are truncated toward zero without losing precision and then
+saturate in the same way as a floating point value.  A ``JBoolean`` cannot be
+cast to these types and raises ``TypeError``.  The targets ``JBoolean``,
+``JFloat`` and ``JDouble`` and ``str`` sources are unchanged, and so is
+calling the type, as in ``JInt(v)``.
+
+An explicit cast to the matching boxed type, such as ``java.lang.Byte@300`` or
+``JObject(300, JByte)``, follows the same rules and boxes the result, unless
+the boxed class has a user conversion for the source.  Calling the boxed type,
+as in ``java.lang.Byte(v)``, and implicit conversion of an argument still check
+the range.
+
 .. _JObject:
 
 Casting is performed through the Python class ``JObject``.  JObject is called
@@ -1446,6 +1470,14 @@ characters numerically can corrupt their encoding.
    # Example usage
    java_char = JChar('A')
    print(java_char)  # Output: 'A'
+
+`JChar` of a string or ``bytes`` requires exactly one character; a string
+outside the Basic Multilingual Plane raises ``ValueError``
+(``java.lang.Character`` raises ``OverflowError`` for it), and a single
+byte is read as a Latin-1 code point.  `JChar` of an integer is a cast like
+Java's ``(char) x``: it keeps the low 16 bits, so ``JChar(0x1F600)`` is
+``'\uf600'``.  Assigning an out-of-range integer to a ``char`` field or
+array element raises ``OverflowError`` instead.
 
 .. _jpype_types_primitive_types_jbyte,_jshort,_jint,_jlong:
 
@@ -1569,7 +1601,14 @@ Get attribute
   fields will produce a function that can be applied to a Java object to
   execute that method or access the field.  Function accessors are
   non-virtual and thus they can provide access to behaviors that have been
-  hidden by a derived class.
+  hidden by a derived class.  The exceptions are abstract methods and
+  instance methods declared by an interface, including an interface default
+  method that a class inherits, which are always called virtually.  For
+  those, ``I.m(obj)`` and ``K.m(obj)`` run the implementation that ``obj``
+  actually uses, which is the override if ``obj``'s class overrides the
+  default method.  This has been the behaviour since 1.8.0; earlier
+  versions called the default method's own body.  A static interface method
+  has no object to dispatch on and always runs its own body.
 
 Set attribute
   In general, JPype only allows the setting of public non-final fields.  If you
@@ -1577,12 +1616,18 @@ Set attribute
   settable field it will produce an ``AttributeError``.  There is one exception
   to this rule.  Sometime it is necessary to attach addition private meta data to
   classes and objects.  Attributes that begin with an underbar are consider to be
-  Python private attributes.  Private attributes handled by the default Python
-  attribute handler allowing these attributes to be attached to to attach data to
-  the Python handle.  This data is invisible to Java and it is retained only on
-  the Python instance.  If an object with Python meta data is passed to Java
-  and Java returns the object, the new Python handle will not contain any of the
-  attached data as this data was lost when the object was passed to Java.
+  Python private attributes, unless the class has a Java field of that name.
+  Assigning to such a field through the class sets a static field, and raises
+  ``AttributeError`` for an instance field or a final field; ``del`` on it
+  raises ``AttributeError``.  The attributes ``_hints``, ``__name__`` and
+  ``__doc__`` still come before a Java field of the same name: assigning to
+  them sets the Python attribute and leaves the Java field alone.  Other
+  private attributes are handled by the default Python attribute handler,
+  allowing data to be attached to the Python handle.  This data is invisible
+  to Java and it is retained only on the Python instance.  If an object with
+  Python meta data is passed to Java and Java returns the object, the new
+  Python handle will not contain any of the attached data as this data was
+  lost when the object was passed to Java.
 
 ``class_`` Attribute
   For Java classes there is a special attribute called ``class``.  This
@@ -1751,7 +1796,20 @@ Java arrays provide several Python methods:
   Arrays can be accessed using slices, like Python lists. The slice operator is
   ``[start:stop:step]``. Note that array slices are views of the original array,
   so any alteration to the slice will affect the original array. Use the `clone`
-  method to create a copy of the slice if needed.
+  method to create a copy of the slice if needed. Java has no array views, so a
+  slice passed to Java is copied: Java sees only the slice's elements, and
+  changes Java makes to them do not reach the original array. This is the same
+  as passing a Python list or any other converted value: nothing is written
+  back.  To use what Java writes, pass a copy and assign it back yourself:
+
+  .. code-block:: python
+
+      x = a[5:20].clone()
+      stream.read(x)
+      a[5:20] = x
+
+  Java methods called on a slice itself, such as ``hashCode`` or ``getClass``,
+  act on the whole array.
 
 - **Set Item**:
   Array items can be set using the Python ``[]=`` operator.
@@ -1781,6 +1839,14 @@ Character specialization
 
 - The Java class `JChar[]` has additional customizations to work better with
   string types.
+- ``bytes`` become a `JChar[]` in two different ways.  Creating an array,
+  ``JArray(JChar)(b)``, copies element by element: each byte is one char (a
+  Latin-1 code point), so the array is as long as ``b``.  Passing ``bytes``
+  to a Java method that takes a ``char[]`` is deprecated and warns: it treats
+  them as text and decodes them as UTF-8, and invalid UTF-8 raises
+  ``UnicodeDecodeError``.  For ``'é'.encode()`` the first gives two chars and
+  the second gives one.  Pass a ``str`` (``b.decode(...)``) instead, which
+  also chooses the encoding.
 - Java arrays do not support additional mathematical operations at this time.
 - Creating a Java array is required for pass-by-reference syntax when using Java
   methods that modify array contents.
@@ -1854,9 +1920,18 @@ the constructor for the desired boxed type directly.  For example:
 
 JPype boxed classes have some additional functionality.  As they inherit from
 a mathematical type in Python they can be used in mathematical operations.
-But unlike Python numerical types they can take an addition state corresponding
-to being equal to a null pointer.  The Python methods are not aware of this
-new state and will treat the boxed type as a zero if the value is a null.
+But unlike Python numerical types they can take an additional state
+corresponding to being equal to a null pointer.  A null boxed value such as
+``JObject(None, java.lang.Integer)`` is intended for selecting an overload or
+passing a typed null to Java; Java methods, fields and arrays that hold null
+return ``None`` instead.  The Python methods are not aware of this state.
+A null boxed ``Integer`` or ``Double``, for example
+``i = JObject(None, java.lang.Integer)``, reads as zero in arithmetic
+(``i+1`` is 1), in ``bool()`` (false), and, for ``Integer``, as an index and
+in ``%d`` formatting.  It does not read as zero everywhere: ``int()``,
+``float()``, ``math.sqrt()`` of a null ``Integer`` and ordering comparisons
+such as ``<`` raise ``TypeError``.  A null ``Character`` is stricter and raises
+``TypeError`` in arithmetic.  Hashing a null boxed value gives ``hash(None)``.
 
 To test for null, cast the boxed type to a Python type explicitly and the
 result will be checked.  Casting null pointer will raise a ``TypeError``.
@@ -1881,8 +1956,7 @@ Boxed objects have the following additional functionality over a normal object.
 
 Convert to index
   Integer boxed types can be used as Python indices for arrays and other
-  indexing tasks. This method checks that the value of the boxed
-  type is not null.
+  indexing tasks.  A null is not detected here and indexes as zero.
 
 Convert to int
   Integer and floating point boxed types can be cast into a Python integer
@@ -2584,9 +2658,26 @@ initializes the JVM with the specified options. The key arguments are:
 - **``convertStrings``**: A boolean flag controlling whether Java strings are
   automatically converted to Python strings.
 - **``ignoreUnrecognized``**: A flag that suppresses errors for unrecognized
-  JVM options.
+  JVM options.  JPype sets it for you when you pass ``--enable-native-access``
+  and it cannot tell that the JDK is 21 or later (see below), so on JDK 11 and
+  17 to 20 any other unrecognized option in that call is then ignored too, even
+  with ``ignoreUnrecognized=False``.
 - **Additional JVM options**: Any valid JVM arguments (e.g., ``-Xmx`` for
   memory allocation).
+
+
+Native access
+~~~~~~~~~~~~~
+On JDK 21 and later JPype adds ``--enable-native-access=ALL-UNNAMED`` itself,
+unless you pass your own ``--enable-native-access`` option.  You may pass the
+option on any JDK.  Before JDK 21 JPype cannot recognize the JDK version, so
+when you pass the option it also tells the JVM to ignore options it does not
+recognize, as if ``ignoreUnrecognized=True`` had been given.  JDK 17 to 20
+apply the option; JDK 11 starts and ignores it.  The side effect is that any
+other unrecognized option in the same ``startJVM()`` call, such as a misspelt
+``-X`` option, is silently ignored instead of raising ``Unable to start JVM``,
+even with ``ignoreUnrecognized=False``.  On JDK 21 and later a bad option still
+stops the JVM from starting.
 
 
 Example: Starting the JVM
@@ -5210,7 +5301,62 @@ Other than the raising of exceptions on creation, there is no penalty to
 deferring a proxy class. The implementation is checked once on the first
 usage and cached for the remaining life of the class.
 
+Proxies and virtual threads
+---------------------------
+
+A Python method that implements a Java interface is called through a native
+frame.  Java pins a virtual thread (JDK 21 and later) to its carrier thread
+while a native frame is on its stack, so Python code that ran on the virtual
+thread would hold the carrier for as long as it runs.  A callback that waits for
+anything another virtual thread has to provide, or for the GIL, can then stall
+every virtual thread that shares the carrier.
+
+JPype therefore runs the Python method on a separate platform thread when the
+caller is a virtual thread.  The virtual thread parks, and so releases its
+carrier, until the method returns.  Calls from platform threads are not changed.
+The platform threads are created as needed, are daemon threads named
+``JPype-proxy-N``, and exit after a minute without work.
+
+Running on another thread has consequences that a Python method must allow for:
+
+- ``Thread.currentThread()`` is the pool thread, not the caller.
+- Values of ``ThreadLocal``, ``InheritableThreadLocal`` and ``ScopedValue`` that
+  the caller set are not visible.  The pool threads inherit nothing.
+- The context class loader is the caller's.
+- Each call starts with a new Python thread state, so ``threading.local`` values
+  and context variables do not carry from one call to the next.
+- A lock held by the caller is not held by the method, which is a change for code
+  that relied on it.  A ``synchronized`` method, or a ``ReentrantLock``, that
+  calls a Python method which calls back into Java code taking the same lock
+  used to work, because the lock is reentrant for the thread that owns it.  The
+  method now runs on another thread, so it waits for a lock held by the thread
+  that is waiting for it, and neither ever continues.  Do not hold a lock across
+  a call into Python.  Code that must keep doing so can set
+  ``jpype.virtual.handoff=false`` below, and accept that its Python callbacks
+  then hold the carrier.
+- Interrupting the waiting virtual thread does not stop the method.  The
+  interrupt is delivered when the method returns.
+
+A call from a virtual thread costs a thread handoff, which is tens of
+microseconds instead of one or two.  System properties, set on the command line
+of the JVM, control the behaviour:
+
+``-Djpype.virtual.handoff=false``
+   Run the method on the calling thread, as for any other thread.  Use this only
+   if the callbacks are short, never wait, and the added cost matters.
+
+``-Djpype.virtual.max_threads=N``
+   A hard limit.  A call from a virtual thread fails with a
+   ``RejectedExecutionException`` when ``N`` such calls are already in flight.
+   The default is no limit.
+
+``-Djpype.virtual.warn_threads=N``
+   A warning is logged once when ``N`` calls from virtual threads are in flight
+   at the same time, as each of them uses a platform thread.  The default is
+   1024, and ``0`` turns the warning off.
+
 .. _calling_python_code_from_java_proxy_factory:
+
 
 Proxy Factory
 =============
@@ -5593,8 +5739,28 @@ no automatic right answer, so pick one of the two explicitly:
    terminates or parks the thread rather than letting it touch freed JVM
    state.
 
+What a daemon thread sees when it resumes depends on where it was.  A thread
+that was waiting inside Python (for example in a conversion function) and
+then goes on to use Java gets ``JVMNotRunning``, as any thread does that uses
+Java after ``shutdownJVM()``.  A Java call that finished just before shutdown
+can still be reported as ``JVMNotRunning``.  A thread that Java called
+into JPype from (a proxy call, or a callback that JPype made into Java) cannot
+be given an error, because its Java caller is gone; it releases the GIL and is
+stopped for good, so it never calls into the dead JVM or blocks the
+interpreter.  Objects that such a thread still holds are not released, and it
+keeps any lock it holds (a Java monitor, or a Python lock held further up its
+stack).  Dropping the last reference to a Java object after shutdown does
+nothing and does not raise.
+
+This protection covers builds where the GIL is enabled; a free-threaded build
+can still hang in this situation.  It stops threads from calling into the dead
+JVM.  It does not make a resumed thread safe: until it reaches one of these
+checks it can still run native code that touches memory JPype has already
+freed.
+
 If you are unsure which applies, prefer daemon: it is the safer default, and
-getting it wrong now fails safe instead of crashing.
+getting it wrong now ends the thread instead of hanging the interpreter,
+within the limits stated above.
 
 (See `issue #1169 <https://github.com/jpype-project/jpype/issues/1169>`_ for
 the discussion this section is drawn from.)

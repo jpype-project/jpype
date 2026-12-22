@@ -83,9 +83,9 @@ class ReferenceQueueExitTestCase(common.unittest.TestCase):
         # The exit hook that Android registers stops the worker thread, but
         # keeps the references, so Java can still use a proxy afterwards.
         out = self.run_child(
-            "import jpype, jpype._core\n"
+            common.childStartJVM() +
+            "import jpype._core\n"
             "from jpype import JClass, JProxy\n"
-            "jpype.startJVM()\n"
             "queue = JClass('org.jpype.ref.JPypeReferenceQueue').getInstance()\n"
             "jpype._core._JStopReferenceQueue()\n"
             "Thread = JClass('java.lang.Thread')\n"
@@ -131,6 +131,9 @@ class ReferenceQueueExitTestCase(common.unittest.TestCase):
         self.assertIn("tracked True 1", out)
 
 
+# Stops the process-wide worker and swaps _jpype.isStarted; threads
+# restoring each other's replacement leave it raising for later tests.
+@common.threadUnsafe
 class ReferenceQueueStopWorkerTestCase(common.JPypeTestCase):
     """ The parts of the Android exit hook that can run inside the test
     session; the worker is restarted afterwards. """

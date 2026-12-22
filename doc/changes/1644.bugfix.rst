@@ -1,0 +1,9 @@
+Fixed a sticky ``@JOverride`` in a customizer registered with
+``@JImplementationFor`` after the JVM started reaching only the classes
+created later.  Classes that already existed, such as ``ArrayList`` once a
+``java.util.List`` customizer was added, kept their original method.  The
+sticky methods are now applied to the existing classes too, after the
+customizer's ``__jclass_init__``, as for a class created later.
+A ``__jclass_init__`` hook in a customizer registered after the JVM started,
+sticky or not, now runs once for each class, also for a class that is created
+while the existing classes are customized.

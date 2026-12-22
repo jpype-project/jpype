@@ -114,6 +114,24 @@ public class TypeManager
   }
 
   /**
+   * Checks whether a synthetic class name is that of a lambda class.
+   * <p>
+   * Lambda classes are named Outer$$Lambda$N/0x... up to JDK 20 and
+   * Outer$$Lambda/0x... from JDK 21, so the common "$$Lambda" is matched
+   * without the suffix. On Android, D8 desugars them into
+   * Outer$$ExternalSyntheticLambdaN, which is matched as well.
+   *
+   * @param name is the class name, which may be null.
+   * @return true if the name is that of a lambda class, false for null.
+   */
+  public static boolean isLambdaClassName(String name)
+  {
+    if (name == null)
+      return false;
+    return name.contains("$$Lambda") || name.contains("$$ExternalSyntheticLambda");
+  }
+
+  /**
    * Find a wrapper for a class.
    * <p>
    * Creates one if needed. This a front end used by JPype.
@@ -129,9 +147,7 @@ public class TypeManager
       return 0;
 
     long out;
-    // Lambda classes are named Outer$$Lambda$N/0x... up to JDK 20 and
-    // Outer$$Lambda/0x... from JDK 21, so only match the common "$$Lambda".
-    if (cls.isSynthetic() && cls.getName().contains("$$Lambda")
+    if (cls.isSynthetic() && isLambdaClassName(cls.getName())
             && cls.getInterfaces().length > 0)
     {
       // If is it lambda, we need a special wrapper
@@ -174,6 +190,20 @@ public class TypeManager
 
   public Class<?> lookupByName(String name)
   {
+    return lookupByName(name, true);
+  }
+
+  /**
+   * Find a class by name.
+   *
+   * @param name is the class name, with dots for inner classes, slashes
+   * for packages or a trailing [] for arrays.
+   * @param initialize is true if the class (and, for an inner class, the
+   * classes that enclose it) should be initialized.
+   * @return the class or null if it cannot be found.
+   */
+  public Class<?> lookupByName(String name, boolean initialize)
+  {
     ClassLoader classLoader = JPypeContext.getInstance().getClassLoader();
 
     // Handle arrays
@@ -185,7 +215,7 @@ public class TypeManager
         dims++;
         name = name.substring(0, name.length() - 2);
       }
-      Class<?> cls = lookupByName(name);
+      Class<?> cls = lookupByName(name, initialize);
       if (cls == null)
         return null;
       return Array.newInstance(cls, new int[dims]).getClass();
@@ -194,7 +224,7 @@ public class TypeManager
     try
     {
       // Attempt direct lookup
-      return Class.forName(name, true, classLoader);
+      return Class.forName(name, initialize, classLoader);
     } catch (ClassNotFoundException ex)
     {
     }
@@ -204,7 +234,7 @@ public class TypeManager
     {
       try
       {
-        return Class.forName(name.replaceAll("/", "."), true, classLoader);
+        return Class.forName(name.replaceAll("/", "."), initialize, classLoader);
       } catch (ClassNotFoundException ex)
       {
       }
@@ -246,13 +276,13 @@ public class TypeManager
         // be named explicitly: the one-argument form only searches the
         // system loader, so classes added with addClassPath() after startup
         // would not be found.
-        Class.forName(sb.toString(), true, classLoader);
+        Class.forName(sb.toString(), initialize, classLoader);
         for (int j = i + 1; j < parts.length; ++j)
         {
           sb.append("$");
           sb.append(parts[j]);
         }
-        return Class.forName(sb.toString(), true, classLoader);
+        return Class.forName(sb.toString(), initialize, classLoader);
       } catch (ClassNotFoundException ex)
       {
       }
@@ -458,6 +488,8 @@ public class TypeManager
       modifiers |= ModifierCode.COMPARABLE.value;
     if (Buffer.class.isAssignableFrom(cls))
       modifiers |= ModifierCode.BUFFER.value | ModifierCode.SPECIAL.value;
+    if (Proxy.isProxyClass(cls))
+      modifiers |= ModifierCode.PROXY.value;
 
     // Check if is Functional class
     Method method = JPypeUtilities.getFunctionalInterfaceMethod(cls);
@@ -543,14 +575,59 @@ public class TypeManager
       throw new RuntimeException("Class not loaded");
     if (desc.fields != null)
       return;
+    boolean done = false;
     try
     {
       createMembers(desc);
+      done = true;
     } catch (Exception ex)
     {
       ex.printStackTrace(System.out);
       throw ex;
+    } finally
+    {
+      // Reflecting on members can fail part way, for example with
+      // NoClassDefFoundError when a signature names a class that can't be
+      // loaded.  Discard what was built and clear desc.fields; otherwise the
+      // next use returns above with no members.
+      if (!done)
+        discardMembers(desc);
     }
+  }
+
+  private void discardMembers(ClassDescriptor desc)
+  {
+    // Nothing else points at these: assignMembers is the last step of
+    // createMembers, and other classes only borrow this class's overloads
+    // after it populates successfully.  Delete them now rather than queueing
+    // them for shutdown, or a program that keeps retrying a class that cannot
+    // load grows without bound.
+    long[] head = {desc.constructorDispatch};
+    long[][] lists =
+    {
+      head, desc.constructors, desc.methodDispatch, desc.methods, desc.fields
+    };
+    int n = 0;
+    for (long[] list : lists)
+      if (list != null)
+        n += list.length;
+    long[] resources = new long[n];
+    n = 0;
+    for (long[] list : lists)
+    {
+      if (list == null)
+        continue;
+      System.arraycopy(list, 0, resources, n, list.length);
+      n += list.length;
+    }
+    typeFactory.destroyNow(context, resources, n);
+    desc.constructorDispatch = 0;
+    desc.constructors = null;
+    desc.methodDispatch = null;
+    desc.methods = null;
+    desc.methodIndex = null;
+    desc.methodCounter = 0;
+    desc.fields = null;
   }
 
   private void createMembers(ClassDescriptor desc)
@@ -578,7 +655,9 @@ public class TypeManager
     // members declared earlier
     LinkedList<Field> fields = filterPublic(desc.cls.getDeclaredFields());
 
+    // Record each field as it is defined so a failure part way can discard it.
     long[] fieldPtr = new long[fields.size()];
+    desc.fields = fieldPtr;
     int i = 0;
     for (Field field : fields)
     {
@@ -589,7 +668,6 @@ public class TypeManager
               getClass(field.getType()).classPtr,
               field.getModifiers() & 0xffff);
     }
-    desc.fields = fieldPtr;
   }
 //</editor-fold>
 //<editor-fold desc="ctor" defaultstate="collapsed">
@@ -639,6 +717,9 @@ public class TypeManager
   {
     int n = overloads.size();
     long[] overloadPtrs = new long[overloads.size()];
+    // Record each constructor as it is defined so a failure part way can
+    // discard it.
+    desc.constructors = overloadPtrs;
     for (MethodResolution ov : overloads)
     {
       Constructor constructor = (Constructor) ov.executable;
@@ -889,18 +970,28 @@ public class TypeManager
       }
     } else
     {
-      // JDK prior versions prior to 9 do not annotate methods that
-      // require special handling, thus we will just blanket those
-      // classes known to have issues.
-      Class<?> cls = method.getDeclaringClass();
-      if (cls.equals(java.lang.Class.class)
-              || cls.equals(java.lang.ClassLoader.class)
-              || cls.equals(java.sql.DriverManager.class))
-      {
-        return true;
-      }
+      return isCallerSensitiveFallback(method);
     }
     return false;
+  }
+
+  /**
+   * Checks whether a method needs its caller where the CallerSensitive
+   * annotation is not available (Android).
+   * <p>
+   * There a Java frame does not help: the caller seen through Method.invoke
+   * is a boot class. Only Class.forName(String) needs the caller, and
+   * Reflector0 loads it with JPype's loader. Everything else is called
+   * directly.
+   *
+   * @param method is the method to be probed.
+   * @return true if the method must go through Reflector0.
+   */
+  public static boolean isCallerSensitiveFallback(Method method)
+  {
+    return method.getDeclaringClass() == Class.class
+            && method.getName().equals("forName")
+            && method.getParameterCount() == 1;
   }
 
 //</editor-fold>

@@ -143,10 +143,17 @@ extern "C" JNIEXPORT jobject JNICALL Java_org_jpype_proxy_JPypeProxy_hostInvoke(
 		jobjectArray args,
 		jobject missing)
 {
-	JPJavaFrame frame = JPJavaFrame::external(env);
+	JPJavaFrame frame = JPJavaFrame::entry(env);
 
 	// We need the resources to be held for the full duration of the proxy.
 	JPPyCallAcquire callback;
+
+	// The shutdown hook may have run while this thread waited for the GIL.
+	// It releases the Python objects that Java holds, the proxy for this
+	// call among them, so nothing passed in may be used.
+	if (!JPContext_global->isRunning())
+		abandonThreadAfterShutdown(nullptr); // GCOVR_EXCL_LINE
+
 	try
 	{
 		JP_TRACE_IN("JPype_InvocationHandler_hostInvoke");
@@ -157,6 +164,7 @@ extern "C" JNIEXPORT jobject JNICALL Java_org_jpype_proxy_JPypeProxy_hostInvoke(
 			// Sanity check, should never be hit
 			if (hostObj == 0)
 			{
+				JP_JNI_PARK();
 				env->functions->ThrowNew(env, JPContext_global->m_RuntimeException.get(),
 						"host reference is null");
 				return nullptr;
@@ -173,7 +181,11 @@ extern "C" JNIEXPORT jobject JNICALL Java_org_jpype_proxy_JPypeProxy_hostInvoke(
 
 			// If method can't be called, throw an exception
 			if (callable.isNull() || callable.get() == Py_None)
-                return missing;
+			{
+				// getCallable may have run Python code that gave up the GIL.
+				JP_JNI_PARK();
+				return missing;
+			}
 
 			// Find the return type
 			auto* returnClass = (JPClass*) returnTypePtr;
@@ -184,7 +196,15 @@ extern "C" JNIEXPORT jobject JNICALL Java_org_jpype_proxy_JPypeProxy_hostInvoke(
 			JPPyObject pyargs = getArgs(parameterTypePtrs, args, proxy->m_Instance->m_Target, addSelf);
 
 			JP_TRACE("Call Python");
-			PyObject* rawReturn = PyObject_Call(callable.get(), pyargs.get(), nullptr);
+			PyObject* rawReturn = nullptr;
+			try
+			{
+				rawReturn = PyObject_Call(callable.get(), pyargs.get(), nullptr);
+			}
+			// The interpreter began to finalize while the Python code was
+			// waiting without the GIL.  Nothing in this frame may be
+			// destroyed and the Java frames beneath it may not be reached.
+			JP_PY_CATCH_THREAD_EXIT
 
 			// The JVM may have been destroyed while we were blocked in the
 			// call above (see abandonThreadAfterShutdown()).
@@ -234,10 +254,16 @@ extern "C" JNIEXPORT jobject JNICALL Java_org_jpype_proxy_JPypeProxy_hostInvoke(
 		} catch (JPBaseError& ex)
 		{
 			JP_TRACE("JPBaseError raised");
+			// The shutdown hook stopped JPype while this call was in
+			// progress.  The error cannot be converted for Java any more,
+			// and the Java caller may not be resumed.
+			if (!JPContext_global->isRunning())
+				abandonThreadAfterShutdown(nullptr); // GCOVR_EXCL_LINE
 			ex.toJava();
 		} catch (...)  // GCOVR_EXCL_LINE
 		{
 			JP_TRACE("Other Exception raised");
+			JP_JNI_PARK();
 			env->functions->ThrowNew(env, JPContext_global->m_RuntimeException.get(),
 					"unknown error occurred");
 		}
@@ -395,9 +421,23 @@ JPProxyDirect::JPProxyDirect(PyJPProxy* inst, JPClassList& intf)
 JPProxyDirect::~JPProxyDirect()
 = default;
 
+/** Look up an attribute by a Java method name.  The name may hold an
+ * unpaired surrogate, which PyObject_GetAttrString (strict UTF-8) cannot
+ * spell, so the name is decoded with surrogatepass first.
+ */
+static PyObject *getAttrByName(PyObject *obj, const string& name)
+{
+	PyObject *key = PyUnicode_DecodeUTF8(name.c_str(), (Py_ssize_t) name.size(), "surrogatepass");
+	if (key == nullptr)
+		return nullptr;
+	PyObject *out = PyObject_GetAttr(obj, key);
+	Py_DECREF(key);
+	return out;
+}
+
 JPPyObject JPProxyDirect::getCallable(const string& cname, int& addSelf)
 {
-	return JPPyObject::accept(PyObject_GetAttrString((PyObject*) m_Instance, cname.c_str()));
+	return JPPyObject::accept(getAttrByName((PyObject*) m_Instance, cname));
 }
 
 JPProxyIndirect::JPProxyIndirect(PyJPProxy* inst, JPClassList& intf)
@@ -410,13 +450,13 @@ JPProxyIndirect::~JPProxyIndirect()
 
 JPPyObject JPProxyIndirect::getCallable(const string& cname, int& addSelf)
 {
-	JPPyObject out = JPPyObject::accept(PyObject_GetAttrString(m_Instance->m_Dispatch, cname.c_str()));
+	JPPyObject out = JPPyObject::accept(getAttrByName(m_Instance->m_Dispatch, cname));
 	if (!out.isNull())
 	{
 		addSelf = (m_Instance->m_Dispatch != m_Instance->m_Target) && (m_Instance->m_Target != Py_None);
 		return out;
 	}
-	return JPPyObject::accept(PyObject_GetAttrString((PyObject*) m_Instance, cname.c_str()));
+	return JPPyObject::accept(getAttrByName((PyObject*) m_Instance, cname));
 }
 
 JPProxyFunctional::JPProxyFunctional(PyJPProxy* inst, JPClassList& intf)
@@ -432,5 +472,5 @@ JPPyObject JPProxyFunctional::getCallable(const string& cname, int& addSelf)
 {
 	if (cname == m_Functional->getMethod())
 		return JPPyObject::accept(PyObject_GetAttrString(m_Instance->m_Dispatch, "__call__"));
-	return JPPyObject::accept(PyObject_GetAttrString((PyObject*) m_Instance, cname.c_str()));
+	return JPPyObject::accept(getAttrByName((PyObject*) m_Instance, cname));
 }

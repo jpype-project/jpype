@@ -22,14 +22,12 @@ JPMethod::JPMethod(JPJavaFrame& frame,
 		JPClass* claz,
 		const string& name,
 		jobject mth,
-		jmethodID mid,
 		JPMethodList& moreSpecific,
 		jint modifiers)
 : m_Method(frame, mth)
 {
 	m_Class = claz;
 	m_Name = name;
-	m_MethodID = mid;
 	m_MoreSpecificOverloads = moreSpecific;
 	m_Modifiers = modifiers;
 	m_ReturnType = (JPClass*) (-1);
@@ -37,6 +35,22 @@ JPMethod::JPMethod(JPJavaFrame& frame,
 
 JPMethod::~JPMethod()
 = default;
+
+jmethodID JPMethod::getMethodID(JPJavaFrame& frame)
+{
+	jmethodID mid = m_MethodID.load(std::memory_order_acquire);
+	if (mid == nullptr)
+	{
+		// Resolving the ID may run the class initializer, which can wait
+		// for another thread that needs the GIL.
+		{
+			JPPyCallRelease call;
+			mid = frame.FromReflectedMethod(m_Method.get());
+		}
+		m_MethodID.store(mid, std::memory_order_release);
+	}
+	return mid;
+}
 
 void JPMethod::setParameters(
 		JPClass *returnType,
@@ -255,16 +269,20 @@ JPPyObject JPMethod::invoke(JPJavaFrame& frame, JPMethodMatch& match, JPPyObject
 	{
 		JP_TRACE("invoke static", m_Name);
 		jclass claz = m_Class->getJavaClass();
-		return retType->invokeStatic(frame, claz, m_MethodID, &v[0]);
+		return retType->invokeStatic(frame, claz, getMethodID(frame), &v[0]);
 	} else
 	{
 		jobject c = getReceiver(frame, match);
 
 		jclass clazz = nullptr;
-		// Issue #880: Interface and annotation methods must always use virtual calls
-		// even when called with a specific class, as they don't have non-virtual form in JNI.
-		// A proxy class method has no body of its own; only a virtual call
-		// reaches its invocation handler.
+		// An abstract method (including annotation methods) has no body, so it
+		// is always called virtually.  Methods declared by an interface,
+		// including inherited default methods, are also called virtually by
+		// choice, so I.m(obj) runs obj's override.
+		// JNI could call a default method non-virtually; we do not.  Static
+		// interface methods have no receiver and were handled above.
+		// A proxy class method has no body of its own either; only a virtual
+		// call reaches its invocation handler.
 		if (!isAbstract() && !isProxy() && !instance && !m_Class->isInterface())
 		{
 			clazz = m_Class->getJavaClass();
@@ -273,7 +291,7 @@ JPPyObject JPMethod::invoke(JPJavaFrame& frame, JPMethodMatch& match, JPPyObject
 		{
 			JP_TRACE("invoke virtual", m_Name);
 		}
-		return retType->invoke(frame, c, clazz, m_MethodID, &v[0]);
+		return retType->invoke(frame, c, clazz, getMethodID(frame), &v[0]);
 	}
 	JP_TRACE_OUT; // GCOVR_EXCL_LINE
 }
@@ -354,8 +372,10 @@ JPValue JPMethod::invokeConstructor(JPJavaFrame& frame, JPMethodMatch& match, JP
 	size_t alen = m_ParameterTypes.size();
 	vector<jvalue> v(alen + 1);
 	packArgs(frame, match, v, arg);
+	// Resolve the ID first: it releases the GIL itself.
+	jmethodID mid = getMethodID(frame);
 	JPPyCallRelease call;
-	return JPValue(m_Class, frame.NewObjectA(m_Class->getJavaClass(), m_MethodID, &v[0]));
+	return JPValue(m_Class, frame.NewObjectA(m_Class->getJavaClass(), mid, &v[0]));
 	JP_TRACE_OUT;  // GCOVR_EXCL_LINE
 }
 

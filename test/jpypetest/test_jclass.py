@@ -15,10 +15,13 @@
 #   See NOTICE file for details.
 #
 # *****************************************************************************
+import sys
 import _jpype
 import jpype
 from jpype.types import *
 import common
+import subrun
+import unittest
 
 
 class JClassTestCase(common.JPypeTestCase):
@@ -84,12 +87,14 @@ class JClassTestCase(common.JPypeTestCase):
 
     def testGetAttrStaticField_2(self):
         cls = JClass('jpype.common.Fixture')
-        cls.static_object_field = "fred"
-        self.assertEqual(cls.static_object_field, "fred")
+        with common.staticFixtureLock:
+            cls.static_object_field = "fred"
+            self.assertEqual(cls.static_object_field, "fred")
 
     def testSetAttrStaticField_3(self):
         cls = JClass('jpype.common.Fixture')
-        cls.static_object_field = "fred"
+        with common.staticFixtureLock:
+            cls.static_object_field = "fred"
 
     def testGetAttrField(self):
         cls = JClass('jpype.common.Fixture')
@@ -303,6 +308,81 @@ class JClassLambdaTestCase(common.JPypeTestCase):
         self.assertEqual(f.apply("x"), "x")
         self.assertIsInstance(f, Function)
 
+    def testLambdaClassNames(self):
+        # The names the JVMs give lambda classes; D8's is only seen on Android.
+        isLambda = jpype.JClass("org.jpype.manager.TypeManager").isLambdaClassName
+        for name in ("Outer$$Lambda$17/0x0000000800c03000",   # JDK 20 and earlier
+                     "Outer$$Lambda/0x0000000800c03000",      # JDK 21 and later
+                     "Outer$$ExternalSyntheticLambda0"):      # Android (D8)
+            self.assertTrue(isLambda(name), name)
+        for name in ("Outer$$ExternalSyntheticOutline0",      # other D8 synthetics
+                     "Outer$$ExternalSyntheticBackport0",
+                     "Outer$Inner", "Outer$1"):
+            self.assertFalse(isLambda(name), name)
+
+    def testLambdaClassNameNull(self):
+        # A null name is not a lambda's; it must not raise.
+        isLambda = jpype.JClass("org.jpype.manager.TypeManager").isLambdaClassName
+        self.assertFalse(isLambda(None))
+
+    # The class files are loaded from a directory, which Android cannot do.
+    @common.skipOnAndroid("class files cannot be loaded from a directory on Android")
+    def testD8LambdaClassIsItsInterface(self):
+        # No desktop JVM names a lambda class the way D8 does, so load a
+        # synthetic class that implements Runnable under D8's name.  Wrapping
+        # an instance has to give Runnable, as for a HotSpot lambda, while the
+        # same class under another D8 synthetic name is wrapped as itself.
+        import os
+        import struct
+        import tempfile
+
+        def classfile(name, flags):
+            def utf8(s):
+                b = s.encode()
+                return b"\x01" + struct.pack(">H", len(b)) + b
+            pool = [utf8(name), b"\x07\x00\x01",
+                    utf8("java/lang/Object"), b"\x07\x00\x03",
+                    utf8("java/lang/Runnable"), b"\x07\x00\x05",
+                    utf8("<init>"), utf8("()V"), utf8("Code"),
+                    b"\x0c\x00\x07\x00\x08",           # NameAndType <init> ()V
+                    b"\x0a\x00\x04\x00\x0a",           # Methodref Object.<init>
+                    utf8("run")]
+
+            def method(nameIndex, code):
+                return struct.pack(">HHHH", 1, nameIndex, 8, 1) + \
+                    struct.pack(">HI", 9, 2 + 2 + 4 + len(code) + 2 + 2) + \
+                    struct.pack(">HHI", 1, 1, len(code)) + code + \
+                    struct.pack(">HH", 0, 0)
+            init = b"\x2a\xb7\x00\x0b\xb1"             # aload_0 invokespecial return
+            run = b"\xb1"                                # return
+            return (b"\xca\xfe\xba\xbe" + struct.pack(">HH", 0, 50)
+                    + struct.pack(">H", len(pool) + 1) + b"".join(pool)
+                    + struct.pack(">HHH", flags, 2, 4)
+                    + struct.pack(">HH", 1, 6)           # one interface
+                    + struct.pack(">H", 0)               # no fields
+                    + struct.pack(">H", 2) + method(7, init) + method(12, run)
+                    + struct.pack(">H", 0))              # no attributes
+
+        Runnable = jpype.JClass("java.lang.Runnable")
+        File = jpype.JClass("java.io.File")
+        URLClassLoader = jpype.JClass("java.net.URLClassLoader")
+        synthetic = 0x1021    # public, super, synthetic
+        with tempfile.TemporaryDirectory() as d:
+            names = ("Gen$$ExternalSyntheticLambda0", "Gen$$ExternalSyntheticOutline0")
+            for name in names:
+                with open(os.path.join(d, name + ".class"), "wb") as f:
+                    f.write(classfile(name, synthetic))
+            loader = URLClassLoader([File(d).toURI().toURL()])
+            try:
+                lam = loader.loadClass(names[0]).getDeclaredConstructor().newInstance()
+                other = loader.loadClass(names[1]).getDeclaredConstructor().newInstance()
+                self.assertTrue(lam.getClass().isSynthetic())
+                self.assertIs(type(lam), Runnable)
+                self.assertIsNot(type(other), Runnable)
+                self.assertIsInstance(other, Runnable)
+            finally:
+                loader.close()
+
     def testRegularClassesUnaffected(self):
         # A synthetic or hidden-looking name must not matter for ordinary
         # classes, only for lambda proxies.
@@ -331,6 +411,207 @@ class JClassFinalTestCase(common.JPypeTestCase):
         class Sub(Base, internal=True):
             pass
         self.assertIn(Base, Sub.__mro__)
+
+
+class JClassInitializeTestCase(common.JPypeTestCase):
+    """ JClass(name, initialize=False) must not run the static initializer. """
+
+    def _compile(self, name, tparams=""):
+        # A fresh class per test: initialization happens once per class.
+        import pathlib
+        import shutil
+        import tempfile
+        # Android has no javax.tools; a JRE may have no compiler.
+        try:
+            ToolProvider = jpype.JClass("javax.tools.ToolProvider")
+        except TypeError:
+            self.skipTest("no javax.tools")
+        compiler = ToolProvider.getSystemJavaCompiler()
+        if compiler is None:
+            self.skipTest("no system Java compiler")
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d, True)
+        src = pathlib.Path(d) / "initprobe" / (name + ".java")
+        src.parent.mkdir()
+        src.write_text(
+            "package initprobe;\n"
+            "public class %s%s {\n"
+            "  public static int sfield = 3;\n"
+            "  public int ifield = 4;\n"
+            "  static { System.setProperty(\"initprobe.%s\", \"ran\"); }\n"
+            "  public static int method() { return 5; }\n"
+            "  public static class Inner {\n"
+            "    public static int ifield = 7;\n"
+            "    static { System.setProperty(\"initprobe.%sInner\", \"ran\"); }\n"
+            "  }\n"
+            "}\n" % (name, tparams, name, name))
+        out = pathlib.Path(d) / "classes"
+        out.mkdir()
+        rc = compiler.run(None, None, None, jpype.JArray(jpype.JString)(
+            [str(src), "-d", str(out)]))
+        self.assertEqual(rc, 0)
+        jpype.addClassPath(out.absolute())
+        return "initprobe." + name
+
+    def _ran(self, name, inner=False):
+        key = "initprobe." + name.split(".")[-1] + ("Inner" if inner else "")
+        return jpype.JClass("java.lang.System").getProperty(key) is not None
+
+    def testDefaultInitializes(self):
+        name = self._compile("InitDefault")
+        jpype.JClass(name)
+        self.assertTrue(self._ran(name))
+
+    def testNoLoader(self):
+        name = self._compile("InitNoLoader")
+        cls = jpype.JClass(name, initialize=False)
+        self.assertFalse(self._ran(name))
+        # Using the class initializes it, and its members still work.
+        self.assertEqual(cls.sfield, 3)
+        self.assertTrue(self._ran(name))
+        self.assertEqual(cls.method(), 5)
+        self.assertEqual(cls().ifield, 4)
+
+    def testWithLoader(self):
+        name = self._compile("InitLoader")
+        # Classes added with addClassPath() live in the JPype class loader.
+        cls = jpype.JClass(name, loader=_jpype.JPypeClassLoader,
+                           initialize=False)
+        self.assertFalse(self._ran(name))
+        self.assertEqual(cls.method(), 5)
+        self.assertTrue(self._ran(name))
+
+    def testStaticMethodInitializes(self):
+        name = self._compile("InitMethod")
+        cls = jpype.JClass(name, initialize=False)
+        self.assertFalse(self._ran(name))
+        cls.method()
+        self.assertTrue(self._ran(name))
+
+    def testNotFound(self):
+        with self.assertRaises(TypeError):
+            jpype.JClass("initprobe.DoesNotExist", initialize=False)
+
+    def testInnerClassDotted(self):
+        # Inner classes written with dots are not found by Class.forName.
+        name = self._compile("InitInner")
+        cls = jpype.JClass(name + ".Inner", initialize=False)
+        self.assertFalse(self._ran(name))
+        self.assertFalse(self._ran(name, inner=True))
+        self.assertEqual(cls.ifield, 7)
+        self.assertTrue(self._ran(name, inner=True))
+
+    def testJniStyleName(self):
+        name = self._compile("InitSlash")
+        cls = jpype.JClass(name.replace(".", "/"), initialize=False)
+        self.assertFalse(self._ran(name))
+        self.assertEqual(cls.method(), 5)
+        self.assertTrue(self._ran(name))
+
+    def testArrayName(self):
+        name = self._compile("InitArray")
+        cls = jpype.JClass(name + "[]", initialize=False)
+        self.assertFalse(self._ran(name))
+        self.assertEqual(cls.class_.getComponentType().getName(), name)
+        self.assertFalse(self._ran(name))
+
+    def testGenericName(self):
+        name = self._compile("InitGeneric", "<T>")
+        cls = jpype.JClass(name + "<java.lang.String>", initialize=False)
+        self.assertFalse(self._ran(name))
+        self.assertEqual(cls.method(), 5)
+        self.assertTrue(self._ran(name))
+
+    def testGenericNameInitializesByDefault(self):
+        name = self._compile("InitGenericDefault", "<T>")
+        jpype.JClass(name + "<java.lang.String>")
+        self.assertTrue(self._ran(name))
+
+    def testPrimitiveName(self):
+        self.assertEqual(jpype.JClass("int", initialize=False), jpype.JInt)
+
+    def testNameStillInitializesByDefault(self):
+        # The names above initialize the class when it is not asked not to.
+        name = self._compile("InitDotted")
+        jpype.JClass(name + ".Inner")
+        self.assertTrue(self._ran(name, inner=True))
+
+
+@subrun.TestCase(individual=True)
+class JClassInitializeCallbackTestCase(unittest.TestCase):
+    """ The first use of a member of an uninitialized class runs its static
+    initializer.  The initializer here waits for a second Java thread that
+    calls back into Python, so it can only finish if the GIL is released
+    while the member is resolved.  A fresh JVM for each test, because a
+    class is initialized once."""
+
+    def _probe(self):
+        jpype.startJVM(convertStrings=False)
+        # Android has no javax.tools; a JRE may have no compiler.
+        try:
+            ToolProvider = jpype.JClass("javax.tools.ToolProvider")
+        except TypeError:
+            self.skipTest("no javax.tools")
+        compiler = ToolProvider.getSystemJavaCompiler()
+        if compiler is None:
+            self.skipTest("no system Java compiler")
+        import pathlib
+        import shutil
+        import tempfile
+        d = pathlib.Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, d, True)
+        pkg = d / "initcb"
+        pkg.mkdir()
+        (pkg / "Hook.java").write_text(
+            "package initcb;\n"
+            "public class Hook { public static Runnable task; }\n")
+        (pkg / "Waits.java").write_text(
+            "package initcb;\n"
+            "public class Waits {\n"
+            "  public static int sfield = 3;\n"
+            "  public Waits() {}\n"
+            "  static {\n"
+            "    Thread t = new Thread(Hook.task);\n"
+            "    t.start();\n"
+            "    try { t.join(); } catch (InterruptedException ex) {}\n"
+            "  }\n"
+            "  public static int method() { return 5; }\n"
+            "}\n")
+        out = d / "classes"
+        out.mkdir()
+        rc = compiler.run(None, None, None, jpype.JArray(jpype.JString)(
+            [str(pkg / "Hook.java"), str(pkg / "Waits.java"),
+             "-d", str(out)]))
+        self.assertEqual(rc, 0)
+        jpype.addClassPath(out.absolute())
+
+        self.calls = []
+
+        @jpype.JImplements("java.lang.Runnable")
+        class Task:
+            @jpype.JOverride
+            def run(task):
+                self.calls.append(1)
+        self.task = Task()
+        jpype.JClass("initcb.Hook").task = self.task
+        return jpype.JClass("initcb.Waits", initialize=False)
+
+    def testStaticMethod(self):
+        cls = self._probe()
+        self.assertEqual(cls.method(), 5)
+        self.assertEqual(self.calls, [1])
+
+    def testStaticField(self):
+        cls = self._probe()
+        self.assertEqual(cls.sfield, 3)
+        self.assertEqual(self.calls, [1])
+
+    def testConstructor(self):
+        # Pins the ordering only: the constructor already released the GIL
+        # before resolving its id, so this passes without the hang fix.
+        cls = self._probe()
+        cls()
+        self.assertEqual(self.calls, [1])
 
 
 class JClassGenericWrapperTestCase(common.JPypeTestCase):
@@ -379,6 +660,7 @@ class JClassGenericWrapperTestCase(common.JPypeTestCase):
         self.assertIsInstance(jpype.JObject @ JString("a"), jpype.JObject)
         self.assertIsNotNone(jpype.JObject._hints)
 
+    @common.threadUnsafe  # other threads move the reference count
     def testIndexKeepsReference(self):
         # Indexing a wrapper with no Java class released the index object,
         # so repeating JArray[JInt] eventually freed JInt.
@@ -394,3 +676,52 @@ class JClassGenericWrapperTestCase(common.JPypeTestCase):
                 except (AttributeError, TypeError):
                     pass
         self.assertEqual(sys.getrefcount(item), before)
+
+
+class JClassDeallocTestCase(common.JPypeTestCase):
+
+    def testFreedTypeReleasesReferences(self):
+        # A class that fails to build is freed with its bases and its
+        # metaclass released.
+        import gc
+        import sys
+        Obj = JClass('java.lang.Object')
+        meta = type(Obj)
+        gc.collect()
+        b0, m0 = sys.getrefcount(Obj), sys.getrefcount(meta)
+        for _ in range(200):
+            try:
+                class X(Obj):
+                    pass
+            except TypeError:
+                pass
+        gc.collect()
+        # Neither leaked nor released too often.
+        self.assertLess(abs(sys.getrefcount(Obj) - b0), 20)
+        self.assertLess(abs(sys.getrefcount(meta) - m0), 20)
+
+
+class ModuleStringTestCase(common.JPypeTestCase):
+    """The ``__module__`` string stored in a native type's dict is owned by
+    that dict alone."""
+
+    def moduleRefs(self, tp):
+        # Compare with a string of the same value held only by a dict.
+        ref = {'__module__': ''.join(['jpype', '.', 'types'])}
+        held = ref['__module__']
+        expected = sys.getrefcount(held)
+        value = tp.__dict__['__module__']
+        return sys.getrefcount(value), expected
+
+    def testNumberModuleStringReleased(self):
+        for tp in (JByte, JShort, JInt, JLong, JFloat, JDouble, JBoolean):
+            with self.subTest(tp=tp.__name__):
+                self.assertEqual(*self.moduleRefs(tp))
+
+    def testCharModuleStringReleased(self):
+        self.assertEqual(*self.moduleRefs(JChar))
+
+    def testClassModuleStringReleased(self):
+        for tp in (_jpype._JObject, _jpype._JException, _jpype._JNumberLong):
+            with self.subTest(tp=tp.__name__):
+                self.assertEqual(*self.moduleRefs(tp))

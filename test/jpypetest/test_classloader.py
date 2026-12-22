@@ -13,6 +13,10 @@ The tests verify:
 - Class.forName() with explicit loader works
 - Multiple access patterns (direct, valueOf, JPackage) are consistent
 """
+from pathlib import Path
+import tempfile
+import threading
+import sys
 import jpype
 import common
 
@@ -145,3 +149,108 @@ class ClassLoaderTestCase(common.JPypeTestCase):
         test_obj = self.TestInterface()
         test_obj.setRole(role)
         self.assertEqual(test_obj.getRoleAsString(), "Slave")
+
+    @common.skipOnAndroid("URLClassLoader can't define JVM bytecode on Android")
+    def testMissingMemberDependency(self):
+        # A class whose members fail to load must fail every time, not be
+        # cached without members after the first failure (#1705).
+        MissingDependency = jpype.JClass('jpype.classloader.MissingDependency')
+        needs = MissingDependency.load()
+        for attempt in range(2):
+            with self.subTest(attempt=attempt):
+                with self.assertRaises(jpype.JClass('java.lang.NoClassDefFoundError')):
+                    jpype.JClass(needs)
+
+    @common.skipOnAndroid("URLClassLoader can't define JVM bytecode on Android")
+    def testMissingMemberDependencyRetry(self):
+        # Once the missing class can be loaded the same class must load with
+        # its members, not stay without them (#1705).
+        MissingDependency = jpype.JClass('jpype.classloader.MissingDependency')
+        loader = MissingDependency.newLoader()
+        needs = MissingDependency.late(loader)
+        NoClassDefFoundError = jpype.JClass('java.lang.NoClassDefFoundError')
+        for attempt in range(2):
+            with self.subTest(attempt=attempt):
+                with self.assertRaises(NoClassDefFoundError):
+                    jpype.JClass(needs)
+        loader.refuse = False
+        cls = jpype.JClass(needs)
+        self.assertIn("ok", dir(cls))
+        self.assertEqual(cls().ok(), 1)
+
+    @common.skipOnAndroid("URLClassLoader can't define JVM bytecode on Android")
+    def testMissingMemberDependencyBoundedGrowth(self):
+        # The members built before a load failure are discarded.  They hold
+        # global references to the reflected fields and constructors, so
+        # keeping them until shutdown keeps those alive too (about 15 kB for
+        # each failed attempt on this class).
+        runtime = jpype.JClass('java.lang.Runtime').getRuntime()
+        System = jpype.JClass('java.lang.System')
+
+        def live():
+            for _ in range(3):
+                System.gc()
+            return (int(runtime.totalMemory()) - int(runtime.freeMemory())) // 1024  # kB
+
+        MissingDependency = jpype.JClass('jpype.classloader.MissingDependency')
+        needs = MissingDependency.load()
+        NoClassDefFoundError = jpype.JClass('java.lang.NoClassDefFoundError')
+
+        def attempt():
+            with self.assertRaises(NoClassDefFoundError):
+                jpype.JClass(needs)
+
+        for _ in range(100):  # let the one-time setup settle
+            attempt()
+        before = live()
+        for _ in range(2000):
+            attempt()
+        growth = live() - before
+        # Queued until shutdown this holds about 30000 kB.
+        self.assertLess(growth, 8000)
+
+class JPypeClassLoaderAddURLTestCase(common.JPypeTestCase):
+    """addURL accepts URLs that are not local files (#1627)."""
+
+    def setUp(self):
+        common.JPypeTestCase.setUp(self)
+        # A fresh loader, so the shared context loader is left untouched.
+        self.loader = jpype.JClass("org.jpype.JPypeClassLoader")(None)
+        self.URL = jpype.JClass("java.net.URL")
+
+    def testHttpURL(self):
+        url = self.URL("http://example.invalid/some.jar")
+        code = self.loader.getCode()
+        self.loader.addURL(url)
+        self.assertIn(url, list(self.loader.getURLs()))
+        # The package cache must still be refreshed for a URL that is not
+        # scanned.
+        self.assertNotEqual(self.loader.getCode(), code)
+
+    def testJarURL(self):
+        url = self.URL("jar:file:/no/such/file.jar!/")
+        code = self.loader.getCode()
+        self.loader.addURL(url)
+        self.assertIn(url, list(self.loader.getURLs()))
+        self.assertNotEqual(self.loader.getCode(), code)
+
+    @common.unittest.skipIf(sys.platform == "win32",
+                            "a UNC path on Windows, which would look up the host")
+    def testFileURLWithAuthority(self):
+        url = self.URL("file://somehost/some/file.jar")
+        self.loader.addURL(url)
+        self.assertIn(url, list(self.loader.getURLs()))
+
+    def testFileURLWithQuery(self):
+        # Not a path on any platform.
+        url = self.URL("file:/some/file.jar?q=1")
+        self.loader.addURL(url)
+        self.assertIn(url, list(self.loader.getURLs()))
+
+    def testFileURLStillChangesCode(self):
+        # A control: a local file URL behaved this way before the change, so
+        # this passes on the old code.  The http and jar tests above are the
+        # ones that pin the cache refresh for URLs that are not scanned.
+        code = self.loader.getCode()
+        self.loader.addURL(self.URL("file:/no/such/file.jar"))
+        self.assertNotEqual(self.loader.getCode(), code)

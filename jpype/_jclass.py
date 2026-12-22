@@ -16,12 +16,44 @@
 #
 # *****************************************************************************
 import copy
+import typing
 
 import _jpype
 from ._pykeywords import pysafe
 from . import _jcustomizer
 
 __all__ = ['JClass', 'JInterface', 'JOverride']
+
+
+def _javaName(name, escape=False):
+    """Spell a java.lang.String holding a Java name as a Python str.
+
+    A Java name may hold an unpaired UTF-16 surrogate, which ``str()`` of a
+    Java String rejects.  A str, which is what a name is when the JVM was
+    started with ``convertStrings=True``, is returned as it is.  Otherwise the
+    name is built from its UTF-16 code units, so a member name is exact, the
+    same as ``__name__`` of the member.  With ``escape`` the surrogate is
+    written as a ``\\udXXXX`` escape instead, the spelling a Python type name
+    has.
+    """
+    if name is None:
+        return None
+    if isinstance(name, str):
+        # With convertStrings=True a name is already a Python str.
+        text = name
+    else:
+        units = [ord(c) for c in name.toCharArray()]
+        text = b"".join(u.to_bytes(2, "little") for u in units).decode(
+            "utf-16-le", "surrogatepass")
+    if escape:
+        text = text.encode("utf-8", "backslashreplace").decode("utf-8")
+    return text
+
+
+def _canonicalName(cls):
+    """Spell the canonical name of a java.lang.Class as a Python str, escaping
+    an unpaired surrogate as ``_javaName`` does for a class name."""
+    return str(_javaName(cls.getCanonicalName(), True))
 
 
 def JOverride(*args, **kwargs):
@@ -53,6 +85,18 @@ class JClassMeta(type):
         return type(other) == _jpype._JClass
 
 
+def _lookupUninitialized(name):
+    """Find a class by name without initializing it.
+
+    Returns the ``java.lang.Class``, or the name unchanged if there is no such
+    class or the JVM is not running, so that the lookup that follows reports it.
+    """
+    if not _jpype.isStarted():
+        return name
+    found = _jpype.JPypeContext.getTypeManager().lookupByName(name, False)
+    return name if found is None else found
+
+
 class JClass(_jpype._JClass, metaclass=JClassMeta):
     """Meta class for all Java class instances.
 
@@ -77,22 +121,34 @@ class JClass(_jpype._JClass, metaclass=JClassMeta):
     Raises:
       TypeError: if the component class is invalid or could not be found.
     """
-    def __new__(cls, jc, loader=None, initialize=True):
-        if loader and isinstance(jc, str):
-            jc = _jpype._java_lang_Class.forName(jc, initialize, loader)
+    # Returns a wrapper class created at runtime for the Java class.
+    def __new__(cls, jc, loader=None, initialize=True) -> typing.Any:
+        if isinstance(jc, str) and not jc.endswith(">"):
+            if loader:
+                jc = _jpype._java_lang_Class.forName(jc, initialize, loader)
+            elif not initialize:
+                # Without a loader the name lookup below always
+                # initializes the class, so look the name up here with
+                # initialization off.  This handles the names that
+                # Class.forName does not (inner classes written with dots,
+                # JNI style names, arrays and primitives).  If the name is
+                # not found, the lookup below reports it.
+                jc = _lookupUninitialized(jc)
 
         # Handle generics
         if isinstance(jc, str) and jc.endswith(">"):
             i = jc.find("<")
             params = jc[i + 1:-1]
-            ret = _jpype._getClass(jc[:i])
+            name = jc[:i]
+            if not initialize:
+                name = _lookupUninitialized(name)
+            ret = _jpype._getClass(name)
             acceptParams = len(ret.class_.getTypeParameters())
             if acceptParams == 0:
                 raise TypeError(
                     "Java class '%s' does not take parameters" % (ret.__name__))
-            if len(params) > 0:
-                params = params.split(',')
-            if len(params) > 0 and len(params) != len(ret.class_.getTypeParameters()):
+            nparams = len(params.split(',')) if params else 0
+            if nparams > 0 and nparams != acceptParams:
                 raise TypeError(
                     "Java generic class '%s' length mismatch" % (ret.__name__))
             return ret
@@ -105,7 +161,7 @@ class JClass(_jpype._JClass, metaclass=JClassMeta):
         return JClass("java.lang.Class")[index]
 
 
-class JInterface(_jpype._JObject, internal=True):  # type: ignore[call-arg]
+class JInterface(_jpype._JObject, internal=True):
     """A meta class for all Java Interfaces.
 
     ``JInterface`` is serves as the base class for any Java class that is
@@ -187,7 +243,7 @@ def _jclassPostImpl(res):
             if cls.getModifiers() & 1 == 0:
                 continue
             wrapper = _jpype.JClass(cls)
-            res._customize(str(cls.getSimpleName()), wrapper)
+            res._customize(_javaName(cls.getSimpleName()), wrapper)
 
 
 def _jclassDoc(cls):
@@ -213,19 +269,19 @@ def _jclassDoc(cls):
     setattr(cls, "__javadoc__", None)
     from textwrap import TextWrapper
     jclass = cls.class_
-    out.append("Java class '%s'" % (jclass.getName()))
+    out.append("Java class '%s'" % _javaName(jclass.getName(), True))
     out.append("")
 
     sup = jclass.getSuperclass()
     if sup:
         out.append("    Extends:")
-        out.append("        %s" % sup.getName())
+        out.append("        %s" % _javaName(sup.getName(), True))
         out.append("")
 
     intfs = jclass.getInterfaces()
     if intfs:
         out.append("    Interfaces:")
-        words = ", ".join([str(i.getCanonicalName()) for i in intfs])
+        words = ", ".join([_canonicalName(i) for i in intfs])
         wrapper = TextWrapper(initial_indent=' ' * 8,
                               subsequent_indent=' ' * 8)
         out.extend(wrapper.wrap(words))
@@ -234,13 +290,13 @@ def _jclassDoc(cls):
     ctors = jclass.getDeclaredConstructors()
     if ctors:
         exceptions = []
-        name = jclass.getSimpleName()
+        name = _javaName(jclass.getSimpleName(), True)
         ctordecl = []
         for ctor in ctors:
             modifiers = ctor.getModifiers()
             if not modifiers & 1:
                 continue
-            params = ", ".join([str(i.getCanonicalName())
+            params = ", ".join([_canonicalName(i)
                                 for i in ctor.getParameterTypes()])
             ctordecl.append("    * %s(%s)" % (name, params))
             exceptions.extend(ctor.getExceptionTypes())
@@ -251,7 +307,7 @@ def _jclassDoc(cls):
         if exceptions:
             out.append("  Raises:")
             for exc in set(exceptions):
-                out.append("    %s: from java" % exc.getCanonicalName())
+                out.append("    %s: from java" % _canonicalName(exc))
             out.append("")
 
     fields = jclass.getDeclaredFields()
@@ -270,8 +326,8 @@ def _jclassDoc(cls):
                 fieldInfo.append("enum constant")
             else:
                 fieldInfo.append("field")
-            fielddesc.append("    %s (%s): %s" % (field.getName(),
-                                                  field.getType().getName(),
+            fielddesc.append("    %s (%s): %s" % (_javaName(field.getName()),
+                                                  _javaName(field.getType().getName(), True),
                                                   " ".join(fieldInfo)))
         if fielddesc:
             out.append("  Attributes:")

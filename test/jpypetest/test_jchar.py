@@ -22,11 +22,10 @@ from jpype.types import *
 
 
 def _Character():
-    # A plain JClass lookup, deferred until actually called (this module
-    # is imported at pytest collection time, before the jvm_session
-    # fixture starts the JVM - see conftest.py, so a module-level lookup
-    # or a `jpype.java.lang.Character` reference evaluated too early would
-    # fail on desktop). Works the same way on both platforms.
+    # A plain JClass lookup, deferred until actually called, so the module
+    # stays importable without a running JVM (e.g. when run outside of
+    # pytest, where conftest.py does not start it). Works the same way on
+    # both platforms.
     return jpype.JClass('java.lang.Character')
 
 
@@ -41,6 +40,19 @@ class JChar2TestCase(common.JPypeTestCase):
         self.assertEqual(ord(jpype.JChar(chr(128))), 128)
         self.assertEqual(ord(jpype.JChar(chr(255))), 255)
         self.assertEqual(ord(jpype.JChar(chr(10255))), 10255)
+
+    def testCastFromFloatIsRangeChecked(self):
+        import math
+        import decimal
+        import fractions
+        self.assertEqual(JChar(65.9), "A")
+        self.assertEqual(JChar(fractions.Fraction(131, 2)), "A")
+        for value in (-1.0, 65536.0, 1e20, math.inf, decimal.Decimal(70000)):
+            with self.subTest(value=value):
+                with self.assertRaises(OverflowError):
+                    JChar(value)
+        with self.assertRaises(ValueError):
+            JChar(math.nan)
 
     def testCharCastFloat(self):
         self.assertEqual(ord(jpype.JChar(65.0)), 65)
@@ -208,6 +220,28 @@ class JCharTestCase(common.JPypeTestCase):
         self.assertEqual(self.nc ^ 1, 66 ^ 1)
         self.assertIsInstance(self.nc ^ 1, int)
 
+    def testMod(self):
+        # Integral, as in Java; not str formatting.
+        self.assertEqual(self.nc % 5, 66 % 5)
+        self.assertIsInstance(self.nc % 5, int)
+        self.assertEqual(200 % self.nc, 200 % 66)
+        self.assertEqual(self.nc % 2.5, 66 % 2.5)
+        self.assertEqual(self.nc % JChar('A'), 66 % 65)
+        # A str on the left is still string formatting.
+        self.assertEqual("%s" % self.nc, "B")
+        self.assertEqual("%r" % self.nc, "'B'")
+        self.assertEqual("<%s|%r>" % (self.nc, self.nc), "<B|'B'>")
+
+    def testTrueDiv(self):
+        # Promoted to int, then Python's true division, as for JInt.
+        self.assertEqual(self.nc / 4, 66 / 4)
+        self.assertIsInstance(self.nc / 2, float)
+        self.assertEqual(33 / self.nc, 33 / 66)
+        self.assertEqual(self.nc / 0.5, 66 / 0.5)
+        self.assertEqual(self.nc / JChar('!'), 66 / 33)
+        with self.assertRaises(ZeroDivisionError):
+            self.nc / 0
+
     def testPass(self):
         fixture = jpype.JClass('jpype.common.Fixture')()
         self.assertEqual(type(fixture.callChar(self.nc)), JChar)
@@ -319,6 +353,15 @@ class JCharBoxedTestCase(common.JPypeTestCase):
     def testDivMod(self):
         self.assertEqual(divmod(self.nc, 3), divmod(66, 3))
         self.assertEqual(divmod(3, self.nc), divmod(3, 66))
+
+    def testMod(self):
+        self.assertEqual(self.nc % 5, 66 % 5)
+        self.assertEqual(200 % self.nc, 200 % 66)
+        self.assertEqual("%s" % self.nc, "B")
+
+    def testTrueDiv(self):
+        self.assertEqual(self.nc / 4, 66 / 4)
+        self.assertEqual(33 / self.nc, 33 / 66)
 
     def testInv(self):
         self.assertEqual(~self.nc, ~66)
@@ -458,6 +501,19 @@ class JCharBoxedNullTestCase(common.JPypeTestCase):
         with self.assertRaises(TypeError):
             divmod(1, self.nc)
 
+    def testTrueDiv(self):
+        with self.assertRaises(TypeError):
+            self.nc / 1
+        with self.assertRaises(TypeError):
+            1 / self.nc
+
+    def testMod(self):
+        with self.assertRaises(TypeError):
+            self.nc % 1
+        with self.assertRaises(TypeError):
+            1 % self.nc
+        self.assertEqual("%s" % self.nc, "None")
+
     def testInv(self):
         with self.assertRaises(TypeError):
             ~self.nc
@@ -541,13 +597,92 @@ class JCharTestCase_2(common.JPypeTestCase):
             "java.lang.Integer", "java.lang.Long", "java.lang.Double",
             "java.lang.Boolean")]
         ops = (lambda a, b: a + b, lambda a, b: a - b, lambda a, b: a * b,
-               lambda a, b: a // b, divmod, lambda a, b: a & b,
+               lambda a, b: a // b, lambda a, b: a / b, divmod, lambda a, b: a % b,
+               lambda a, b: a & b,
                lambda a, b: a | b, lambda a, b: a ^ b,
                lambda a, b: a << b, lambda a, b: a >> b)
         for null in nulls:
             for op in ops:
-                with self.subTest(null=type(null).__name__, op=op):
-                    with self.assertRaises(TypeError):
-                        op(c, null)
-                    with self.assertRaises(TypeError):
-                        op(null, c)
+                # No subTest: it is not safe when the test body runs in
+                # several threads on one TestCase (pytest-run-parallel).
+                msg = "null=%s op=%r" % (type(null).__name__, op)
+                with self.assertRaises(TypeError, msg=msg):
+                    op(c, null)
+                with self.assertRaises(TypeError, msg=msg):
+                    op(null, c)
+
+    def testBytesAreNotSignExtended(self):
+        a = JArray(JChar)(2)
+        a[0] = b'\xe9'
+        a[1:2] = [b'\xe9']
+        self.assertEqual(ord(str(a[0])), 0xe9)
+        self.assertEqual(ord(str(a[1])), 0xe9)
+        self.assertEqual(ord(str(JChar(b'\xe9'))), 0xe9)
+        fixture = JClass("jpype.common.Fixture")()
+        fixture.char_field = b'\xe9'
+        self.assertEqual(ord(str(fixture.char_field)), 0xe9)
+
+    def testBytesToCharArrayParameterAreUTF8(self):
+        # bytes passed where Java expects a char[] are decoded as UTF-8.
+        # The conversion is deprecated, so each call warns.
+        String = JClass("java.lang.String")
+        with self.assertWarns(jpype.JPypeDeprecationWarning):
+            self.assertEqual(str(String.copyValueOf(b'abc')), 'abc')
+        with self.assertWarns(jpype.JPypeDeprecationWarning):
+            self.assertEqual(str(String.copyValueOf(b'\xc3\xa9')), '\xe9')
+        with self.assertWarns(jpype.JPypeDeprecationWarning):
+            self.assertEqual(str(String.copyValueOf('\U0001F600'.encode())),
+                             '\U0001F600')
+        # Invalid UTF-8 raises rather than being silently cut short.
+        with self.assertWarns(jpype.JPypeDeprecationWarning):
+            with self.assertRaises(UnicodeDecodeError):
+                String.copyValueOf(b'a\xe9b')
+
+    def testCharBufferIsNotSignExtended(self):
+        # A 'c' buffer item is a single byte, read as 0..255.
+        buf = memoryview(b'\xe9').cast('c')
+        self.assertEqual(ord(str(JArray.of(buf, JChar)[0])), 0xe9)
+        self.assertEqual(list(JArray(JShort)(buf)), [0xe9])
+        self.assertEqual(ord(str(JArray(JChar)(buf)[0])), 0xe9)
+
+    def testEmptyStrRejected(self):
+        a = JArray(JChar)(1)
+        with self.assertRaisesRegex(ValueError, "length 1"):
+            a[0:1] = [b'']
+        # An empty str keeps the IndexError it has always raised.
+        with self.assertRaisesRegex(IndexError, "length 1"):
+            a[0:1] = ['']
+
+    def testNonBmpRejected(self):
+        emoji = chr(0x1F600)
+        with self.assertRaises(ValueError):
+            JChar(emoji)
+        # The boxed type keeps the OverflowError it has always raised.
+        with self.assertRaises(OverflowError):
+            JClass("java.lang.Character")(emoji)
+        a = JArray(JChar)(1)
+        with self.assertRaises(ValueError):
+            a[0] = emoji
+        with self.assertRaises(ValueError):
+            a[0:1] = [emoji]
+
+    def testIntIsACast(self):
+        # Like JByte(300), JChar of an int truncates rather than raising.
+        self.assertEqual(ord(str(JChar(0x1F600))), 0xF600)
+        self.assertEqual(ord(str(JChar(-1))), 0xFFFF)
+        # Beyond a C long, keep the low 16 bits like JByte does.
+        self.assertEqual(str(JChar(2**64 + 65)), 'A')
+        self.assertEqual(str(JChar(-2**64 + 65)), 'A')
+
+    def testNullCharacterRejected(self):
+        null = jpype.JObject(None, JClass("java.lang.Character"))
+        with self.assertRaisesRegex(TypeError, "null"):
+            JChar(null)
+        with self.assertRaisesRegex(TypeError, "null"):
+            JClass("java.lang.Character")(null)
+
+    def testBytearrayLengthChecked(self):
+        self.assertEqual(ord(str(JChar(bytearray(b'a')))), 97)
+        for bad in (bytearray(b'abc'), bytearray()):
+            with self.assertRaises(TypeError):
+                JChar(bad)

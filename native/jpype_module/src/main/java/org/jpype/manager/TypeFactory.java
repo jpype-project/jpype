@@ -188,5 +188,20 @@ public interface TypeFactory
   void destroy(
           long context,
           long[] resources, int sz);
+
+  /**
+   * Delete resources now.
+   *
+   * Only for resources that were never handed to a class, such as the members
+   * of a class that failed to load.  Everything else goes through
+   * {@link #destroy}, which defers the deletion to shutdown.
+   *
+   * @param context JPContext object
+   * @param resources
+   * @param sz
+   */
+  void destroyNow(
+          long context,
+          long[] resources, int sz);
 //</editor-fold>
 }

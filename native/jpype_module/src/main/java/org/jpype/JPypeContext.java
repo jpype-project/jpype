@@ -80,6 +80,8 @@ public class JPypeContext
   private JPypeClassLoader classLoader;
   private final AtomicInteger shutdownFlag = new AtomicInteger();
   private final List<Thread> shutdownHooks = new ArrayList<>();
+  // Set, under the shutdownHooks lock, once the hooks are taken to run.
+  private boolean hooksRunning = false;
   private final List<Runnable> postHooks = new ArrayList<>();
   public static boolean freeResources = true;
   public JPypeReflector reflector = null;
@@ -174,6 +176,27 @@ public class JPypeContext
   {
     try
     {
+      shutdownBody();
+    } finally
+    {
+      // The last step, whatever happened above: from here on a Python thread
+      // that is about to call into the JVM is stopped instead.  closeJNI
+      // takes the GIL, so a thread making JNI calls while holding the GIL
+      // either finished them before the flag is set or sees the flag before
+      // its next one.  A thread that released the GIL for a Java call may
+      // still be inside it and meets the flag when it takes the GIL back.
+      // Python code running inside a Java call (a proxy, a customizer, a
+      // conversion) can give up the GIL, so the flag can be set while such a
+      // thread has a Java call on its stack.  closeJNI makes no call into
+      // the JVM.
+      closeJNI(this.context);
+    }
+  }
+
+  private void shutdownBody()
+  {
+    try
+    {
       // Try to yield in case there is a race condition.  The user
       // may have installed a shutdown hook, but we cannot verify
       // the order that shutdown hook threads are executed.  Thus we will
@@ -194,13 +217,29 @@ public class JPypeContext
       }
 
       // Execute any used defined shutdown hooks registered with JPype.
-      if (!this.shutdownHooks.isEmpty())
+      List<Thread> hooks;
+      synchronized (this.shutdownHooks)
       {
-        for (Thread thread : this.shutdownHooks)
+        hooks = new ArrayList<>(this.shutdownHooks);
+        this.hooksRunning = true;
+      }
+      if (!hooks.isEmpty())
+      {
+        // A hook that cannot start does not stop the others, nor the
+        // shutdown: the ones started are still joined.
+        List<Thread> started = new ArrayList<>(hooks.size());
+        for (Thread thread : hooks)
         {
-          thread.start();
+          try
+          {
+            thread.start();
+            started.add(thread);
+          } catch (Throwable ex)
+          {
+            System.err.println("JPype shutdown hook failed to start: " + ex);
+          }
         }
-        for (Thread thread : this.shutdownHooks)
+        for (Thread thread : started)
         {
           try
           {
@@ -256,7 +295,14 @@ public class JPypeContext
     // Execute post hooks
     for (Runnable run : this.postHooks)
     {
-      run.run();
+      try
+      {
+        run.run();
+      } catch (Throwable th)
+      {
+        // One failing hook must not skip the others or the class loader.
+        th.printStackTrace();
+      }
     }
     try
     {
@@ -270,19 +316,36 @@ public class JPypeContext
 
   private static native void onShutdown(long ctxt);
 
+  private static native void closeJNI(long ctxt);
+
   public void addShutdownHook(Thread th)
   {
-    this.shutdownHooks.add(th);
+    // As Runtime.addShutdownHook: one registration per thread, never a
+    // thread that has already started, and none once shutdown has begun.
+    if (th == null)
+      throw new NullPointerException();
+    if (th.getState() != Thread.State.NEW)
+      throw new IllegalArgumentException("Hook already started");
+    synchronized (this.shutdownHooks)
+    {
+      if (this.hooksRunning)
+        throw new IllegalStateException("Shutdown in progress");
+      if (this.shutdownHooks.contains(th))
+        throw new IllegalArgumentException("Hook previously registered");
+      this.shutdownHooks.add(th);
+    }
   }
 
   public boolean removeShutdownHook(Thread th)
   {
-    if (this.shutdownHooks.contains(th))
+    synchronized (this.shutdownHooks)
     {
-      this.shutdownHooks.remove(th);
-      return true;
-    } else
-      return Runtime.getRuntime().removeShutdownHook(th);
+      if (this.hooksRunning)
+        throw new IllegalStateException("Shutdown in progress");
+      if (this.shutdownHooks.remove(th))
+        return true;
+    }
+    return Runtime.getRuntime().removeShutdownHook(th);
   }
 
   /**

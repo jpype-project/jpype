@@ -32,10 +32,11 @@ VALUES = [random.randint(-2**15, 2**15 - 1) for i in range(10)]
 
 
 class JShortTestCase(common.JPypeTestCase):
+    fixture = common.perThread(lambda: JClass("jpype.common.Fixture")())
+
     def setUp(self):
         common.JPypeTestCase.setUp(self)
         self.cls = JClass("jpype.common.Fixture")
-        self.fixture = self.cls()
 
     @common.requireInstrumentation
     def testJPNumberLong_int(self):
@@ -207,11 +208,12 @@ class JShortTestCase(common.JPypeTestCase):
         self.fixture.short_field = q
         self.assertEqual(self.fixture.short_field, q)
         self.assertEqual(self.fixture.getShort(), q)
-        #  Check static field
-        self.cls.static_short_field = q
-        self.assertEqual(self.fixture.static_short_field, q)
-        self.assertEqual(self.fixture.getStaticShort(), q)
-        self.assertEqual(self.cls.getStaticShort(), q)
+        #  Check static field (one value per JVM, so serialize)
+        with common.staticFixtureLock:
+            self.cls.static_short_field = q
+            self.assertEqual(self.fixture.static_short_field, q)
+            self.assertEqual(self.fixture.getStaticShort(), q)
+            self.assertEqual(self.cls.getStaticShort(), q)
         #  Check call
         self.assertEqual(self.fixture.callShort(q), q)
         self.assertEqual(self.cls.callStaticShort(q), q)
@@ -254,7 +256,47 @@ class JShortTestCase(common.JPypeTestCase):
         self.checkTypeFail(JBoolean(False))
 
     def testCheckJChar(self):
-        self.checkType(JChar("A"))
+        # char to short narrows (JLS 5.1.3); Java does not pass a char
+        # where a short is taken.
+        self.checkTypeFail(JChar("A"))
+
+    def testJCharNotPassedAsShort(self):
+        # U+FFFF would arrive as -1.
+        Short = JClass("java.lang.Short")
+        with self.assertRaises(TypeError):
+            Short.valueOf(JChar("\uffff"))
+
+    def testJCharCastToShort(self):
+        # An explicit cast narrows as Java's (short) c does.
+        self.assertEqual(JShort(JChar("A")), 65)
+        self.assertEqual(JShort(JChar("\uffff")), -1)
+        self.assertEqual(JShort @ JChar("\uffff"), -1)
+        # An explicit cast to the boxed type narrows, then boxes.
+        Short = JClass("java.lang.Short")
+        self.assertEqual(Short @ JChar("A"), 65)
+        self.assertEqual(Short @ JChar("\uffff"), -1)
+        self.assertIsInstance(JObject(JChar("A"), JShort), Short)
+        self.assertEqual(JObject(JChar("A"), JShort), 65)
+
+    def testFloatCastToBoxedShort(self):
+        # As JShort(1.5) and JShort @ 1.5 truncate, so do the boxed casts.
+        Short = JClass("java.lang.Short")
+        self.assertEqual(Short @ 1.5, 1)
+        self.assertIsInstance(JObject(1.5, JShort), Short)
+        self.assertEqual(JObject(-1.5, JShort), -1)
+        # A float saturates to an int, then narrows, as (short) 1e10 does.
+        self.assertEqual(JObject(1e10, JShort), -1)
+
+    def testJCharShortArrayItem(self):
+        a = JArray(JShort)(1)
+        with self.assertRaises(TypeError):
+            a[0] = JChar("A")
+
+    def testJCharPicksIntOverload(self):
+        # As in Java: char widens to int, but does not convert to short.
+        Test1 = JClass("jpype.overloads.Test1")
+        self.assertEqual(Test1.shortOrInt(JChar("A")), "int")
+        self.assertEqual(Test1.shortOrInt(JShort(1)), "short")
 
     def testCheckJByte(self):
         self.checkType(JByte(-128))

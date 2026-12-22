@@ -15,19 +15,17 @@
 #   See NOTICE file for details.
 #
 # *****************************************************************************
-import jpype
-from jpype.types import *
-from jpype import java
 import common
+
+import jpype
+from jpype import java
+from jpype.types import JString
 
 
 class HtmlTestCase(common.JPypeTestCase):
 
-    def setUp(self):
-        common.JPypeTestCase.setUp(self)
-
     def testSingleQuotedAttributes(self):
-        html = JClass("org.jpype.html.Html")
+        html = jpype.JClass("org.jpype.html.Html")
         doc = html.newParser().parse(
             """<a id="a" href='link' title='say "hello"' lang="en">text</a>""")
         anchor = doc.getElementsByTagName("a").item(0)
@@ -37,7 +35,7 @@ class HtmlTestCase(common.JPypeTestCase):
         self.assertEqual(str(anchor.getAttribute("lang")), "en")
 
     def testEntities(self):
-        html = JClass("org.jpype.html.Html")
+        html = jpype.JClass("org.jpype.html.Html")
         for k, v in html.ENTITIES.items():
             u = html.decode("&" + str(k) + ";")
             self.assertIsInstance(u, JString)
@@ -45,7 +43,7 @@ class HtmlTestCase(common.JPypeTestCase):
             self.assertEqual(ord(u[0][0]), v)
 
     def testEntitiesAdjacent(self):
-        html = JClass("org.jpype.html.Html")
+        html = jpype.JClass("org.jpype.html.Html")
         for text, expected in [("&lt;&gt;", "<>"),
                                ("{@code a &amp;&amp; b}", "{@code a && b}"),
                                ("Map&lt;String, List&lt;String&gt;&gt;",
@@ -57,13 +55,13 @@ class HtmlTestCase(common.JPypeTestCase):
     def testEntitiesMalformed(self):
         # Documentation text must never lose its docstring to a decode error;
         # anything that is not a well formed entity is left as written.
-        html = JClass("org.jpype.html.Html")
+        html = jpype.JClass("org.jpype.html.Html")
         for text in ["AT&T", "a & b", "trailing &", "&unknown;", "&;",
                      "&#;", "&#xZZ;", "R&D; &", "&amp"]:
             self.assertEqual(str(html.decode(text)), text)
 
     def testEntitiesNumeric(self):
-        html = JClass("org.jpype.html.Html")
+        html = jpype.JClass("org.jpype.html.Html")
         # Above the BMP: one code point (a surrogate pair in Java)
         self.assertEqual(str(html.decode("&#128512;")), "\U0001F600")
         self.assertEqual(str(html.decode("&#x1F600;")), "\U0001F600")
@@ -76,7 +74,7 @@ class HtmlTestCase(common.JPypeTestCase):
     def testRendererLongFirstWord(self):
         # A first word longer than the line width must not lose its first
         # character to a line break.
-        R = JClass("org.jpype.javadoc.JavadocRenderer")
+        R = jpype.JClass("org.jpype.javadoc.JavadocRenderer")
         m = R.class_.getDeclaredMethod(
             "formatWidth", java.lang.StringBuilder, java.lang.String,
             java.lang.Integer.TYPE, java.lang.Integer.TYPE, java.lang.Boolean.TYPE)
@@ -91,7 +89,7 @@ class HtmlTestCase(common.JPypeTestCase):
 
     def testParseErrorMessage(self):
         # A parse error reports what was wrong, not a fixed placeholder.
-        parser = JClass("org.jpype.html.Html").newParser()
+        parser = jpype.JClass("org.jpype.html.Html").newParser()
         with self.assertRaisesRegex(java.lang.RuntimeException, "Expected -"):
             parser.parse("<!-x>")
 
@@ -120,7 +118,34 @@ class HtmlTestCase(common.JPypeTestCase):
 class HtmlParserTestCase(common.JPypeTestCase):
 
     def parse(self, text):
-        return JClass("org.jpype.html.Html").newParser().parse(text)
+        return jpype.JClass("org.jpype.html.Html").newParser().parse(text)
+
+    def testModernJavadocSections(self):
+        # Recent doclets wrap both kinds of signature and their notes in
+        # a horizontal-scroll div. The original, unwrapped layout still works.
+        extractor = jpype.JClass("org.jpype.javadoc.JavadocExtractor")
+        for wrapper in ('<div class="horizontal-scroll">%s</div>', '%s'):
+            with self.subTest(wrapper=wrapper):
+                description = wrapper % (
+                    '<div class="type-signature"><span class="modifiers">public class </span>'
+                    '<span class="element-name type-name-label">Sample&lt;T&gt;</span></div>')
+                member = wrapper % (
+                    '<div class="member-signature"><span class="modifiers">public</span>&nbsp;'
+                    '<span class="element-name">Sample</span><wbr><span class="parameters">'
+                    '(<a href="#type-param-T">T</a>&nbsp;value)</span></div>'
+                    '<div class="block">Create a sample.</div>'
+                    '<dl class="notes"><dt>Parameters:</dt><dd><code>value</code> - the value</dd>'
+                    '<dt>Throws:</dt><dd><code>IllegalArgumentException</code> - if empty</dd></dl>')
+                doc = self.parse(
+                    '<html><body><section class="class-description"><hr>' + description + '</section>'
+                    '<section class="constructor-details"><ul><li><section class="detail">'
+                    '<h3>Sample</h3>' + member + '</section></li></ul></section></body></html>')
+                result = extractor.extractDocument(java.lang.Object.class_, doc)
+                self.assertIn("public class Sample<T>", str(result.description))
+                ctor = str(result.ctors).replace("\u00a0", " ")
+                self.assertIn("public Sample(T value)\n\n    Create a sample.", ctor)
+                self.assertIn("Parameters:\n        value (T): the value", ctor)
+                self.assertIn("Raises:\n        IllegalArgumentException: if empty", ctor)
 
     def testMultiByteAcrossBuffer(self):
         # Text is passed on in 1024-byte parts; a character cut between two

@@ -54,6 +54,21 @@ static struct sigaction jvmSignalSnapshot[jvmSignalCount];
 static bool preJVMSignalsSaved = false;
 static bool jvmSignalsSaved = false;
 
+// The JVM also replaces the handlers for SIGINT, SIGTERM and SIGHUP unless
+// the signal is ignored or -Xrs is given, and for SIGQUIT (thread dumps)
+// unless -Xrs is given.  After DestroyJavaVM they hand the signal to a
+// dispatcher that is gone, so the signal is dropped.
+static const int userSignals[] = {SIGINT, SIGTERM, SIGHUP, SIGQUIT};
+static const size_t userSignalCount = sizeof (userSignals) / sizeof (userSignals[0]);
+static struct sigaction preJVMUserSignals[userSignalCount];
+static struct sigaction jvmUserSignals[userSignalCount];
+
+static void snapshotUserSignals(struct sigaction* dest)
+{
+	for (size_t i = 0; i < userSignalCount; i++)
+		sigaction(userSignals[i], nullptr, &dest[i]);
+}
+
 static void snapshotSignals(struct sigaction* dest)
 {
 	// Querying a valid signal cannot fail, so no error handling here.
@@ -104,6 +119,20 @@ static void restorePreJVMSignals()
 		return;  // GCOVR_EXCL_LINE
 	for (size_t i = 0; i < jvmSignalCount; i++)
 		sigaction(jvmSignals[i], &preJVMSignalSnapshot[i], nullptr);
+	// Only where the JVM's handler is still installed: one set since, such
+	// as Python's signal.signal(), is kept.
+	if (!jvmSignalsSaved)
+		return;  // GCOVR_EXCL_LINE
+	for (size_t i = 0; i < userSignalCount; i++)
+	{
+		struct sigaction current;
+		if (sigaction(userSignals[i], nullptr, &current) != 0)
+			continue;  // GCOVR_EXCL_LINE
+		if (activeHandler(current) != activeHandler(jvmUserSignals[i])
+				|| activeHandler(current) == activeHandler(preJVMUserSignals[i]))
+			continue;
+		sigaction(userSignals[i], &preJVMUserSignals[i], nullptr);
+	}
 }
 #endif
 
@@ -137,10 +166,10 @@ bool JPContext::isRunning()
 	return true;
 }
 
-/**
-	throw a JPInternalError if the JVM is not started
- */
-void assertJVMRunning(JPContext* context, const JPStackInfo& info)
+// The exception type is defined in Python, after the extension module has
+// been imported, so it is fetched on first use.  A thread that needs it after
+// the JNI interface is closed holds the GIL.
+PyObject* JPContext_notRunningType()
 {
 	if (_JVMNotRunning == nullptr)
 	{
@@ -148,6 +177,56 @@ void assertJVMRunning(JPContext* context, const JPStackInfo& info)
 		JP_PY_CHECK();
 		Py_INCREF(_JVMNotRunning);
 	}
+	return _JVMNotRunning;
+}
+
+bool JPContext::holdsRight()
+{
+	// The current thread state is set exactly while the thread holds the GIL
+	// (is attached, on a free-threaded build).  It is never fatal to ask.
+#if PY_VERSION_HEX >= 0x030d0000
+	return PyThreadState_GetUnchecked() != nullptr;
+#elif PY_VERSION_HEX >= 0x030c0000
+	return _PyThreadState_UncheckedGet() != nullptr;
+#else
+	// Before 3.12 the current thread state is one process-wide value, so a
+	// thread that never had a Python state (a Java thread) would read it
+	// non-NULL whenever another thread holds the GIL.  Only the thread whose
+	// own state is the current one holds the GIL.  A foreign thread has no
+	// state of its own, so the non-NULL test also rejects NULL == NULL.
+	PyThreadState* cur = _PyThreadState_UncheckedGet();
+	return cur != nullptr && cur == PyGILState_GetThisThreadState();
+#endif
+}
+
+void JPContext_raiseClosed(const JPStackInfo& info)
+{
+	throw JPInternalError(JPContext_notRunningType(), "Java Virtual Machine is not running", info);
+}
+
+static std::atomic<int> s_ParkedCount{0};
+
+int JPContext_parkedCount()
+{
+	return s_ParkedCount.load();
+}
+
+void JPContext_parkAfterShutdown()
+{
+	s_ParkedCount.fetch_add(1);
+	// Give up the right first: the interpreter must be able to continue and
+	// to finalize without this thread, and a thread that holds the GIL
+	// would stop every other Python thread for good.
+	PyEval_SaveThread();
+	JPPyThread_parkForever();
+}
+
+/**
+	throw a JPInternalError if the JVM is not started
+ */
+void assertJVMRunning(JPContext* context, const JPStackInfo& info)
+{
+	JPContext_notRunningType();
 
 	if (context == nullptr)
 	{
@@ -208,29 +287,29 @@ void JPContext::startJVM(const string& vmPath, const StringVector& args,
 	// System.load) from a jar on the classpath (an unnamed module) prints a
 	// "restricted method" warning unless native access is explicitly
 	// enabled, see https://inside.java/2024/12/09/quality-heads-up/ (#1310).
-	// Default that on for JDK 21+ (where the flag is recognized) unless the
-	// caller already specified their own --enable-native-access option, and
-	// drop any user-specified one on older JDKs so it doesn't turn into a
-	// hard failure there.
+	// Default that on for JDK 21+ unless the caller already specified their
+	// own --enable-native-access option.
+	//
+	// The option exists since JDK 17, but only 21+ can be recognized here
+	// (JNI has no version constant between 10 and 19).  On a JDK that can't
+	// be identified, a caller's option is passed on and the JVM is told to
+	// ignore options it doesn't recognize: JDK 17 to 20 apply it, and an
+	// older JDK, which would refuse to start with it, skips it.
 	bool jdk21 = isJDK21OrLater(GetDefaultJavaVMInitArgs_Method);
 	bool hasNativeAccessOption = false;
-	StringVector finalArgs;
-	finalArgs.reserve(args.size() + 1);
 	for (const auto& opt : args)
 	{
 		if (opt.rfind("--enable-native-access", 0) == 0)
-		{
-			if (!jdk21)
-			{
-				JP_TRACE("Dropping --enable-native-access, JDK < 21", opt);
-				continue;
-			}
 			hasNativeAccessOption = true;
-		}
-		finalArgs.push_back(opt);
 	}
+	StringVector finalArgs(args);
 	if (jdk21 && !hasNativeAccessOption)
 		finalArgs.push_back("--enable-native-access=ALL-UNNAMED");
+	if (!jdk21 && hasNativeAccessOption)
+	{
+		JP_TRACE("JDK not known to be 21+, ignoring unrecognized options");
+		ignoreUnrecognized = true;
+	}
 
 	// Determine the memory requirements
 #define PAD(x) ((x+31)&~31)
@@ -271,6 +350,7 @@ void JPContext::startJVM(const string& vmPath, const StringVector& args,
 	JP_TRACE("Create JVM");
 #ifndef WIN32
 	snapshotSignals(preJVMSignalSnapshot);
+	snapshotUserSignals(preJVMUserSignals);
 	preJVMSignalsSaved = true;
 #endif
 	try
@@ -294,6 +374,7 @@ void JPContext::startJVM(const string& vmPath, const StringVector& args,
 
 #ifndef WIN32
 	snapshotSignals(jvmSignalSnapshot);
+	snapshotUserSignals(jvmUserSignals);
 	jvmSignalsSaved = true;
 #endif
 
@@ -470,6 +551,9 @@ void JPContext::initializeResources(JNIEnv* env, bool interrupt)
 	m_Array = JPClassRef(frame, frame.FindClass("java/lang/reflect/Array"));
 	m_Array_NewInstanceID = frame.GetStaticMethodID(m_Array.get(), "newInstance",
 			"(Ljava/lang/Class;[I)Ljava/lang/Object;");
+	m_System = JPClassRef(frame, frame.FindClass("java/lang/System"));
+	m_System_ArrayCopyID = frame.GetStaticMethodID(m_System.get(), "arraycopy",
+			"(Ljava/lang/Object;ILjava/lang/Object;II)V");
 
 	jclass bufferClass = frame.FindClass("java/nio/Buffer");
 	m_Buffer_IsReadOnlyID = frame.GetMethodID(bufferClass, "isReadOnly",
@@ -508,6 +592,36 @@ void JPContext::onShutdown()
 	m_GC->shutdown();
 }
 
+void JPContext::closeJNI()
+{
+	// Python may have gone already (the JVM exits on its own while Python
+	// finalizes); there is then no GIL to order against.
+#if PY_VERSION_HEX >= 0x030d0000
+	if (!Py_IsInitialized() || Py_IsFinalizing())
+#else
+	if (!Py_IsInitialized() || _Py_IsFinalizing())
+#endif
+	{
+		// GCOVR_EXCL_START
+		m_JNIClosed.store(true);
+		return;
+		// GCOVR_EXCL_STOP
+	}
+	try
+	{
+		// This thread was created by the JVM and has no Python state.  The
+		// state made here is dropped again by the release, and nothing is
+		// kept for the thread.
+		PyGILState_STATE state = PyGILState_Ensure();
+		// Any thread that holds the GIL either finished its JNI region or
+		// reads the flag; nothing runs between the check and the call.
+		m_JNIClosed.store(true);
+		PyGILState_Release(state);
+	}
+	// The interpreter began to finalize while this thread waited.
+	JP_PY_CATCH_THREAD_EXIT
+}
+
 void JPContext::shutdownJVM(bool destroyJVM, bool freeJVM)
 {
 	JP_TRACE_IN("JPContext::shutdown");
@@ -539,6 +653,9 @@ void JPContext::shutdownJVM(bool destroyJVM, bool freeJVM)
 		// if a user shutdown hook throws first; the JVM is gone either way.
 		m_Destroyed = true;
 		m_Running = false;
+		// This thread holds the GIL again.  The hook normally closed the
+		// interface already; set it here for a hook that did not get to it.
+		m_JNIClosed.store(true);
 #ifndef WIN32
 		restorePreJVMSignals();
 #endif
@@ -568,6 +685,7 @@ void JPContext::ReleaseGlobalRef(jobject obj)
 	// Check if the JVM is already shutdown
 	if (m_JavaVM == nullptr)
 		return;
+	JP_JNI_NOOP();
 
 	// Get the environment and release the resource if we can.
 	// Do not attach the thread if called from an unattached thread it is
@@ -585,6 +703,7 @@ void JPContext::ReleaseWeakGlobalRef(jweak obj)
 	// Check if the JVM is already shutdown
 	if (m_JavaVM == nullptr)
 		return;  // GCOVR_EXCL_LINE
+	JP_JNI_NOOP();
 
 	// As with ReleaseGlobalRef, do not attach the thread if called from an
 	// unattached thread.  This runs from destructors, and attaching here
@@ -748,6 +867,7 @@ namespace
 
 void JPContext::attachCurrentThread()
 {
+	JP_JNI_RAISE();
 	JNIEnv* env;
 	// AttachCurrentThread's declared penv type differs by platform: the
 	// standard Oracle/OpenJDK jni.h (desktop) declares it `void**`, while
@@ -766,6 +886,7 @@ void JPContext::attachCurrentThread()
 
 void JPContext::attachCurrentThreadAsDaemon()
 {
+	JP_JNI_RAISE();
 	JNIEnv* env;
 #ifdef ANDROID
 	jint res = m_JavaVM->functions->AttachCurrentThreadAsDaemon(m_JavaVM, &env, nullptr);
@@ -779,18 +900,21 @@ void JPContext::attachCurrentThreadAsDaemon()
 
 bool JPContext::isThreadAttached()
 {
+	JP_JNI_NOOP(false);
 	JNIEnv* env;
 	return JNI_OK == m_JavaVM->functions->GetEnv(m_JavaVM, (void**) &env, USE_JNI_VERSION);
 }
 
 void JPContext::detachCurrentThread()
 {
+	JP_JNI_NOOP();
 	m_JavaVM->functions->DetachCurrentThread(m_JavaVM);
 	unregisterAutoDetach();
 }
 
 JNIEnv* JPContext::getEnv()
 {
+	JP_JNI_RAISE();
 	JNIEnv* env = nullptr;
 	if (m_JavaVM == nullptr)
 	{
@@ -823,6 +947,12 @@ extern "C" JNIEXPORT void JNICALL Java_org_jpype_JPypeContext_onShutdown
 (JNIEnv *env, jobject obj, jlong contextPtr)
 {
 	((JPContext*) contextPtr)->onShutdown();
+}
+
+extern "C" JNIEXPORT void JNICALL Java_org_jpype_JPypeContext_closeJNI
+(JNIEnv *env, jobject obj, jlong contextPtr)
+{
+	((JPContext*) contextPtr)->closeJNI();
 }
 
 /**********************************************************************
@@ -878,7 +1008,7 @@ extern "C" JNIEXPORT void JNICALL Java_org_jpype_JPypeSignal_interruptPy
 	// InterruptedException before the signal is pending, and waking it after
 	// releasing the GIL lets a main thread that already handled the signal
 	// make a Java call that the late interrupt then hits.
-	if (mainThread != nullptr)
+	if (mainThread != nullptr && !JPContext_jniBlocked())
 	{
 		jmethodID interrupt = env->GetMethodID(env->GetObjectClass(mainThread), "interrupt", "()V");
 		if (interrupt != nullptr)

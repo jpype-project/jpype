@@ -32,10 +32,32 @@ VALUES = [random.randint(-2**31, 2**31 - 1) for i in range(10)]
 
 
 class JIntTestCase(common.JPypeTestCase):
+    fixture = common.perThread(lambda: JClass("jpype.common.Fixture")())
+
     def setUp(self):
         common.JPypeTestCase.setUp(self)
         self.cls = JClass("jpype.common.Fixture")
-        self.fixture = self.cls()
+
+    def testCastFromFloatIsRangeChecked(self):
+        # An explicit cast of a number that isn't an integer truncates as
+        # int() does and must fit the type; an integer still wraps.
+        import math
+        import decimal
+        self.assertEqual(JInt(3.7), 3)
+        self.assertEqual(JInt(-3.7), -3)
+        self.assertEqual(JByte(127.9), 127)
+        self.assertEqual(JLong(-2.0**63), -2**63)
+        for jtype, value in ((JInt, 1e20), (JInt, 2147483648.0), (JByte, 300.0),
+                             (JShort, 40000.0), (JLong, 2.0**63), (JInt, -math.inf),
+                             (JInt, decimal.Decimal(10)**20),
+                             (JInt, JClass("java.lang.Double")(1e20))):
+            with self.subTest(jtype=jtype.__name__, value=value):
+                with self.assertRaises(OverflowError):
+                    jtype(value)
+        with self.assertRaises(ValueError):
+            JInt(math.nan)
+        self.assertEqual(JInt(2**40), 0)
+        self.assertEqual(JByte(300), 44)
 
     @common.requireInstrumentation
     def testJPNumberLong_int(self):
@@ -217,11 +239,12 @@ class JIntTestCase(common.JPypeTestCase):
         self.fixture.int_field = q
         self.assertEqual(self.fixture.int_field, q)
         self.assertEqual(self.fixture.getInt(), q)
-        #  Check static field
-        self.cls.static_int_field = q
-        self.assertEqual(self.fixture.static_int_field, q)
-        self.assertEqual(self.fixture.getStaticInt(), q)
-        self.assertEqual(self.cls.getStaticInt(), q)
+        #  Check static field (one value per JVM, so serialize)
+        with common.staticFixtureLock:
+            self.cls.static_int_field = q
+            self.assertEqual(self.fixture.static_int_field, q)
+            self.assertEqual(self.fixture.getStaticInt(), q)
+            self.assertEqual(self.cls.getStaticInt(), q)
         #  Check call
         self.assertEqual(self.fixture.callInt(q), q)
         self.assertEqual(self.cls.callStaticInt(q), q)

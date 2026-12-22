@@ -97,6 +97,22 @@ class ProxyTestCase(common.JPypeTestCase):
         al.add(runner)
         self.assertIs(al.get(0), runner)
 
+    def testProxyFromProxyClassArray(self):
+        # Proxy classes are final, but a JPype proxy taken back out of an
+        # array of its own proxy class is still the Python object.
+        @JImplements("java.lang.Runnable")
+        class MyImpl:
+            @JOverride
+            def run(self):
+                pass
+
+        impl = MyImpl()
+        obj = JObject(impl, "java.lang.Runnable")
+        Array = JClass("java.lang.reflect.Array")
+        arr = Array.newInstance(obj.getClass(), 1)
+        Array.set(arr, 0, obj)
+        self.assertIs(arr[0], impl)
+
     def testJImplementsPreservesMetadata(self):
         @JImplements(java.lang.Runnable)
         class MyRun(object):
@@ -150,6 +166,11 @@ class ProxyTestCase(common.JPypeTestCase):
 
         runner = MyRun()
         al = JClass('java.util.ArrayList')()
+        # Initialize the proxy machinery (and the classes it needs) before
+        # arming the fault.  A fault during a first-use class initialization
+        # would leave that class permanently failed, so the retry below could
+        # not succeed depending on test order.
+        JClass('java.util.ArrayList')().add(MyRun())
         initial = sys.getrefcount(runner)
 
         # runner has never been passed to Java before, so this is its
@@ -652,6 +673,14 @@ class ProxyTestCase(common.JPypeTestCase):
 
         def f(x):
             return 2 * x
+
+        def warmup(x):
+            return x
+
+        # Initialize the functional interface before arming the fault: a fault
+        # during first-use class initialization leaves the class permanently
+        # failed, so the normal use after the fault would not be possible.
+        JObject(warmup, "java.util.function.DoubleUnaryOperator")
 
         runtime = java.lang.Runtime.getRuntime()
 

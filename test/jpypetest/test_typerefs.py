@@ -18,7 +18,6 @@
 import gc
 import sys
 import sysconfig
-import types
 import typing
 import weakref
 
@@ -29,8 +28,8 @@ import common
 
 
 class MethodLifetimeTestCase(common.JPypeTestCase):
-    # A bound Java method is a _JMethod, which derives from Python's
-    # function type and so has its weak reference and attribute slots.
+    # A Java method supports weak references and attributes, as a
+    # function does.
 
     def testWeakrefCleared(self):
         # The weak reference was never cleared, so it pointed at freed
@@ -52,18 +51,6 @@ class MethodLifetimeTestCase(common.JPypeTestCase):
         alive = weakref.ref(big)
         m.x = big
         del big, m
-        gc.collect()
-        self.assertIsNone(alive())
-
-    def testModuleReleased(self):
-        class Module:
-            pass
-        m = JString("a").length
-        mod = Module()
-        alive = weakref.ref(mod)
-        # _JMethod's own __module__ hides function's, so set it directly.
-        types.FunctionType.__dict__["__module__"].__set__(m, mod)
-        del mod, m
         gc.collect()
         self.assertIsNone(alive())
 

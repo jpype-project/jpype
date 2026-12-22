@@ -1,0 +1,1 @@
+Fixed shutdown hooks registered from Python: a duplicate, started or ``None`` hook is refused as ``Runtime.addShutdownHook`` refuses it, a hook added once shutdown has begun raises ``IllegalStateException``, and a hook that fails to start no longer stops the others or the rest of the shutdown.

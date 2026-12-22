@@ -15,6 +15,7 @@
 #   See NOTICE file for details.
 #
 # *****************************************************************************
+import threading
 from threading import Lock
 
 import _jpype
@@ -198,12 +199,32 @@ def _applyAll(cls, method):
         method(c)
 
 
+def _runOnce(method):
+    """ (internal) Wrap a hook so that it runs once for each class. """
+    done = set()
+    lock = threading.Lock()
+
+    def run(cls):
+        with lock:
+            if cls in done:
+                return
+            done.add(cls)
+        method(cls)
+    return run
+
+
 def _applyCustomizerPost(cls, proto):
     """ (internal) Customize a class after it has been created """
     sticky = []
     inits = []
     _applyCustomizerImpl(cls.__dict__, proto, sticky, inits,
                          lambda p, v: cls._customize(p, v))
+
+    # A class created while the walk below is under way runs the hook at its
+    # creation (through the chain installed here) and is then found by the
+    # walk as well.  Run the hook once for each class.
+    if len(inits) > 0:
+        inits = [_runOnce(m) for m in inits]
 
     # Merge sticky/inits into the existing __jclass_init__. This has to
     # chain the class's *current* __jclass_init__ (whatever a prior
@@ -226,10 +247,18 @@ def _applyCustomizerPost(cls, proto):
                 _applyStickyMethods(cls, sticky)
         cls._customize('__jclass_init__', init)
 
-    # Apply a customizer to all derived classes
-    if '__jclass_init__' in proto.__dict__:
-        method = proto.__dict__['__jclass_init__']
-        _applyAll(cls, method)
+    # Apply a customizer to all derived classes, in the same order a class
+    # created later gets: the hooks, then the sticky methods.
+    if len(inits) > 0:
+        _applyAll(cls, inits[0])
+    if len(sticky) > 0:
+        def stick(c):
+            # Only Java classes, like a class created later: a class defined
+            # in Python inherits the sticky method unless it defines the
+            # method itself.
+            if getattr(c, 'class_', None) is not None:
+                _applyStickyMethods(c, sticky)
+        _applyAll(cls, stick)
 
 
 class JClassHints(_jpype._JClassHints):

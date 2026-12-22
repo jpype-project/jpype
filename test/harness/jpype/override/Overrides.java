@@ -116,4 +116,86 @@ public class Overrides
   public static class IRetroSub extends IRetroImpl
   {
   }
+  // Customizer target for a sticky method registered after these classes
+  // already exist (#1644).
+  public interface ILate
+  {
+    int remove(Object o);
+  }
+
+  public static class ILateImpl implements ILate
+  {
+    public int remove(Object o)
+    {
+      return 1;
+    }
+  }
+
+  public static class ILateOverride extends ILateImpl
+  {
+    public int remove(Object o)
+    {
+      return 2;
+    }
+  }
+
+  // Created (in the test) only after the customizer is registered.
+  public static class ILateSub extends ILateImpl
+  {
+  }
+
+  // Targets for the tests that register several customizers late and count
+  // how often a customizer's __jclass_init__ hook runs.  Each family is used
+  // by one test only, so the registrations of one test never reach another.
+  public interface ILateStack
+  {
+    int remove(Object o);
+  }
+
+  public static class ILateStackImpl implements ILateStack
+  {
+    public int remove(Object o)
+    {
+      return 1;
+    }
+  }
+
+  public static class ILateStackSub extends ILateStackImpl
+  {
+  }
+
+  public interface IHookCount
+  {
+    int remove(Object o);
+  }
+
+  public static class IHookCountImpl implements IHookCount
+  {
+    public int remove(Object o)
+    {
+      return 1;
+    }
+  }
+
+  public static class IHookCountSub extends IHookCountImpl
+  {
+  }
+
+  // Loaded by a hook that runs while the existing classes are customized.
+  public interface IHookLoad
+  {
+    int remove(Object o);
+  }
+
+  public static class IHookLoadImpl implements IHookLoad
+  {
+    public int remove(Object o)
+    {
+      return 1;
+    }
+  }
+
+  public static class IHookLoadSub extends IHookLoadImpl
+  {
+  }
 }

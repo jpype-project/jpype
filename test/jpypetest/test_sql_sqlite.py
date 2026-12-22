@@ -20,6 +20,11 @@ except ImportError:
 
 db_name = "jdbc:sqlite::memory:"
 
+# These tests share process-wide, in-memory JDBC databases (and the JVM), so
+# running the same test body concurrently in several threads (pytest-run-parallel)
+# makes them collide.  Run every test in this module in a single thread.
+pytestmark = common.threadUnsafeMark
+
 def setUpModule(module):
     from common import java_version
     version = java_version()
@@ -805,6 +810,16 @@ class CursorTestCase(common.JPypeTestCase):
                 cu.execute("insert into booze(name,price) values(?,?)", mygen(['Budweiser', 2, 'no']))
             with self.assertRaises(dbapi2.InterfaceError):
                 cu.execute("insert into booze(name,price) values(?,?)", object())
+            # No parameters for a statement with markers (#1646).
+            for empty in ((), [], None, mygen([])):
+                with self.assertRaises(dbapi2.ProgrammingError):
+                    cu.execute("insert into booze(name,price) values(?,?)", empty)
+            with self.assertRaises(dbapi2.ProgrammingError):
+                cu.executemany("insert into booze(name,price) values(?,?)", [()])
+            # The failed calls ran nothing: any row they inserted would be
+            # counted, including one with every column NULL.
+            cu.execute("select count(*) from booze", ())
+            self.assertEqual(cu.fetchall()[0][0], 1)
 
 
 @common.unittest.skipUnless(zlib, "requires zlib")

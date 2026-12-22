@@ -68,6 +68,19 @@ def _sliceAdjust(slc, size):
     return slice(start, max(start, stop))
 
 
+_slice_classes = None
+
+
+def _sliceClasses():
+    # The classes cannot be looked up when this module is imported (the JVM
+    # may not be running yet), so they are found on first use and kept.
+    global _slice_classes
+    if _slice_classes is None:
+        _slice_classes = (_jpype.JClass("java.util.ArrayList"),
+                          _jpype.JClass("java.util.Collection"))
+    return _slice_classes
+
+
 @_jcustomizer.JImplementationFor('java.util.List')
 class _JList(object):
     """ Customizer for ``java.util.List``
@@ -92,8 +105,29 @@ class _JList(object):
     def __setitem__(self, ndx, v):
         if isinstance(ndx, slice):
             ndx = _sliceAdjust(ndx, self.size())
-            self[ndx.start:ndx.stop].clear()
-            self.addAll(ndx.start, v)
+            # As Python does: take the new items (any iterable, or this list
+            # itself) and convert them before anything is removed.  A Java
+            # collection is copied in Java.  The new items go in before the
+            # old ones are removed, so a list that refuses them is unchanged;
+            # if the old ones then cannot be removed the new ones are taken
+            # out again.
+            ArrayList, Collection = _sliceClasses()
+            if isinstance(v, Collection):
+                items = ArrayList(v)
+            else:
+                items = ArrayList(list(v))
+            self.addAll(ndx.stop, items)
+            try:
+                self[ndx.start:ndx.stop].clear()
+            except BaseException as err:
+                # The caller must see why the clear failed, even when the
+                # list also refuses to take the new items out again.
+                try:
+                    for _ in range(items.size()):
+                        self.remove_(_jtypes.JInt(ndx.stop))
+                except BaseException as undo_failure:
+                    raise err from undo_failure
+                raise
         else:
             if ndx < 0:
                 ndx += self.size()

@@ -1,0 +1,83 @@
+2 0.186152 0 E PyJPObject_new
+2 0.186324 1 J   JavaFrame phase=open
+2 0.186338 2 E     JPStringType::newInstance
+2 0.186344 3 N       JPStringType::newInstance msg=Direct
+2 0.186353 3 E       JPPyUnicode::asStringUTF8
+2 0.186360 3 X       JPPyUnicode::asStringUTF8
+2 0.186369 3 J       JPJavaFrame::NewString id=0x7eb3240024b0
+WARNING: JVM message interleaved on stderr
+2 0.186380 2 X     JPStringType::newInstance
+2 0.186386 2 J     New_Global id=0x7eb3240024b0
+2 0.186395 2 J     Global id=0x34d2c39a
+2 0.186403 1 J   ~JavaFrame phase=close
+2 0.186410 0 X PyJPObject_new
+2 0.186415 0 E PyJPObject_getattro
+2 0.186421 1 E   PyJPMethod_get
+2 0.186427 2 E     PyJPMethod_create
+2 0.186433 2 X     PyJPMethod_create
+2 0.186438 1 X   PyJPMethod_get
+2 0.186444 0 X PyJPObject_getattro
+2 0.186449 0 E PyJPMethod_call
+2 0.186453 1 J   JavaFrame phase=open
+2 0.186466 2 N     PyJPMethod_call msg=length
+2 0.186475 2 E     JPMethodDispatch::invoke
+2 0.186480 3 E       JPMethodDispatch::findOverload
+2 0.186487 4 N         JPMethodDispatch::findOverload msg=Checking overload length
+2 0.186496 4 N         JPMethodDispatch::findOverload msg=Got overloads to check 1
+2 0.186506 4 N         JPMethodDispatch::findOverload msg=Trying to match public int java.lang.String.length()
+2 0.186515 4 E         JPTypeManager::populateMethod
+2 0.186520 5 J           JavaFrame phase=open
+2 0.186528 6 N             JPTypeManager::populateMethod msg=Method 0x34c886e0
+2 0.186611 6 J             JavaFrame phase=open
+2 0.186658 7 E               JPTypeFactory_populateMethod
+2 0.186667 8 J                 JPJavaFrame::GetLongArrayElements
+2 0.186673 8 J                 JPJavaFrame::GetArrayLength
+2 0.186679 8 J                 JPJavaFrame::ReleaseLongArrayElements
+2 0.186685 7 X               JPTypeFactory_populateMethod
+2 0.186691 6 J             ~JavaFrame phase=close
+2 0.186699 6 J             JPJavaFrame::CallVoidMethodA
+2 0.186704 5 J           ~JavaFrame phase=close
+2 0.186711 4 X         JPTypeManager::populateMethod
+2 0.186717 4 E         JPMethod::matches
+3 0.187925 0 E PyJPObject_new
+3 0.188055 1 J   JavaFrame phase=open
+3 0.188065 2 E     JPStringType::newInstance
+3 0.188071 3 N       JPStringType::newInstance msg=Direct
+3 0.188079 3 E       JPPyUnicode::asStringUTF8
+3 0.188085 3 X       JPPyUnicode::asStringUTF8
+3 0.188092 3 J       JPJavaFrame::NewString id=0x7eb3440021a0
+3 0.188101 2 X     JPStringType::newInstance
+3 0.188107 2 J     New_Global id=0x7eb3440021a0
+3 0.188116 2 J     Global id=0x34d2c3a2
+3 0.188124 1 J   ~JavaFrame phase=close
+3 0.188131 0 X PyJPObject_new
+3 0.188136 0 E PyJPObject_getattro
+3 0.188141 1 E   PyJPMethod_get
+3 0.188147 2 E     PyJPMethod_create
+3 0.188152 2 X     PyJPMethod_create
+3 0.188158 1 X   PyJPMethod_get
+3 0.188164 0 X PyJPObject_getattro
+3 0.188168 0 E PyJPMethod_call
+3 0.188173 1 J   JavaFrame phase=open
+3 0.188182 2 N     PyJPMethod_call msg=length
+3 0.188190 2 E     JPMethodDispatch::invoke
+3 0.188196 3 E       JPMethodDispatch::findOverload
+3 0.188203 4 N         JPMethodDispatch::findOverload msg=Checking overload length
+3 0.188211 4 N         JPMethodDispatch::findOverload msg=Got overloads to check 1
+3 0.188220 4 E         JPMethod::matches
+3 0.188226 5 N           JPMethod::matches msg=Flags 0 1 1
+3 0.188235 5 N           JPMethod::matches msg=arguments length 1
+3 0.188243 5 N           JPMethod::matches msg=types length 1
+3 0.188251 5 N           JPMethod::matches msg=Take this
+4 0.188448 0 E PyJPObject_new
+4 0.188589 1 J   JavaFrame phase=open
+4 0.188602 2 E     JPStringType::newInstance
+4 0.188614 3 N       JPStringType::newInstance msg=Direct
+4 0.188622 3 E       JPPyUnicode::asStringUTF8
+4 0.188628 3 X       JPPyUnicode::asStringUTF8
+4 0.188636 3 J       JPJavaFrame::NewString id=0x7eb3400021a0
+4 0.188644 2 X     JPStringType::newInstance
+4 0.188651 2 J     New_Global id=0x7eb3400021a0
+4 0.188659 2 J     Global id=0x34d2c3aa
+4 0.188667 1 J   ~JavaFrame phase=close
+4 0.188674 0 X PyJPObject_new
