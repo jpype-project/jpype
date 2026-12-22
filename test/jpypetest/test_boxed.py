@@ -668,9 +668,44 @@ class BoxedExplicitCastTestCase(common.JPypeTestCase):
         values = [1.5, -1.5, 1e10, float("nan"), 7, 300, JChar("A"),
                   JByte(5), JShort(5), decimal.Decimal("2.5"),
                   fractions.Fraction(5, 2)]
+        values += [-129, 2**31, 2**64 + 5, 1e30, float("inf"), JLong(2**40 + 7),
+                   JDouble(1e30), True]
         for prim, name in ((JByte, "Byte"), (JShort, "Short"),
                            (JInt, "Integer"), (JLong, "Long")):
             self.check(prim, JClass("java.lang." + name), values)
+
+    def testCharacter(self):
+        Character = JClass("java.lang.Character")
+        for v in (65, 65.9, -129, 2**64 + 5, 1e30, float("nan"), JByte(-1),
+                  JShort(65)):
+            for r in (Character @ v, JObject(v, JChar)):
+                self.assertIsInstance(r, Character, msg=repr(v))
+                self.assertEqual(str(r), str(JChar @ v), msg=repr(v))
+        self.assertEqual(str(Character @ "a"), "a")
+
+    def testRangeChecksKept(self):
+        # Only the explicit cast rolls; a call and an argument do not.
+        Byte = JClass("java.lang.Byte")
+        self.assertEqual(Byte @ 300, 44)
+        self.assertEqual(JObject(300, JByte), 44)
+        with self.assertRaises(OverflowError):
+            Byte(300)
+        with self.assertRaises(OverflowError):
+            Byte.valueOf(0).compareTo(300)
+
+    def testUserConversionKept(self):
+        Integer = JClass("java.lang.Integer")
+
+        class Money:
+            def __int__(self):
+                return 1
+
+        @jpype.JConversion(Integer, instanceof=Money)
+        def convert(jcls, value):
+            return jcls(42)
+
+        self.assertEqual(Integer @ Money(), 42)
+        self.assertEqual(JObject(Money(), Integer), 42)
 
     def testBoolean(self):
         self.check(JBoolean, JClass("java.lang.Boolean"),

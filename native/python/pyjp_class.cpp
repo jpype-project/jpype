@@ -1398,6 +1398,15 @@ static PyObject *PyJPClass_cast(PyJPClass *self, PyObject *other)
 		// A number cast to an integral primitive follows JLS 5.1.3.  Other
 		// targets must not touch the source here, as reading it can fail.
 		JPPrimitiveType *prim = dynamic_cast<JPPrimitiveType*> (type);
+		// A boxed target casts as its primitive does, then boxes, unless the
+		// boxed class converts the source itself (null, user conversions).
+		JPBoxedType *boxed = dynamic_cast<JPBoxedType*> (type);
+		if (boxed != nullptr)
+		{
+			JPMatch own(&frame, other);
+			if (boxed->JPClass::findJavaConversion(own) == JPMatch::_none)
+				prim = boxed->getPrimitive();
+		}
 		char target = (prim != nullptr) ? prim->getTypeCode() : 'Z';
 		if (target == 'B' || target == 'C' || target == 'S' || target == 'I'
 				|| target == 'J')
@@ -1463,6 +1472,8 @@ static PyObject *PyJPClass_cast(PyJPClass *self, PyObject *other)
 						cv.j = w;
 						break;
 				}
+				if (boxed != nullptr)
+					cv.l = boxed->box(frame, cv);
 				return type->convertToPythonObject(frame, cv, true).keep();
 			}
 		}

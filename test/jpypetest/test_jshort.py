@@ -284,8 +284,8 @@ class JShortTestCase(common.JPypeTestCase):
         self.assertEqual(Short @ 1.5, 1)
         self.assertIsInstance(JObject(1.5, JShort), Short)
         self.assertEqual(JObject(-1.5, JShort), -1)
-        with self.assertRaises(OverflowError):
-            JObject(1e10, JShort)
+        # A float saturates to an int, then narrows, as (short) 1e10 does.
+        self.assertEqual(JObject(1e10, JShort), -1)
 
     def testJCharShortArrayItem(self):
         a = JArray(JShort)(1)

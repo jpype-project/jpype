@@ -1379,6 +1379,12 @@ cast to these types and raises ``TypeError``.  The targets ``JBoolean``,
 ``JFloat`` and ``JDouble`` and ``str`` sources are unchanged, and so is
 calling the type, as in ``JInt(v)``.
 
+An explicit cast to the matching boxed type, such as ``java.lang.Byte@300`` or
+``JObject(300, JByte)``, follows the same rules and boxes the result, unless
+the boxed class has a user conversion for the source.  Calling the boxed type,
+as in ``java.lang.Byte(v)``, and implicit conversion of an argument still check
+the range.
+
 .. _JObject:
 
 Casting is performed through the Python class ``JObject``.  JObject is called
