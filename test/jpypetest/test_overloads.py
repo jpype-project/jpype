@@ -949,12 +949,16 @@ class DispatchCacheStaleTestCase(common.JPypeTestCase):
         def _o(jcls, obj):
             return JString('O')
 
-        @JConversion('java.lang.String', instanceof=Foo)
+        # StringBuffer, as an exclusion stays registered on its class.  It is
+        # made here so the conversion does not resolve a constructor itself.
+        buffer = JClass('java.lang.StringBuffer')('S')
+
+        @JConversion('java.lang.StringBuffer', instanceof=Foo)
         def _s(jcls, obj):
-            return JString('S')
+            return buffer
         sb = JClass('java.lang.StringBuilder')()
         sb.append(Foo())
-        JConversion('java.lang.String', excludes=Other)
+        JConversion('java.lang.StringBuffer', excludes=Other)
         _jpype.fault("JPMethodDispatch::findOverload::resolve")
         try:
             with self.assertRaises(SystemError):
@@ -962,7 +966,7 @@ class DispatchCacheStaleTestCase(common.JPypeTestCase):
         finally:
             _jpype.fault(None)
         # An exclusion of the argument's own type changes the result.
-        JConversion('java.lang.String', excludes=Foo)
+        JConversion('java.lang.StringBuffer', excludes=Foo)
         sb.append(Foo())
         self.assertEqual(sb.toString(), 'SO')
 

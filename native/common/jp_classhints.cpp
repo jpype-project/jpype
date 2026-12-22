@@ -155,7 +155,7 @@ static long abcCacheToken()
 	PyObject *func = abcCacheTokenFunction();
 	if (func == nullptr)
 		return 0;
-	PyObject *r = PyObject_CallNoArgs(func);
+	PyObject *r = PyObject_CallObject(func, nullptr);
 	long v = (r != nullptr && PyLong_Check(r)) ? PyLong_AsLong(r) : 0;
 	Py_XDECREF(r);
 	PyErr_Clear();

@@ -26,7 +26,7 @@ import common
 try:
     import numpy as np
 except ImportError:
-    np = None
+    np = None  # type: ignore[assignment]
 
 NAN = float('nan')
 INF = float('inf')
@@ -113,6 +113,18 @@ F29 = 2.9000000953674316  # 2.9 rounded to a Java float
 E = TypeError
 
 
+def arrayFloat(value, expected):
+    """ The expected float for an array of one element.  Whether that converts
+    to a float is decided by numpy: older versions do, newer ones raise. """
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", DeprecationWarning)
+            float(value)
+    except TypeError:
+        return E
+    return expected
+
+
 def castSources():
     """ Rows of (name, source, integral, JFloat, JDouble, JBoolean).
 
@@ -173,8 +185,11 @@ def castSources():
             ("datetime64", np.datetime64(5, "s"), E, E, E, True),
             ("0-d int array", np.array(5), 5, 5.0, 5.0, True),
             ("0-d float array", np.array(2.9), E, F29, 2.9, True),
-            ("1 int array", np.array([5]), E, E, E, True),
-            ("1 float array", np.array([2.9]), E, E, E, True),
+            ("1 int array", np.array([5]), E, arrayFloat(np.array([5]), 5.0),
+             arrayFloat(np.array([5]), 5.0), True),
+            ("1 float array", np.array([2.9]), E,
+             arrayFloat(np.array([2.9]), F29),
+             arrayFloat(np.array([2.9]), 2.9), True),
             ("2 int array", np.array([1, 2]), E, E, E, ValueError),
         ]
     return rows

@@ -384,6 +384,7 @@ JPypeDeprecationWarning: type[jpype._core.JPypeDeprecationWarning]
 
 _jclassPre: Callable[[str, tuple[type, ...], dict[str, Any]], tuple[str, tuple[type, ...], dict[str, Any]]]
 _jclassPost: Callable[..., None]
+_jclassFailed: Callable[[str], Any]
 _jclassDoc: Callable[[_JClass], str]
 getMethodDoc: Callable[[_JMethod, _JClass, tuple[Any, ...]], str]
 getMethodAnnotations: Callable[[_JMethod, _JClass, tuple[Any, ...]], dict[str, Any]]

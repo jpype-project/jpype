@@ -1333,7 +1333,12 @@ static jlong PyJPClass_saturate(jdouble d)
 static bool PyJPClass_truncate(PyObject *other, jlong &w)
 {
 	PyNumberMethods *nb = Py_TYPE(other)->tp_as_number;
-	if (nb->nb_int == nullptr)
+	bool exact = nb->nb_int != nullptr;
+#if PY_VERSION_HEX < 0x030b0000
+	// Fraction has no __int__ before 3.11, so int() uses its __trunc__.
+	exact = exact || PyObject_HasAttrString((PyObject*) Py_TYPE(other), "__trunc__");
+#endif
+	if (!exact)
 	{
 		jdouble d = PyFloat_AsDouble(other);
 		if (d == -1.0 && PyErr_Occurred())
