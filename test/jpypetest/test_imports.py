@@ -148,9 +148,7 @@ class ImportsTestCase(common.JPypeTestCase):
         # loader, so it works for a class path added after startup too.
         import pathlib
         import tempfile
-        compiler = jpype.JClass("javax.tools.ToolProvider").getSystemJavaCompiler()
-        if compiler is None:
-            self.skipTest("no system Java compiler")
+        compiler = common.systemJavaCompiler(self)
         with tempfile.TemporaryDirectory() as d:
             src = pathlib.Path(d) / "lateinner" / "Outer.java"
             src.parent.mkdir()
