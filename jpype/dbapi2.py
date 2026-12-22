@@ -1351,12 +1351,13 @@ class Cursor(object):
         ``.execute*()`` did not produce any result set or no call was issued yet.
         """
         self._resultSet.close()
-        if self._statement.getMoreResults():  # pragma: no cover
-            self._onResultSet(self._statement.getResultSet())
-            return True
-        else:
-            self._rowcount = self._statement.getUpdateCount()
-            return None
+        # JDBC returns false for both update counts and end of results.
+        while not self._statement.getMoreResults():
+            if self._statement.getUpdateCount() == -1:
+                self._rowcount = -1
+                return None
+        self._onResultSet(self._statement.getResultSet())
+        return True
 
     @property
     def arraysize(self):
