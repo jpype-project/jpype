@@ -81,4 +81,120 @@ public class DispatchCache
   public static class Inherited extends StaticSub
   {
   }
+
+  /**
+   * Overloads told apart by the contents of a sequence argument.
+   */
+  public static class Contents
+  {
+    public static String h(long[] v)
+    {
+      return "h(long[])";
+    }
+
+    public static String h(double[] v)
+    {
+      return "h(double[])";
+    }
+
+    public static String c(char v)
+    {
+      return "c(char)";
+    }
+
+    public static String c(Object v)
+    {
+      return "c(Object)";
+    }
+
+    public static String r(Runnable v)
+    {
+      return "r(Runnable)";
+    }
+
+    public static String r(java.util.concurrent.Callable v)
+    {
+      return "r(Callable)";
+    }
+
+    public static String f(java.util.function.Supplier v)
+    {
+      return "f(Supplier)";
+    }
+
+    public static String f(java.util.function.Function v)
+    {
+      return "f(Function)";
+    }
+
+    public static String p(java.nio.file.Path v)
+    {
+      return "p(Path)";
+    }
+
+    public static String p(Number v)
+    {
+      return "p(Number)";
+    }
+
+    public static String b(Box v)
+    {
+      return "b(Box)";
+    }
+
+    public static String b(Number v)
+    {
+      return "b(Number)";
+    }
+
+    public static String m(Meta v)
+    {
+      return "m(Meta)";
+    }
+
+    public static String m(Number v)
+    {
+      return "m(Number)";
+    }
+
+    public static String x(Exact v)
+    {
+      return "x(Exact)";
+    }
+
+    public static String x(Number v)
+    {
+      return "x(Number)";
+    }
+
+    public static String e(Excluded v)
+    {
+      return "e(Excluded)";
+    }
+
+    public static String e(Number v)
+    {
+      return "e(Number)";
+    }
+  }
+
+  /** Target of a Python conversion that checks an attribute. */
+  public static class Box
+  {
+  }
+
+  /** Target of a Python conversion with a metaclass instance check. */
+  public static class Meta
+  {
+  }
+
+  /** Target of a Python conversion for an exact protocol type. */
+  public static class Exact
+  {
+  }
+
+  /** Target of a Python conversion with an excluded protocol. */
+  public static class Excluded
+  {
+  }
 }
