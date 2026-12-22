@@ -774,6 +774,96 @@ class CursorTestCase(common.JPypeTestCase):
                             "BEGIN ATOMIC SET b = a * 2; END")
             self.assertEqual(cu.callproc("p_out2", (4, 0)), [4, 8])
 
+    def test_callprocTypesNotWritten(self):
+        # The types given are read, not filled in: a tuple works, and a list
+        # is left as it was.
+        with dbapi2.connect(db_name) as cx, cx.cursor() as cu:
+            self._procedure(cu, "p_out3", "CREATE PROCEDURE p_out3(IN a INT, OUT b INT) "
+                            "BEGIN ATOMIC SET b = a * 2; END")
+            self.assertEqual(cu.callproc("p_out3", (21, 0), types=(None, None)), [21, 42])
+            types = [dbapi2.INTEGER, None]
+            self.assertEqual(cu.callproc("p_out3", (21, 0), types=types), [21, 42])
+            self.assertEqual(types, [dbapi2.INTEGER, None])
+
+    def test_executeTypesNotWritten(self):
+        with dbapi2.connect(db_name) as cx, cx.cursor() as cu:
+            try:
+                cu.execute("drop table t_types")
+            except dbapi2.Error:
+                pass
+            cu.execute("create table t_types (a INT)")
+            cu.execute("insert into t_types values(?)", (1,), types=(None,))
+            types = [None]
+            cu.execute("insert into t_types values(?)", (2,), types=types)
+            self.assertEqual(types, [None])
+            cu.executemany("insert into t_types values(?)", [(3,), (4,)], types=(None,))
+            cu.executemany("insert into t_types values(?)", [(5,), (6,)], types=types)
+            self.assertEqual(types, [None])
+            cu.execute("select a from t_types order by a")
+            self.assertEqual([r[0] for r in cu.fetchall()], [1, 2, 3, 4, 5, 6])
+
+    def test_executemanyTypesPerRow(self):
+        # A None in types= is looked up for each row, as without types=.
+        with dbapi2.connect(db_name) as cx, cx.cursor() as cu:
+            try:
+                cu.execute("drop table t_types2")
+            except dbapi2.Error:
+                pass
+            cu.execute("create table t_types2 (i INT, s VARCHAR(10))")
+            for i, types in enumerate((None, (None,), [None])):
+                cu.executemany("insert into t_types2 values(%d, ?)" % i,
+                               [(1.5,), (2,)], types=types)
+            cu.execute("select s from t_types2 order by i, s")
+            self.assertEqual([r[0] for r in cu.fetchall()], ["1.5", "2"] * 3)
+
+    def test_callprocTypesUsed(self):
+        # A type given for a parameter is the setter used for it.
+        with dbapi2.connect(db_name) as cx, cx.cursor() as cu:
+            self._procedure(cu, "p_echo", "CREATE PROCEDURE p_echo(IN a VARCHAR(20), OUT b VARCHAR(20)) "
+                            "BEGIN ATOMIC SET b = a; END")
+            self.assertEqual(cu.callproc("p_echo", (21, ""), types=(None, None))[1], "21")
+            types = [dbapi2.DOUBLE, None]
+            self.assertEqual(cu.callproc("p_echo", (21, ""), types=types)[1], "21.0")
+            self.assertEqual(types, [dbapi2.DOUBLE, None])
+            self.assertEqual(cu.callproc("p_echo", (21, ""), types=(dbapi2.DOUBLE, None))[1], "21.0")
+
+    def test_executeTypesUsed(self):
+        # A type given for a parameter is the setter used for it, for
+        # execute() and for every row of executemany().
+        with dbapi2.connect(db_name) as cx, cx.cursor() as cu:
+            try:
+                cu.execute("drop table t_types3")
+            except dbapi2.Error:
+                pass
+            cu.execute("create table t_types3 (i INT, s VARCHAR(10))")
+            cu.execute("insert into t_types3 values(0, ?)", (2,))
+            cu.execute("insert into t_types3 values(1, ?)", (2,), types=(dbapi2.DOUBLE,))
+            cu.executemany("insert into t_types3 values(2, ?)", [(3,), (4,)],
+                           types=(dbapi2.DOUBLE,))
+            cu.execute("select s from t_types3 order by i, s")
+            self.assertEqual([r[0] for r in cu.fetchall()], ["2", "2.0", "3.0", "4.0"])
+
+    def test_executemanyCachedSetters(self):
+        # With a cachable setters policy the setters found for the first row
+        # are kept and used for the later rows, and not looked up again.
+        calls = []
+
+        def setters(cx, meta, col, ptype):
+            calls.append(col)
+            return dbapi2.SETTERS_BY_META(cx, meta, col, ptype)
+        setters._cachable = True
+        with dbapi2.connect(db_name, setters=setters) as cx, cx.cursor() as cu:
+            try:
+                cu.execute("drop table t_types4")
+            except dbapi2.Error:
+                pass
+            cu.execute("create table t_types4 (a INT)")
+            del calls[:]
+            cu.executemany("insert into t_types4 values(?)", [(1,), (2,), (3,)])
+            self.assertEqual(calls, [0])
+            cu.execute("select a from t_types4 order by a")
+            self.assertEqual([r[0] for r in cu.fetchall()], [1, 2, 3])
+
     def test_callprocBad(self):
         with dbapi2.connect(db_name) as cx, cx.cursor() as cu:
             with self.assertRaises(dbapi2.ProgrammingError):
