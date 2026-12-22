@@ -528,10 +528,12 @@ class FaultTestCase(common.JPypeTestCase):
         _jpype.fault("JPTypeManager::findClassByName")
         with self.assertRaisesRegex(SystemError, "fault"):
             JClass("foo.bar")
+        # The class of a value is asked for only when the declared type is
+        # not final, so use a method that returns an interface.
         jo = JString('a')
         _jpype.fault("JPTypeManager::findClassForObject")
         with self.assertRaisesRegex(SystemError, "fault"):
-            jo.substring(0, 1)
+            jo.chars()
 
     @common.requireInstrumentation
     def testJPTypeManagerPopulate(self):
