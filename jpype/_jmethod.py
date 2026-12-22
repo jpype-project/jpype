@@ -45,7 +45,7 @@ def _jmethodGetDoc(method, cls, overloads):
     from textwrap import TextWrapper
     out = []
     out.append("Java method dispatch '%s' for '%s'" %
-               (method.__name__, cls.getName()))
+               (method.__name__, _jclass._javaName(cls.getName(), True)))
     out.append("")
     exceptions = []
     returns = []
@@ -54,17 +54,17 @@ def _jmethodGetDoc(method, cls, overloads):
     for ov in overloads:
         modifiers = ov.getModifiers()
         exceptions.extend(ov.getExceptionTypes())
-        returnName = ov.getReturnType().getCanonicalName()
-        params = ", ".join([str(i.getCanonicalName())
+        returnName = _jclass._canonicalName(ov.getReturnType())
+        params = ", ".join([_jclass._canonicalName(i)
                             for i in ov.getParameterTypes()])
         if returnName != "void":
             returns.append(returnName)
         if modifiers & 8:
             classmethods.append("    * %s %s(%s)" %
-                                (returnName, ov.getName(), params))
+                                (returnName, method.__name__, params))
         else:
             methods.append("    * %s %s(%s)" %
-                           (returnName, ov.getName(), params))
+                           (returnName, method.__name__, params))
     if classmethods:
         out.append("  Static Methods:")
         out.extend(classmethods)
@@ -78,7 +78,7 @@ def _jmethodGetDoc(method, cls, overloads):
     if exceptions:
         out.append("  Raises:")
         for exc in set(exceptions):
-            out.append("    %s: from java" % exc.getCanonicalName())
+            out.append("    %s: from java" % _jclass._canonicalName(exc))
         out.append("")
 
     if returns:

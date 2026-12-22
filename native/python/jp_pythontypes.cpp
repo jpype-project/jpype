@@ -319,6 +319,37 @@ JPPyObject JPPyString::fromStringUTF8(const string& str)
 	return JPPyObject::call(PyUnicode_FromEncodedObject(bytes.get(), "UTF-8", "strict"));
 }
 
+/** Create a string for a Java name or exception message.
+ *
+ * Java names (legal in class files and in StackTraceElement) and exception
+ * messages may hold unpaired surrogates, which arrive here as 3-byte
+ * sequences that strict UTF-8 rejects.  They are decoded with surrogatepass,
+ * so one bad name cannot make a whole class unusable and converting an
+ * exception cannot fail.  Ordinary string conversion stays strict.
+ */
+JPPyObject JPPyString::fromNameUTF8(const string& str)
+{
+	auto len = static_cast<Py_ssize_t>(str.size());
+	JPPyObject bytes = JPPyObject::call(PyBytes_FromStringAndSize(str.c_str(), len));
+	return JPPyObject::call(PyUnicode_FromEncodedObject(bytes.get(), "UTF-8", "surrogatepass"));
+}
+
+/** Create the name of a Python type for a Java class.
+ *
+ * Python rejects a type name that is not valid UTF-8, so a class whose own
+ * name holds an unpaired surrogate gets it spelled out as a \\udXXXX escape.
+ * The wrapper is found by the Java Class object, not by this name.  Class
+ * hints and the failed-class cache are keyed by this escaped __name__, so a
+ * customizer registered under the real Java name does not match such a class.
+ */
+JPPyObject JPPyString::fromClassNameUTF8(const string& str)
+{
+	JPPyObject name = fromNameUTF8(str);
+	JPPyObject bytes = JPPyObject::call(
+			PyUnicode_AsEncodedString(name.get(), "UTF-8", "backslashreplace"));
+	return JPPyObject::call(PyUnicode_FromEncodedObject(bytes.get(), "UTF-8", "strict"));
+}
+
 string JPPyString::asStringUTF8(PyObject* pyobj)
 {
 	JP_TRACE_IN("JPPyUnicode::asStringUTF8");
