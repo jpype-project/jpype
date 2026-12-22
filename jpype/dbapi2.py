@@ -1238,12 +1238,11 @@ class Cursor(object):
             counts = self._statement.executeBatch()
         except _SQLException as ex:  # pragma: no cover
             raise ProgrammingError(ex.message()) from ex
-        self._rowcount = sum(counts)
-        if self._rowcount < 0:  # pragma: no cover
-            self._rowcount = -1
+        # A JDBC sentinel such as SUCCESS_NO_INFO makes the total unknown.
+        self._rowcount = -1 if any(count < 0 for count in counts) else sum(counts)
         return self
 
-    def _executeRepeat(self, seq_of_parameters):  # pragma: no cover
+    def _executeRepeat(self, seq_of_parameters):
         counts = []
         if isinstance(seq_of_parameters, typing.Iterable):
             for params in seq_of_parameters:
@@ -1251,9 +1250,7 @@ class Cursor(object):
         else:
             raise _UnsupportedTypeError(
                 "'%s' is not supported" % str(type(seq_of_parameters)))
-        self._rowcount = sum(counts)
-        if self._rowcount < 0:
-            self._rowcount = -1
+        self._rowcount = -1 if any(count < 0 for count in counts) else sum(counts)
         return self
 
     def fetchone(self, *, types=None, converters=_default):
