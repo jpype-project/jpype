@@ -265,7 +265,11 @@ class CustomizerTestCase(common.JPypeTestCase):
         self.assertNoCompanion(python)
         names = [cls.__name__ for cls in java]
         self.assertIn("java.lang.Number", names)
-        self.assertEqual(len(names), len(set(names)))
+        # Classes from different loaders may share a name.
+        identity = jpype.JClass("java.lang.System").identityHashCode
+        keys = [(cls.__name__, identity(cls.class_.getClassLoader()))
+                for cls in java]
+        self.assertEqual(len(keys), len(set(keys)))
         anonymous = [cls for cls in java if cls.__name__.endswith("$Anonymous")]
         self.assertIn("jpype.types.VirtualTest.ClassCharSupplier$Anonymous",
                       [cls.__name__ for cls in anonymous])
