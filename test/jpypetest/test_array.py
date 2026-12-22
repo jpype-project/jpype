@@ -373,6 +373,26 @@ class ArrayTestCase(common.JPypeTestCase):
         with self.assertRaises(TypeError):
             ja[1:3] = dict()
 
+    @common.unittest.skipIf(sys.version_info < (3, 12), "__buffer__ needs Python 3.12")
+    def testBufferRefused(self):
+        # An object that offers a buffer but then refuses it converts as a
+        # sequence.
+        class Refused:
+            def __buffer__(self, flags):
+                raise BufferError("refused")
+
+            def __len__(self):
+                return 3
+
+            def __getitem__(self, i):
+                return [1, 0, 1][i]
+
+        for tp in (JBoolean, JByte, JShort, JInt, JLong, JFloat, JDouble):
+            with self.subTest(tp=tp):
+                a = JArray(tp)(3)
+                a[:] = Refused()
+                self.assertEqual(list(a), list(JArray(tp)([1, 0, 1])))
+
     def testJArrayIncorrectSliceLen(self):
         a = JArray(JObject)(10)
         b = JArray(JObject)(10)
@@ -1265,3 +1285,137 @@ class ArraySliceToJavaTestCase(common.JPypeTestCase):
         view = self.ja[1:3]
         self.assertEqual(view.hashCode(), self.ja.hashCode())
         self.assertTrue(view.equals(self.ja))
+
+
+class ArrayFromObjectBufferTestCase(common.JPypeTestCase):
+    """A buffer of Python objects (numpy dtype=object) converts item by
+    item, as a list does."""
+
+    @common.requireNumpy
+    def testObjectDtype(self):
+        values = [1, 0, 1]
+        for tp in (JBoolean, JByte, JShort, JInt, JLong, JFloat, JDouble):
+            with self.subTest(tp=tp):
+                expected = list(JArray(tp)(values))
+                self.assertEqual(list(JArray(tp)(np.array(values, dtype=object))), expected)
+
+    @common.requireNumpy
+    def testSliceAssign(self):
+        a = JArray(JInt)(3)
+        a[:] = np.array([4, 5, 6], dtype=object)
+        self.assertEqual(list(a), [4, 5, 6])
+        a[0:2] = np.array([7, 8], dtype=object)
+        self.assertEqual(list(a), [7, 8, 6])
+
+    @common.requireNumpy
+    def testSliceAssignWrongLength(self):
+        # The length is checked as it is for a list.
+        a = JArray(JInt)(3)
+        with self.assertRaisesRegex(ValueError, "equal lengths"):
+            a[:] = [1, 2]
+        with self.assertRaisesRegex(ValueError, "equal lengths"):
+            a[:] = np.array([1, 2], dtype=object)
+        with self.assertRaisesRegex(ValueError, "equal lengths"):
+            a[0:2] = np.array([1, 2, 3], dtype=object)
+        self.assertEqual(list(a), [0, 0, 0])
+
+    @common.requireNumpy
+    def testTwoDimensions(self):
+        # Three rows of two: a transposed result would show.
+        values = [[1, 2], [3, 4], [5, 6]]
+        a = JArray(JInt, 2)(np.array(values, dtype=object))
+        self.assertEqual([list(r) for r in a], values)
+        a = JArray(JInt, 2)(np.array([[1, 2, 3], [4, 5, 6]], dtype=object))
+        self.assertEqual([list(r) for r in a], [[1, 2, 3], [4, 5, 6]])
+
+    @common.requireNumpy
+    def testArrayOf(self):
+        self.assertEqual(list(JArray.of(np.array([1, 2], dtype=object), JInt)), [1, 2])
+        a = JArray.of(np.array([[1, 2], [3, 4]], dtype=object), JInt)
+        self.assertEqual([list(r) for r in a], [[1, 2], [3, 4]])
+        a = JArray.of(np.array([[1, 2], [3, 4], [5, 6]], dtype=object), JInt)
+        self.assertEqual([list(r) for r in a], [[1, 2], [3, 4], [5, 6]])
+        with self.assertRaisesRegex(TypeError, "0-dimensional"):
+            JArray.of(np.array(5, dtype=object), JInt)
+
+    @common.requireNumpy
+    def testArrayOfOtherTypes(self):
+        for tp in (JBoolean, JByte, JShort, JLong, JFloat, JDouble):
+            with self.subTest(tp=tp):
+                a = JArray.of(np.array([1, 0, 1], dtype=object), tp)
+                self.assertEqual(list(a), list(JArray(tp)([1, 0, 1])))
+                self.assertEqual(str(JArray(tp)), str(type(a)))
+
+    @common.requireNumpy
+    def testArrayOfWithoutDtype(self):
+        # The element type cannot be taken from a buffer of objects.
+        with self.assertRaisesRegex(TypeError, "type code not supported"):
+            JArray.of(np.array([1, 2], dtype=object))
+
+    def testBufferFormatPrefix(self):
+        # ctypes gives a byte order prefix: '<O'.
+        import ctypes
+        self.assertEqual(list(JArray(JInt)((ctypes.py_object * 3)(1, 2, 3))), [1, 2, 3])
+
+    @common.requireNumpy
+    def testOverloadAsList(self):
+        # Every item takes part in choosing the overload, as for a list. The
+        # item that decides is first, in the middle and last in turn.
+        TestArray = JClass('jpype.array.TestArray')
+        for values in ([2.5, 1, 1], [1, 2.5, 1], [1, 1, 2.5]):
+            with self.subTest(values=values):
+                self.assertEqual(TestArray.intOrDouble(values), "double[]")
+                self.assertEqual(TestArray.intOrDouble(np.array(values, dtype=object)), "double[]")
+
+    @common.requireNumpy
+    def testMethodArgument(self):
+        IntBuffer = JClass('java.nio.IntBuffer')
+        self.assertEqual(IntBuffer.wrap(np.array([1, 2, 3], dtype=object)).get(1), 2)
+        # An item later than the first that does not fit is found.
+        with self.assertRaises(TypeError):
+            IntBuffer.wrap(np.array([1, 2, 'x'], dtype=object))
+
+    @common.requireNumpy
+    def testItemsStillChecked(self):
+        # The items are converted as a list's are.
+        for tp in (JByte, JShort, JInt, JLong, JFloat, JDouble):
+            for values in ([1, 'a'], [1, 2.5], [1, None]):
+                with self.subTest(tp=tp, values=values):
+                    try:
+                        JArray(tp)(values)
+                    except Exception as ex:
+                        expected = type(ex)
+                    else:
+                        expected = None
+                    if expected is None:
+                        JArray(tp)(np.array(values, dtype=object))
+                    else:
+                        with self.assertRaises(expected):
+                            JArray(tp)(np.array(values, dtype=object))
+        # Out of range items, as for a list.
+        for tp, big in ((JByte, 300), (JShort, 2**20), (JInt, 2**40), (JLong, 2**70)):
+            with self.subTest(tp=tp, big=big):
+                with self.assertRaises(OverflowError):
+                    JArray(tp)([1, big])
+                with self.assertRaises(OverflowError):
+                    JArray(tp)(np.array([1, big], dtype=object))
+        # Rows where an item is expected, as for a list of lists.
+        with self.assertRaises(TypeError):
+            JArray(JInt)([[1, 2], [3, 4]])
+        with self.assertRaises(TypeError):
+            JArray(JInt)(np.array([[1, 2], [3, 4]], dtype=object))
+
+    @common.requireNumpy
+    def testMemoryviewOfObjectArray(self):
+        # A memoryview cannot read objects, so the items are not reached.
+        mv = memoryview(np.array([1, 2], dtype=object))
+        with self.assertRaises(NotImplementedError):
+            JArray(JInt)(mv)
+
+    def testArrayOfCtypes(self):
+        # A ctypes array has no shape attribute.
+        import ctypes
+        self.assertEqual(list(JArray.of((ctypes.py_object * 3)(1, 2, 3), JInt)), [1, 2, 3])
+        rows = ((ctypes.py_object * 2) * 3)((1, 2), (3, 4), (5, 6))
+        a = JArray.of(rows, JInt)
+        self.assertEqual([list(r) for r in a], [[1, 2], [3, 4], [5, 6]])
