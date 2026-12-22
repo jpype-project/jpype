@@ -33,8 +33,8 @@ class JArray(_jpype._JObject, internal=True):  # type: ignore[call-arg]
     JPype arrays support Python operators for iterating, length, equals, 
     not equals, subscripting, and slicing. They also support Java
     object methods, clone, and length property. Java arrays may not
-    be resized, and as such elements cannot be added nor deleted. Currently,
-    applying the slice operator produces a new Python sequence.
+    be resized, and as such elements cannot be added nor deleted. Applying
+    the slice operator produces a view of the original array.
 
     Example:
         .. code-block:: python

@@ -73,6 +73,7 @@ public:
 
 private:
 	bool m_SlotResolved;
+	bool m_SlotSlice{false};
 	JPClass *m_SlotClass;
 	jvalue m_SlotValue;
 } ;
