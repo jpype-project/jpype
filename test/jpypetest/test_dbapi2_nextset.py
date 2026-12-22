@@ -19,7 +19,8 @@ def test_nextset_advances_past_update_counts(update_counts, has_result):
     )
     statement.getResultSet.return_value = next_result
 
-    cursor = Mock(spec=['_resultSet', '_statement', '_onResultSet', '_rowcount'])
+    cursor = Mock(spec=['_resultSet', '_statement', '_onResultSet', '_rowcount',
+                        '_validate'])
     cursor._resultSet = old_result
     cursor._statement = statement
     cursor._rowcount = -1
