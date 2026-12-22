@@ -123,7 +123,7 @@ class HtmlParserTestCase(common.JPypeTestCase):
     def testModernJavadocSections(self):
         # Recent doclets wrap both kinds of signature and their notes in
         # a horizontal-scroll div. The original, unwrapped layout still works.
-        extractor = JClass("org.jpype.javadoc.JavadocExtractor")
+        extractor = jpype.JClass("org.jpype.javadoc.JavadocExtractor")
         for wrapper in ('<div class="horizontal-scroll">%s</div>', '%s'):
             with self.subTest(wrapper=wrapper):
                 description = wrapper % (
