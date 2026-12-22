@@ -167,7 +167,7 @@ public:
 		JP_TRACE_IN("JPPythonConversion::convert");
 		JPClass *cls = ((JPClass*) match.closure);
 		JPPyObject args = JPPyTuple_Pack(cls->getHost(), match.object);
-		JPPyObject ret = JPPyObject::call(PyObject_Call(method_.get(), args.get(), nullptr));
+		JPPyObject ret = JPPyObject::call(JPPy_CallParked(method_.get(), args.get(), nullptr));
 		JPClass *retCls = PyJPValue_getJPClass(ret.get());
 		if (retCls != nullptr)
 		{
