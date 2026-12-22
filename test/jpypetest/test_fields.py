@@ -15,7 +15,10 @@
 #   See NOTICE file for details.
 #
 # *****************************************************************************
+import subprocess
+import sys
 import jpype
+import _jpype
 from jpype.types import *
 from jpype import JPackage, java
 import common
@@ -273,6 +276,113 @@ class FieldsTestCase(common.JPypeTestCase):
                 del cls.class_
             self.assertEqual(cls.class_.getName(), name)
 
+    def testUnderscoreStaticField(self):
+        # A Java field whose name starts with "_" is still the Java field.
+        old = self.cls._underscore_static_field
+        try:
+            self.cls._underscore_static_field = 9
+            self.assertEqual(self.cls.getUnderscoreStatic(), 9)
+            self.assertEqual(self.cls._underscore_static_field, 9)
+            self.assertIsInstance(self.cls.__dict__["_underscore_static_field"],
+                                  _jpype._JField)
+        finally:
+            self.cls._underscore_static_field = old
+
+    def testUnderscoreInstanceFieldOnClass(self):
+        with self.assertRaisesRegex(AttributeError, "not static"):
+            self.cls._underscore_int_field = 1
+        self.assertIsInstance(self.cls.__dict__["_underscore_int_field"],
+                              _jpype._JField)
+
+    def testUnderscoreMetaclassAttribute(self):
+        # A Java field named like a JPype class attribute (_hints) must not
+        # stop the class from loading.
+        cls = JClass("jpype.common.HintsField")
+        self.assertIsNotNone(cls._hints)
+        self.assertEqual(cls.getValue(), "java")
+
+    def testUnderscoreFieldDelete(self):
+        with self.assertRaisesRegex(AttributeError, "can't be deleted"):
+            del self.cls._underscore_static_field
+        self.assertIsInstance(self.cls.__dict__["_underscore_static_field"],
+                              _jpype._JField)
+
+    def testUnderscoreFinalField(self):
+        with self.assertRaisesRegex(AttributeError, "final"):
+            self.cls._underscore_final_field = 1
+        self.assertEqual(self.cls._underscore_final_field, 7)
+
+    def testUnderscoreInstanceField(self):
+        # Instances already set the Java field; classes now match them.
+        self.obj._underscore_int_field = 11
+        self.assertEqual(self.obj.getUnderscoreInt(), 11)
+
+    def testUnderscorePythonAttribute(self):
+        # Other "_" names are ordinary Python attributes of the class.
+        try:
+            self.cls._underscore_test = 1
+            self.cls._underscore_test = 2
+            self.assertEqual(self.cls._underscore_test, 2)
+        finally:
+            del self.cls._underscore_test
+        self.assertFalse(hasattr(self.cls, "_underscore_test"))
+
+    def testUnderscoreInheritedField(self):
+        # A "_" field declared in a base class is set on the base class, as a
+        # field with any other name is.
+        base = JClass("jpype.common.UnderscoreBase")
+        sub = JClass("jpype.common.UnderscoreSub")
+        old = base._inherited_field
+        try:
+            sub._inherited_field = 9
+            self.assertEqual(base.getInherited(), 9)
+            self.assertEqual(base._inherited_field, 9)
+            self.assertEqual(sub._inherited_field, 9)
+            self.assertNotIn("_inherited_field", sub.__dict__)
+            with self.assertRaisesRegex(AttributeError, "can't be deleted"):
+                del sub._inherited_field
+        finally:
+            base._inherited_field = old
+        self.assertEqual(base.getInherited(), old)
+
+    def testFieldNotFoundMessage(self):
+        with self.assertRaisesRegex(AttributeError,
+                                    "^Field 'no_such_field' is not found$"):
+            self.cls.no_such_field = 1
+        # The name is formatted as text, not as UTF-8 bytes.
+        with self.assertRaisesRegex(AttributeError, "^Field 'caf\u00e9' is not found$"):
+            setattr(self.cls, "caf\u00e9", 1)
+
+    def testFieldNotFoundLoneSurrogate(self):
+        # A name that cannot be encoded as UTF-8 is an AttributeError, not a
+        # crash of the interpreter.
+        code = ("import jpype\n"
+                "jpype.startJVM()\n"
+                "C = jpype.JClass('java.lang.Object')\n"
+                "try:\n"
+                "    setattr(C, chr(0xd800) + 'x', 1)\n"
+                "except AttributeError as ex:\n"
+                "    print('AttributeError', len(str(ex)))\n")
+        p = subprocess.run([sys.executable, "-c", code],
+                           capture_output=True, text=True, timeout=60)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn("AttributeError", p.stdout)
+
+    def testUnderscoreMetaclassDescriptorNames(self):
+        # Java fields named like the data descriptors of every Python type
+        # do not replace them: the type attribute is the one assigned.
+        cls = JClass("jpype.common.DunderFields")
+        old_name, old_doc = cls.__name__, cls.__doc__
+        try:
+            cls.__name__ = "renamed"
+            cls.__doc__ = "redocumented"
+            self.assertEqual(cls.__name__, "renamed")
+            self.assertEqual(cls.__doc__, "redocumented")
+            self.assertEqual(cls.class_.getField("__name__").get(None), "java name")
+            self.assertEqual(cls.class_.getField("__doc__").get(None), "java doc")
+        finally:
+            cls.__name__ = old_name
+            cls.__doc__ = old_doc
 
 class FieldInstanceTestCase(common.JPypeTestCase):
     # A field descriptor used directly is given any object; JNI would read

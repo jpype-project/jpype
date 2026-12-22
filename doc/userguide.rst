@@ -1592,12 +1592,18 @@ Set attribute
   settable field it will produce an ``AttributeError``.  There is one exception
   to this rule.  Sometime it is necessary to attach addition private meta data to
   classes and objects.  Attributes that begin with an underbar are consider to be
-  Python private attributes.  Private attributes handled by the default Python
-  attribute handler allowing these attributes to be attached to to attach data to
-  the Python handle.  This data is invisible to Java and it is retained only on
-  the Python instance.  If an object with Python meta data is passed to Java
-  and Java returns the object, the new Python handle will not contain any of the
-  attached data as this data was lost when the object was passed to Java.
+  Python private attributes, unless the class has a Java field of that name.
+  Assigning to such a field through the class sets a static field, and raises
+  ``AttributeError`` for an instance field or a final field; ``del`` on it
+  raises ``AttributeError``.  The attributes ``_hints``, ``__name__`` and
+  ``__doc__`` still come before a Java field of the same name: assigning to
+  them sets the Python attribute and leaves the Java field alone.  Other
+  private attributes are handled by the default Python attribute handler,
+  allowing data to be attached to the Python handle.  This data is invisible
+  to Java and it is retained only on the Python instance.  If an object with
+  Python meta data is passed to Java and Java returns the object, the new
+  Python handle will not contain any of the attached data as this data was
+  lost when the object was passed to Java.
 
 ``class_`` Attribute
   For Java classes there is a special attribute called ``class``.  This
