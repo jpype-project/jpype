@@ -261,10 +261,14 @@ JPPyObject JPMethod::invoke(JPJavaFrame& frame, JPMethodMatch& match, JPPyObject
 		jobject c = getReceiver(frame, match);
 
 		jclass clazz = nullptr;
-		// Issue #880: Interface and annotation methods must always use virtual calls
-		// even when called with a specific class, as they don't have non-virtual form in JNI.
-		// A proxy class method has no body of its own; only a virtual call
-		// reaches its invocation handler.
+		// An abstract method (including annotation methods) has no body, so it
+		// is always called virtually.  Methods declared by an interface,
+		// including inherited default methods, are also called virtually by
+		// choice, so I.m(obj) runs obj's override.
+		// JNI could call a default method non-virtually; we do not.  Static
+		// interface methods have no receiver and were handled above.
+		// A proxy class method has no body of its own either; only a virtual
+		// call reaches its invocation handler.
 		if (!isAbstract() && !isProxy() && !instance && !m_Class->isInterface())
 		{
 			clazz = m_Class->getJavaClass();
