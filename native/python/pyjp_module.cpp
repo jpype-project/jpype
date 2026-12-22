@@ -962,6 +962,17 @@ static PyObject *PyJPModule_convertBuffer(JPPyBuffer& buffer, PyObject *dtype, P
 	const char *format = view.format;
 	if (format == nullptr)
 		format = "B";
+	// The byte order (ctypes gives '<i', a big-endian numpy array '>i') is
+	// handled by the converter; the type is the code after it.
+	if (memchr("@=<>!", format[0], 5) != nullptr)
+		format++;
+	// Only a single type code names a Java type ('ii' is two fields, and
+	// the converter would read the first of them from each item).  One
+	// code with a field name ('i:x:') is still a single field.
+	size_t flen = strlen(format);
+	bool multi = flen > 1 && !(flen > 3 && format[1] == ':' && format[flen - 1] == ':'
+			&& memchr(format + 2, ':', flen - 3) == nullptr);
+	const char *code = format;
 	// Standard size for 'l' is 4 in docs, but numpy uses format 'l' for long long
 	if (itemsize == 8 && format[0] == 'l')
 		format = "q";
@@ -976,9 +987,14 @@ static PyObject *PyJPModule_convertBuffer(JPPyBuffer& buffer, PyObject *dtype, P
 			// Not a primitive type - use fallback path for element-by-element conversion
 			return PyJPModule_convertBufferFallback(source, dtype);
 		}
+		if (multi)
+		{
+			PyErr_Format(PyExc_TypeError, "'%s' has more than one field and cannot be converted to a Java array", code);
+			return nullptr;
+		}
 	} else
 	{
-		switch (format[0])
+		switch (multi ? 0 : format[0])
 		{
 			case '?': cls = context->_boolean;
 			case 'c': break;
@@ -1008,7 +1024,7 @@ static PyObject *PyJPModule_convertBuffer(JPPyBuffer& buffer, PyObject *dtype, P
 		if (cls == nullptr)
 		{
 			// Unrecognized buffer format - use fallback path
-			PyErr_Format(PyExc_TypeError, "'%s' type code not supported without dtype specified", format);
+			PyErr_Format(PyExc_TypeError, "'%s' type code not supported without dtype specified", code);
 			return nullptr;
 		}
 	}

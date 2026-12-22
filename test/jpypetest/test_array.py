@@ -604,6 +604,131 @@ class ArrayTestCase(common.JPypeTestCase):
         with self.assertRaises(TypeError):
             JArray.of(a)
 
+    @common.requireNumpy
+    def testArrayOfByteOrder(self):
+        # A format with a byte order picks the type after it, and the
+        # values are read in that order.
+        for jtype, dtype in ((JShort, "i2"), (JInt, "i4"), (JLong, "i8"),
+                             (JFloat, "f4"), (JDouble, "f8")):
+            for order in "<>":
+                with self.subTest(jtype=jtype, order=order):
+                    a = np.array([[1, -2], [300, 4]], dtype=order + dtype)
+                    ja = JArray.of(a)
+                    self.assertIsInstance(ja, JArray(jtype, 2))
+                    self.assertEqual([list(r) for r in ja], [[1, -2], [300, 4]])
+
+    def testArrayOfCtypes(self):
+        # ctypes gives its formats with a byte order ('<i').
+        import ctypes
+        for jtype, ctype in ((JByte, ctypes.c_int8), (JShort, ctypes.c_int16),
+                             (JInt, ctypes.c_int32), (JLong, ctypes.c_int64),
+                             (JFloat, ctypes.c_float), (JDouble, ctypes.c_double),
+                             (JBoolean, ctypes.c_bool)):
+            with self.subTest(jtype=jtype):
+                ja = JArray.of(((ctype * 2) * 2)((1, 0), (0, 1)))
+                self.assertIsInstance(ja, JArray(jtype, 2))
+                self.assertEqual([list(r) for r in ja], [[1, 0], [0, 1]])
+
+    def testArrayOfChar(self):
+        # A char buffer names no Java type without a dtype; the error gives
+        # the type code without its byte order.
+        import ctypes
+        with self.assertRaisesRegex(TypeError, "^'c' type code"):
+            JArray.of((ctypes.c_char * 2)(b"a", b"b"))
+
+    def testArrayOfManyFields(self):
+        # A format of more than one field names no Java type; without a
+        # dtype it is refused rather than read as one value.
+        try:
+            from _testbuffer import ndarray  # type: ignore[import-not-found]
+        except ImportError:
+            raise common.unittest.SkipTest("_testbuffer not available")
+        for fmt in ("<li", "<ii", "ii"):
+            with self.subTest(fmt=fmt):
+                buf = ndarray([(1, 2), (3, 4)], shape=[2], format=fmt)
+                with self.assertRaisesRegex(TypeError, "type code not supported"):
+                    JArray.of(buf)
+
+    def testArrayOfManyFieldsDtype(self):
+        # A dtype names the Java type, not how many fields an item has; the
+        # converter reads one value per item, so a second field would be
+        # dropped silently.
+        try:
+            from _testbuffer import ndarray  # type: ignore[import-not-found]
+        except ImportError:
+            raise common.unittest.SkipTest("_testbuffer not available")
+        for fmt in ("ii", "<ii", "if", "dd"):
+            for jtype in (JInt, JDouble):
+                with self.subTest(fmt=fmt, jtype=jtype):
+                    buf = ndarray([(1, 2), (3, 4)], shape=[2], format=fmt)
+                    with self.assertRaisesRegex(TypeError, "more than one field"):
+                        JArray.of(buf, jtype)
+
+    def testArrayOfNamedField(self):
+        # One type code with a field name ('i:x:') is a single field and is
+        # read as that type, with or without a dtype.  No common exporter
+        # emits it, so the format string of a memoryview is replaced in place.
+        import array
+        import ctypes
+        import sys
+        if sys.implementation.name != "cpython" or sys.version_info[:2] != (3, 12):
+            raise common.unittest.SkipTest("memoryview layout known for CPython 3.12 only")
+        a = array.array("i", [1, 2, 3])
+        mv = memoryview(a)
+        fmt = ctypes.create_string_buffer(b"i:x:")
+        # PyMemoryViewObject: head 24, mbuf, hash, flags, exports, then
+        # Py_buffer, whose format member is at offset 40.
+        slot = ctypes.c_void_p.from_address(id(mv) + 24 + 8 + 8 + 8 + 8 + 40)
+        old = slot.value
+        slot.value = ctypes.addressof(fmt)
+        try:
+            if mv.format != "i:x:":
+                raise common.unittest.SkipTest("memoryview layout differs")
+            for dtype in (None, JInt):
+                with self.subTest(dtype=dtype):
+                    ja = JArray.of(mv) if dtype is None else JArray.of(mv, dtype)
+                    self.assertIsInstance(ja, JArray(JInt))
+                    self.assertEqual(list(ja), [1, 2, 3])
+            for bad in (b"i:x:y:", b"i::", b"ii:x:"):
+                with self.subTest(fmt=bad):
+                    fmt2 = ctypes.create_string_buffer(bad)
+                    slot.value = ctypes.addressof(fmt2)
+                    with self.assertRaises(TypeError):
+                        JArray.of(mv, JInt)
+        finally:
+            slot.value = old
+
+    def testArrayOfPrefixes(self):
+        # Every byte order and alignment prefix is skipped; the size comes
+        # from the buffer, so a native 'l' is a long where it is 8 bytes
+        # (Linux and macOS on 64 bits) and an int where it is 4 (Windows and
+        # 32-bit platforms), and '=l' is always 4 bytes, an int.
+        import struct
+        try:
+            from _testbuffer import ndarray  # type: ignore[import-not-found]
+        except ImportError:
+            raise common.unittest.SkipTest("_testbuffer not available")
+        nativeLong = struct.calcsize("@l")
+        nativeLongType = JLong if nativeLong == 8 else JInt
+        for fmt, itemsize, jtype, values in (
+                ("@i", 4, JInt, [1, -3]), ("=i", 4, JInt, [1, -3]),
+                ("!i", 4, JInt, [1, -3]), ("!h", 2, JShort, [1, 300]),
+                ("!d", 8, JDouble, [1.5, -3.0]),
+                ("@l", nativeLong, nativeLongType, [1, -3]), ("=l", 4, JInt, [1, -3])):
+            with self.subTest(fmt=fmt):
+                buf = ndarray(values, shape=[2], format=fmt)
+                self.assertEqual(buf.itemsize, itemsize)
+                ja = JArray.of(buf)
+                self.assertIsInstance(ja, JArray(jtype))
+                self.assertEqual(list(ja), values)
+
+    def testArrayOfScalarPrefix(self):
+        # A buffer with no axis is refused for what it is, whatever its
+        # format prefix.
+        import ctypes
+        with self.assertRaisesRegex(TypeError, "0-dimensional"):
+            JArray.of(memoryview(ctypes.c_int(5)))
+
     @common.requireInstrumentation
     def testArrayOfFaults(self):
         b = bytes([1, 2, 3])
