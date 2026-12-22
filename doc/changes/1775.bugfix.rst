@@ -1,0 +1,14 @@
+Casting a number to a primitive Java type with ``@``, such as ``JInt@1e30``,
+``JByte@300`` or ``JChar@2.9``, now follows the Java cast rules instead of
+raising ``OverflowError``, ``TypeError`` or ``ValueError``.  Integers roll,
+floating point values saturate, NaN is 0, and ``byte``, ``short`` and ``char``
+narrow through ``int``.  A Java primitive can also be cast, as in
+``JInt@JLong(2**40+7)``.
+
+This applies to ``JByte``, ``JShort``, ``JChar``, ``JInt`` and ``JLong``.  A
+Python or numpy bool is accepted as 0 or 1.  Other numbers which are not
+integers, such as ``Decimal`` and ``Fraction``, are truncated toward zero
+without losing precision and then saturate.  Casting a ``JBoolean`` to these
+types still raises ``TypeError``.  The targets ``JBoolean``, ``JFloat`` and
+``JDouble``, ``str`` sources and the constructors such as ``JInt(v)`` are
+unchanged.
