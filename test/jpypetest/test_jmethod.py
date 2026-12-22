@@ -21,6 +21,8 @@ import jpype
 from jpype.types import *
 import common
 import types
+import weakref
+import threading
 import functools
 import inspect
 
@@ -118,9 +120,123 @@ class JMethodTestCase(common.JPypeTestCase):
         self.assertEqual(inspect.signature(
             self.obj.substring).return_annotation, self.cls)
 
-    def testMethodInspectFunction(self):
-        self.assertTrue(inspect.isfunction(self.cls.substring))
-        self.assertTrue(inspect.isfunction(self.obj.substring))
+    def testMethodNotFunctionType(self):
+        # A Java method provides the function attributes, but is not a
+        # Python function: FunctionType is final.
+        self.assertFalse(isinstance(self.cls.substring, types.FunctionType))
+        self.assertFalse(inspect.isfunction(self.obj.substring))
+
+    def testMethodDescriptorAndSource(self):
+        # Bound and unbound methods are method descriptors, and have no
+        # Python source to show.
+        self.assertTrue(inspect.ismethoddescriptor(self.cls.substring))
+        self.assertTrue(inspect.ismethoddescriptor(self.obj.substring))
+        with self.assertRaises(TypeError):
+            inspect.getsource(self.cls.substring)
+        with self.assertRaises(TypeError):
+            inspect.getsource(self.obj.substring)
+
+    def testMethodAutospecSignature(self):
+        # A mock made from a Java method does not check the arguments.
+        import unittest.mock
+        mock = unittest.mock.create_autospec(self.obj.substring)
+        self.assertEqual(str(inspect.signature(mock)), "(*args, **kwargs)")
+        mock(1, 2, 3)
+        mock.assert_called_once_with(1, 2, 3)
+
+    def testMethodNoBuiltins(self):
+        self.assertFalse(hasattr(self.cls.substring, "__builtins__"))
+        self.assertFalse(hasattr(self.obj.substring, "__builtins__"))
+        self.assertNotIn("__builtins__", dir(self.obj.substring))
+
+    @common.unittest.skipIf(sys.version_info < (3, 12),
+                            "__type_params__ exists on functions from 3.12")
+    def testMethodNoTypeParams(self):
+        # A function has __type_params__ from 3.12; a Java method does not.
+        def f():
+            pass
+        self.assertTrue(hasattr(f, "__type_params__"))
+        self.assertFalse(hasattr(self.cls.substring, "__type_params__"))
+        self.assertFalse(hasattr(self.obj.substring, "__type_params__"))
+        self.assertNotIn("__type_params__", dir(self.obj.substring))
+
+    def testMethodPydocDescribe(self):
+        # pydoc and help() do not describe a Java method as a function.
+        # They name its type, _JMethod, or on newer Pythons (3.14 measured)
+        # the kind of object it is, a method descriptor.
+        import pydoc
+        for m in (self.obj.substring, self.cls.substring):
+            self.assertIn(pydoc.describe(m),
+                          ("_JMethod", "method descriptor substring"))
+        text = pydoc.plain(pydoc.render_doc(self.obj.substring))
+        self.assertTrue("_JMethod in module _jpype" in text
+                        or "method descriptor substring in module _jpype" in text, text[:200])
+        self.assertNotIn("function substring", text)
+
+    def testMethodNotConstructed(self):
+        # Only JPype makes methods; one made from Python had no Java method
+        # behind it.
+        with self.assertRaises(TypeError):
+            _jpype._JMethod()
+        with self.assertRaises(TypeError):
+            _jpype._JMethod.__new__(_jpype._JMethod)
+
+    def testMethodAttributes(self):
+        # Attributes can be set on a method, as on a function.
+        m = self.obj.substring
+        m.tag = 1
+        self.assertEqual(m.tag, 1)
+        self.assertEqual(vars(m), {"tag": 1})
+
+    def testMethodOffsetsNotAttributes(self):
+        # The slots that allow attributes and weak references are layout
+        # details, not attributes of the method.
+        m = self.obj.substring
+        for name in ("__dictoffset__", "__weaklistoffset__"):
+            self.assertNotIn(name, dir(m))
+            self.assertFalse(hasattr(m, name))
+        # They still work.
+        m.tag = 1
+        self.assertEqual(m.tag, 1)
+        self.assertIs(weakref.ref(m)(), m)
+
+    @common.unittest.skipIf(not hasattr(sys, "_is_gil_enabled") or
+                            sys._is_gil_enabled(),
+                            "needs a free-threaded interpreter running without the GIL")
+    def testLazyFieldsThreaded(self):
+        # The documentation, annotations and code are made on first use
+        # and can be replaced, from any thread.
+        errors = []
+        finished = []
+
+        def work(methods, kind):
+            for m in methods:
+                try:
+                    if kind == 0:
+                        m.__doc__
+                        m.__annotations__
+                        m.__code__
+                    elif kind == 1:
+                        m.__doc__ = "x"
+                        m.__annotations__ = {}
+                    else:
+                        m.__doc__
+                        m.__annotations__ = {"a": 1}
+                        m.__code__
+                except Exception as ex:
+                    errors.append(repr(ex))
+            finished.append(kind)
+
+        for i in range(20):
+            methods = [self.obj.substring for j in range(1000)]
+            threads = [threading.Thread(target=work, args=(methods, k % 3))
+                       for k in range(8)]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join()
+        self.assertEqual(errors, [])
+        self.assertEqual(len(finished), 20 * 8)
 
     def testMethodInspectRoutine(self):
         self.assertTrue(inspect.isroutine(self.cls.substring))
