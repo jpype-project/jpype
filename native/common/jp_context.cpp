@@ -208,29 +208,29 @@ void JPContext::startJVM(const string& vmPath, const StringVector& args,
 	// System.load) from a jar on the classpath (an unnamed module) prints a
 	// "restricted method" warning unless native access is explicitly
 	// enabled, see https://inside.java/2024/12/09/quality-heads-up/ (#1310).
-	// Default that on for JDK 21+ (where the flag is recognized) unless the
-	// caller already specified their own --enable-native-access option, and
-	// drop any user-specified one on older JDKs so it doesn't turn into a
-	// hard failure there.
+	// Default that on for JDK 21+ unless the caller already specified their
+	// own --enable-native-access option.
+	//
+	// The option exists since JDK 17, but only 21+ can be recognized here
+	// (JNI has no version constant between 10 and 19).  On a JDK that can't
+	// be identified, a caller's option is passed on and the JVM is told to
+	// ignore options it doesn't recognize: JDK 17 to 20 apply it, and an
+	// older JDK, which would refuse to start with it, skips it.
 	bool jdk21 = isJDK21OrLater(GetDefaultJavaVMInitArgs_Method);
 	bool hasNativeAccessOption = false;
-	StringVector finalArgs;
-	finalArgs.reserve(args.size() + 1);
 	for (const auto& opt : args)
 	{
 		if (opt.rfind("--enable-native-access", 0) == 0)
-		{
-			if (!jdk21)
-			{
-				JP_TRACE("Dropping --enable-native-access, JDK < 21", opt);
-				continue;
-			}
 			hasNativeAccessOption = true;
-		}
-		finalArgs.push_back(opt);
 	}
+	StringVector finalArgs(args);
 	if (jdk21 && !hasNativeAccessOption)
 		finalArgs.push_back("--enable-native-access=ALL-UNNAMED");
+	if (!jdk21 && hasNativeAccessOption)
+	{
+		JP_TRACE("JDK not known to be 21+, ignoring unrecognized options");
+		ignoreUnrecognized = true;
+	}
 
 	// Determine the memory requirements
 #define PAD(x) ((x+31)&~31)
