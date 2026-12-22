@@ -1,0 +1,3 @@
+A Python method implementing a Java interface no longer runs on the carrier thread of a calling virtual thread.
+The call is made on a platform thread and the virtual thread parks, so a callback that waits for another virtual thread, or for the GIL, can no longer stall the carriers.
+Set ``-Djpype.virtual.handoff=false`` to keep the previous behaviour.
