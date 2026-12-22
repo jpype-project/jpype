@@ -65,8 +65,14 @@ static void dtor(PyObject *self)
 	auto jo = (jobject) PyCapsule_GetPointer(self, nullptr);
 	if (jo == nullptr)
 		return;
-	JPJavaFrame frame = JPJavaFrame::outer();
-	frame.DeleteGlobalRef(jo);
+	// As for any Java reference released by a destructor: don't attach a
+	// thread the user detached, and don't throw into the capsule's dealloc.
+	try
+	{
+		context->ReleaseGlobalRef(jo);
+	} catch (...)  // GCOVR_EXCL_LINE
+	{
+	}
 }
 
 static jobject getPackage(JPJavaFrame &frame, PyObject *self)
@@ -94,11 +100,29 @@ static jobject getPackage(JPJavaFrame &frame, PyObject *self)
 	// Found it, use it.
 	if (jo != nullptr)
 	{
+		// The capsule owns the global reference and the module dict owns
+		// the capsule, so dtor releases the reference with the capsule.
 		jo = frame.NewGlobalRef(jo);
-		capsule = PyCapsule_New(jo, nullptr, dtor);
-		PyDict_SetItemString(dict, "_jpackage", capsule); // no steal
-		//		Py_DECREF(capsule);
-		return jo;
+		PyObject *made = PyCapsule_New(jo, nullptr, dtor);
+		// GCOVR_EXCL_START
+		// Only when out of memory.
+		if (made == nullptr)
+		{
+			frame.DeleteGlobalRef(jo);
+			return nullptr;
+		}
+		// GCOVR_EXCL_STOP
+		JPPyObject owner = JPPyObject::call(made);
+		JPPyObject key = JPPyObject::call(PyUnicode_FromString("_jpackage"));
+		// If another thread stored a capsule first, use that one; ours is
+		// released with owner.
+		PyObject *stored = PyDict_SetDefault(dict, key.get(), owner.get()); // borrowed
+		// GCOVR_EXCL_START
+		// Only when out of memory.
+		if (stored == nullptr)
+			return nullptr;
+		// GCOVR_EXCL_STOP
+		return (jobject) PyCapsule_GetPointer(stored, nullptr);
 	}
 
 	// Otherwise, this is a bad package.
