@@ -38,6 +38,7 @@ class CustomizerTestCase(common.JPypeTestCase):
         common.JPypeTestCase.setUp(self)
         self.fixture = JClass('jpype.common.Fixture')()
 
+    @common.threadUnsafe
     def testSticky(self):
         @jpype.JImplementationFor("jpype.override.A")
         class _A:
@@ -52,6 +53,7 @@ class CustomizerTestCase(common.JPypeTestCase):
         self.assertEqual(str(A.remove_), "jpype.override.A.remove")
         self.assertEqual(str(B.remove_), "jpype.override.B.remove")
 
+    @common.threadUnsafe
     def testStickyInheritanceAndInterfaceDepth(self):
         # General correctness coverage for sticky methods across an
         # inheritance chain and an interface extended farther down than
@@ -126,6 +128,7 @@ class CustomizerTestCase(common.JPypeTestCase):
         self.assertEqual(ISubOverride().remove(None), 100002)
         self.assertEqual(str(ISubOverride.remove_), "jpype.override.Overrides.ISubOverride.remove")
 
+    @common.threadUnsafe
     def testStickyMismatchedRenameStack(self):
         # Three sticky customizers stacked on the same target, the last
         # using a *different* rename than the first two. The first two
@@ -317,6 +320,7 @@ class CustomizerTestCase(common.JPypeTestCase):
                                         IHookLoadImpl.__name__,
                                         name + "Sub"])
 
+    @common.threadUnsafe
     def testRetroactiveCustomizerComposition(self):
         # https://github.com/jpype-project/jpype/issues/1476
         #
@@ -513,6 +517,9 @@ class CustomizerTestCase(common.JPypeTestCase):
         self.assertEqual(cls.__dict__["_issue1637"], 1637)
         self.assertNotIn("_issue1637", comp.__dict__)
 
+    # Registers a customizer for java.lang.Number, which is process wide;
+    # each thread would also see the other threads' PythonDefined classes.
+    @common.threadUnsafe
     def testRetroactiveClassInitSeesNoCompanion(self):
         # A __jclass_init__ registered after the JVM started is applied to
         # the existing subclasses, and none of them is a hidden companion

@@ -131,6 +131,9 @@ class ReferenceQueueExitTestCase(common.unittest.TestCase):
         self.assertIn("tracked True 1", out)
 
 
+# Stops the process-wide worker and swaps _jpype.isStarted; threads
+# restoring each other's replacement leave it raising for later tests.
+@common.threadUnsafe
 class ReferenceQueueStopWorkerTestCase(common.JPypeTestCase):
     """ The parts of the Android exit hook that can run inside the test
     session; the worker is restarted afterwards. """

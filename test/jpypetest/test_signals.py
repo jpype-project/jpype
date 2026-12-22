@@ -103,8 +103,11 @@ try:
     for i in range(trials):
         timer = threading.Timer(random.uniform(0.01, 0.05), os.kill,
                                 (os.getpid(), signal.SIGINT))
-        timer.start()
         try:
+            # Started inside the try: on a loaded machine the signal can
+            # arrive before the blocking call is reached, and that is still
+            # a KeyboardInterrupt in the main thread.
+            timer.start()
             if i % 2 == 0:
                 Thread.sleep(30000)
                 result = "trial %d: Thread.sleep returned" % i
@@ -269,8 +272,10 @@ result = "OK"
 for i in range(trials):
     timer = threading.Timer(random.uniform(0.005, 0.02), os.kill,
                             (os.getpid(), signal.SIGINT))
-    timer.start()
     try:
+        # Inside the try: on a loaded machine the SIGINT can arrive before
+        # start() has returned.
+        timer.start()
         spin(5.0)
         result = "trial %d: the SIGINT was not delivered" % i
         break

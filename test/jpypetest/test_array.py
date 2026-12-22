@@ -16,6 +16,7 @@
 #
 # *****************************************************************************
 import sys
+import struct
 import sysconfig
 import _jpype
 import jpype

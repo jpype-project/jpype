@@ -22,11 +22,10 @@ from jpype.types import *
 
 
 def _Character():
-    # A plain JClass lookup, deferred until actually called (this module
-    # is imported at pytest collection time, before the jvm_session
-    # fixture starts the JVM - see conftest.py, so a module-level lookup
-    # or a `jpype.java.lang.Character` reference evaluated too early would
-    # fail on desktop). Works the same way on both platforms.
+    # A plain JClass lookup, deferred until actually called, so the module
+    # stays importable without a running JVM (e.g. when run outside of
+    # pytest, where conftest.py does not start it). Works the same way on
+    # both platforms.
     return jpype.JClass('java.lang.Character')
 
 
@@ -604,11 +603,13 @@ class JCharTestCase_2(common.JPypeTestCase):
                lambda a, b: a << b, lambda a, b: a >> b)
         for null in nulls:
             for op in ops:
-                with self.subTest(null=type(null).__name__, op=op):
-                    with self.assertRaises(TypeError):
-                        op(c, null)
-                    with self.assertRaises(TypeError):
-                        op(null, c)
+                # No subTest: it is not safe when the test body runs in
+                # several threads on one TestCase (pytest-run-parallel).
+                msg = "null=%s op=%r" % (type(null).__name__, op)
+                with self.assertRaises(TypeError, msg=msg):
+                    op(c, null)
+                with self.assertRaises(TypeError, msg=msg):
+                    op(null, c)
 
     def testBytesAreNotSignExtended(self):
         a = JArray(JChar)(2)

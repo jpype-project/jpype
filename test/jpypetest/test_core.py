@@ -19,6 +19,7 @@ from unittest import mock
 import subprocess
 import sys
 import textwrap
+import unittest
 import jpype
 import common
 from jpype.types import *
@@ -26,6 +27,7 @@ from jpype.types import *
 
 class JCharTestCase(common.JPypeTestCase):
 
+    @common.threadUnsafe
     def testShutdownHook(self):
         Thread = JClass("java.lang.Thread")
         Runnable = JClass("java.lang.Runnable")
