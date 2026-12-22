@@ -62,6 +62,10 @@ static void dtor(PyObject *self)
 	JPContext *context = JPContext_global;
 	if (context == nullptr || !context->isRunning())
 		return;
+	// This is called from CPython and must not throw, and the frame below
+	// raises once the JNI interface is closed.
+	if (JPContext_jniBlocked())
+		return;
 	auto jo = (jobject) PyCapsule_GetPointer(self, nullptr);
 	if (jo == nullptr)
 		return;
