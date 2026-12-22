@@ -113,7 +113,7 @@ def _JMapConvert(jcls, obj):
 # Converters start here
 
 
-@_jcustomizer.JConversion("java.time.Instant", exact=datetime.datetime)
+@_jcustomizer.JConversion("java.time.Instant", instanceof=datetime.datetime)
 def _JInstantConversion(jcls, obj):
     # Naive datetimes are taken as UTC; aware ones are converted to it.
     utc = datetime.timezone.utc
