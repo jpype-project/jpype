@@ -15,6 +15,7 @@
 #   See NOTICE file for details.
 #
 # *****************************************************************************
+import sys
 import _jpype
 import jpype
 from jpype.types import *
@@ -394,3 +395,52 @@ class JClassGenericWrapperTestCase(common.JPypeTestCase):
                 except (AttributeError, TypeError):
                     pass
         self.assertEqual(sys.getrefcount(item), before)
+
+
+class JClassDeallocTestCase(common.JPypeTestCase):
+
+    def testFreedTypeReleasesReferences(self):
+        # A class that fails to build is freed with its bases and its
+        # metaclass released.
+        import gc
+        import sys
+        Obj = JClass('java.lang.Object')
+        meta = type(Obj)
+        gc.collect()
+        b0, m0 = sys.getrefcount(Obj), sys.getrefcount(meta)
+        for _ in range(200):
+            try:
+                class X(Obj):
+                    pass
+            except TypeError:
+                pass
+        gc.collect()
+        # Neither leaked nor released too often.
+        self.assertLess(abs(sys.getrefcount(Obj) - b0), 20)
+        self.assertLess(abs(sys.getrefcount(meta) - m0), 20)
+
+
+class ModuleStringTestCase(common.JPypeTestCase):
+    """The ``__module__`` string stored in a native type's dict is owned by
+    that dict alone."""
+
+    def moduleRefs(self, tp):
+        # Compare with a string of the same value held only by a dict.
+        ref = {'__module__': ''.join(['jpype', '.', 'types'])}
+        held = ref['__module__']
+        expected = sys.getrefcount(held)
+        value = tp.__dict__['__module__']
+        return sys.getrefcount(value), expected
+
+    def testNumberModuleStringReleased(self):
+        for tp in (JByte, JShort, JInt, JLong, JFloat, JDouble, JBoolean):
+            with self.subTest(tp=tp.__name__):
+                self.assertEqual(*self.moduleRefs(tp))
+
+    def testCharModuleStringReleased(self):
+        self.assertEqual(*self.moduleRefs(JChar))
+
+    def testClassModuleStringReleased(self):
+        for tp in (_jpype._JObject, _jpype._JException, _jpype._JNumberLong):
+            with self.subTest(tp=tp.__name__):
+                self.assertEqual(*self.moduleRefs(tp))
