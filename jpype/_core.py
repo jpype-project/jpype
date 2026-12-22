@@ -517,14 +517,14 @@ def initializeResources(*, worker_started=False):
         _jpype.detachThreadFromJVM()
         _jpype.attachThreadAsDaemon()
         thread.currentThread().setContextClassLoader(loader)
+    # Before the initializers, which may look up classes by name.
+    _jpype.JPypeContext = _jpype.JClass('org.jpype.JPypeContext').getInstance()
+    _jpype.JPypeClassLoader = _jpype.JPypeContext.getClassLoader()
 
     _jinit.runJVMInitializers()
 
     _jpype.JClass('org.jpype.JPypeKeywords').setKeywords(
         list(_pykeywords._KEYWORDS))
-
-    _jpype.JPypeContext = _jpype.JClass('org.jpype.JPypeContext').getInstance()
-    _jpype.JPypeClassLoader = _jpype.JPypeContext.getClassLoader()
 
     # Everything succeeded so started is now true.
     _JVM_started = True

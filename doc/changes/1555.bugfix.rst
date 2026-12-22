@@ -1,0 +1,25 @@
+Fixed ``JClass(name, initialize=False)`` running the class's static
+initializer anyway.  Creating the wrapper resolved every field and method
+ID eagerly, and JNI initializes the declaring class when it does; they are
+now resolved on first use.  Without a ``loader`` the name was also always
+looked up with initialization on; ``initialize=False`` is now honored
+there too, for inner classes written with dots, JNI style names
+(``pkg/Name``), array names and generic names (a generic name is
+looked up without the ``loader``). #1529
+
+This also applies to a wrapper made from a ``Class`` object that is not yet
+initialized, such as ``JClass(loader.loadClass(name))``: the class is now
+initialized when one of its members is first used, as in Java, not when the
+wrapper is made.  Code that relied on wrapping to run a static initializer,
+for example to register a JDBC driver, should use
+``JClass(name, loader=loader)``, which initializes it.
+
+An error in a static initializer, or in a reflected member that cannot be
+resolved, is now raised when the member is first used rather than when the
+wrapper is made.
+
+A class whose static initializer calls back into Python from another thread
+no longer hangs the first call of a static method or the first read of a
+static field: the GIL is now released while the Java side resolves the
+member ID.  The constructor resolves its ID before it releases the GIL, so
+the two release scopes do not nest.
