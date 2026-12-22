@@ -17,6 +17,7 @@
 #include "pyjp.h"
 #include "jp_methoddispatch.h"
 #include "jp_method.h"
+#include <structmember.h>
 
 #ifdef __cplusplus
 extern "C"
@@ -25,66 +26,93 @@ extern "C"
 
 struct PyJPMethod
 {
-	PyFunctionObject func;
+	PyObject_HEAD
 	JPMethodDispatch* m_Method;
 	PyObject* m_Instance;
 	PyObject* m_Doc;
 	PyObject* m_Annotations;
 	PyObject* m_CodeRep;
+	PyObject* m_Dict;
+	PyObject* m_WeakRefs;
 } ;
 
-// _JMethod derives from Python's function type, so each instance also has
-// the function's fields.  JPype doesn't fill most of them, but Python code
-// can (m.x = 1 fills func_dict, m.__type_params__ = ... fills
-// func_typeparams, FunctionType.__module__.__set__(m, ...) fills
-// func_module), so
-// they are visited and released here as function's own dealloc would.
-// That dealloc can't be used, as it expects func_code and func_globals.
-#if PY_VERSION_HEX >= 0x030E0000
-#define PYJP_FUNC_EXTRA_3_14(X) X(func_annotate)
-#else
-#define PYJP_FUNC_EXTRA_3_14(X)
+#if PY_VERSION_HEX < 0x030D0000
+// Critical sections only exist in 3.13 and later; before that the GIL
+// protects the lazily filled fields.
+#define Py_BEGIN_CRITICAL_SECTION(op) {
+#define Py_END_CRITICAL_SECTION() }
 #endif
-#if PY_VERSION_HEX >= 0x030C0000
-#define PYJP_FUNC_EXTRA_3_12(X) X(func_typeparams)
-#else
-#define PYJP_FUNC_EXTRA_3_12(X)
-#endif
-#if PY_VERSION_HEX >= 0x030A0000
-#define PYJP_FUNC_EXTRA_3_10(X) X(func_builtins)
-#else
-#define PYJP_FUNC_EXTRA_3_10(X)
-#endif
-#define PYJP_FUNC_FIELDS(X) \
-	X(func_code) X(func_globals) X(func_defaults) X(func_kwdefaults) \
-	X(func_closure) X(func_doc) X(func_name) X(func_dict) X(func_module) \
-	X(func_annotations) X(func_qualname) \
-	PYJP_FUNC_EXTRA_3_10(X) PYJP_FUNC_EXTRA_3_12(X) PYJP_FUNC_EXTRA_3_14(X)
+
+// The lazily filled fields (m_Doc, m_Annotations, m_CodeRep) can be read,
+// filled and replaced from several threads on a free-threaded build, so
+// each access takes the object's lock and never touches the field again
+// after it has dropped it.
+
+// A new reference to the field, or nullptr if it is not set.
+static PyObject *methodGetField(PyJPMethod *self, PyObject **field)
+{
+	PyObject *out;
+	Py_BEGIN_CRITICAL_SECTION(self);
+	out = *field;
+	Py_XINCREF(out);
+	Py_END_CRITICAL_SECTION();
+	return out;
+}
+
+// Replace the field with a new reference to value (which may be null).
+static void methodSetField(PyJPMethod *self, PyObject **field, PyObject *value)
+{
+	PyObject *old;
+	Py_XINCREF(value);
+	Py_BEGIN_CRITICAL_SECTION(self);
+	old = *field;
+	*field = value;
+	Py_END_CRITICAL_SECTION();
+	Py_XDECREF(old);
+}
+
+// Fill the field with value, the new reference the caller made, unless
+// another thread filled it first.  Returns a new reference to the value
+// that is in the field, and consumes the one passed in.
+static PyObject *methodFillField(PyJPMethod *self, PyObject **field, PyObject *value)
+{
+	PyObject *out;
+	bool filled = false;
+	Py_BEGIN_CRITICAL_SECTION(self);
+	if (*field == nullptr)
+	{
+		// The field takes the reference that was passed in.
+		*field = value;
+		filled = true;
+	}
+	out = *field;
+	Py_INCREF(out);
+	Py_END_CRITICAL_SECTION();
+	if (!filled)
+		Py_DECREF(value);
+	return out;
+}
 
 static int PyJPMethod_traverse(PyJPMethod *self, visitproc visit, void *arg)
 {
 #if PY_VERSION_HEX >= 0x03090000
 	Py_VISIT(Py_TYPE(self));
 #endif
-#define PYJP_VISIT_FUNC(f) Py_VISIT(self->func.f);
-	PYJP_FUNC_FIELDS(PYJP_VISIT_FUNC)
-#undef PYJP_VISIT_FUNC
 	Py_VISIT(self->m_Instance);
 	Py_VISIT(self->m_Doc);
 	Py_VISIT(self->m_Annotations);
 	Py_VISIT(self->m_CodeRep);
+	Py_VISIT(self->m_Dict);
 	return 0;
 }
 
 static int PyJPMethod_clear(PyJPMethod *self)
 {
-#define PYJP_CLEAR_FUNC(f) Py_CLEAR(self->func.f);
-	PYJP_FUNC_FIELDS(PYJP_CLEAR_FUNC)
-#undef PYJP_CLEAR_FUNC
 	Py_CLEAR(self->m_Instance);
 	Py_CLEAR(self->m_Doc);
 	Py_CLEAR(self->m_Annotations);
 	Py_CLEAR(self->m_CodeRep);
+	Py_CLEAR(self->m_Dict);
 	return 0;
 }
 
@@ -94,15 +122,23 @@ static void PyJPMethod_dealloc(PyJPMethod *self)
 	PyTypeObject *type = Py_TYPE(self);
 	PyObject_GC_UnTrack(self);
 	Py_TRASHCAN_BEGIN(self, PyJPMethod_dealloc)
-	// The type supports weak references (inherited from function), so
-	// they must be cleared before the memory is freed.
-	PyObject_ClearWeakRefs((PyObject*) self);
+	// The type supports weak references, so they must be cleared before
+	// the memory is freed.
+	if (self->m_WeakRefs != nullptr)
+		PyObject_ClearWeakRefs((PyObject*) self);
 	PyJPMethod_clear(self);
 	type->tp_free(self);
 	// Instances of a heap type hold a reference to it.
 	Py_DECREF(type);
 	Py_TRASHCAN_END
 	JP_PY_CATCH_NONE(); // GCOVR_EXCL_LINE
+}
+
+static PyObject *PyJPMethod_new(PyTypeObject *type, PyObject *args, PyObject *kwargs)
+{
+	// Only JPype makes these, with the Java method they call.
+	PyErr_Format(PyExc_TypeError, "cannot create '%s' instances", type->tp_name);
+	return nullptr;
 }
 
 static PyObject *PyJPMethod_get(PyJPMethod *self, PyObject *obj, PyObject *type)
@@ -116,16 +152,8 @@ static PyObject *PyJPMethod_get(PyJPMethod *self, PyObject *obj, PyObject *type)
 		return (PyObject*) self;
 	}
 	PyJPMethod *out = (PyJPMethod*) PyJPMethod_create(self->m_Method, obj).keep();
-	if (self->m_Doc != nullptr)
-	{
-		out->m_Doc = self->m_Doc;
-		Py_INCREF(out->m_Doc);
-	}
-	if (self->m_Annotations != nullptr)
-	{
-		out->m_Annotations = self->m_Annotations;
-		Py_INCREF(out->m_Annotations);
-	}
+	out->m_Doc = methodGetField(self, &self->m_Doc);
+	out->m_Annotations = methodGetField(self, &self->m_Annotations);
 	return (PyObject*) out;
 	JP_PY_CATCH(nullptr); // GCOVR_EXCL_LINE
 }
@@ -239,11 +267,9 @@ static PyObject *PyJPMethod_getDoc(PyJPMethod *self, void *ctxt)
 	JP_PY_TRY("PyJPMethod_getDoc");
 	JPContext *context = PyJPModule_getContext();
 	JPJavaFrame frame = JPJavaFrame::outer();
-	if (self->m_Doc)
-	{
-		Py_INCREF(self->m_Doc);
-		return self->m_Doc;
-	}
+	PyObject *cached = methodGetField(self, &self->m_Doc);
+	if (cached != nullptr)
+		return cached;
 
 	// Convert the overloads
 	JP_TRACE("Convert overloads");
@@ -268,9 +294,10 @@ static PyObject *PyJPMethod_getDoc(PyJPMethod *self, void *ctxt)
 		JPPyObject obj(context->_java_lang_Class->convertToPythonObject(frame, v, true));
 		JPPyObject args = JPPyTuple_Pack(self, obj.get(), ov.get());
 		JP_TRACE("Call Python");
-		self->m_Doc = PyObject_Call(_JMethodDoc, args.get(), nullptr);
-		Py_XINCREF(self->m_Doc);
-		return self->m_Doc;
+		PyObject *doc = PyObject_Call(_JMethodDoc, args.get(), nullptr);
+		if (doc == nullptr)
+			return nullptr;
+		return methodFillField(self, &self->m_Doc, doc);
 	}
 	JP_PY_CATCH(nullptr); // GCOVR_EXCL_LINE
 }
@@ -278,9 +305,7 @@ static PyObject *PyJPMethod_getDoc(PyJPMethod *self, void *ctxt)
 int PyJPMethod_setDoc(PyJPMethod *self, PyObject *obj, void *ctxt)
 {
 	JP_PY_TRY("PyJPMethod_setDoc");
-	Py_CLEAR(self->m_Doc);
-	self->m_Doc = obj;
-	Py_XINCREF(self->m_Doc);
+	methodSetField(self, &self->m_Doc, obj);
 	return 0;
 	JP_PY_CATCH(-1); // GCOVR_EXCL_LINE
 }
@@ -290,11 +315,9 @@ PyObject *PyJPMethod_getAnnotations(PyJPMethod *self, void *ctxt)
 	JP_PY_TRY("PyJPMethod_getAnnotations");
 	JPContext *context = PyJPModule_getContext();
 	JPJavaFrame frame = JPJavaFrame::outer();
-	if (self->m_Annotations)
-	{
-		Py_INCREF(self->m_Annotations);
-		return self->m_Annotations;
-	}
+	PyObject *cached = methodGetField(self, &self->m_Annotations);
+	if (cached != nullptr)
+		return cached;
 
 	// Convert the overloads
 	JP_TRACE("Convert overloads");
@@ -319,19 +342,17 @@ PyObject *PyJPMethod_getAnnotations(PyJPMethod *self, void *ctxt)
 		JPPyObject obj(context->_java_lang_Class->convertToPythonObject(frame, v, true));
 		JPPyObject args = JPPyTuple_Pack(self, obj.get(), ov.get());
 		JP_TRACE("Call Python");
-		self->m_Annotations = PyObject_Call(_JMethodAnnotations, args.get(), nullptr);
+		PyObject *annotations = PyObject_Call(_JMethodAnnotations, args.get(), nullptr);
+		if (annotations == nullptr)
+			return nullptr;
+		return methodFillField(self, &self->m_Annotations, annotations);
 	}
-
-	Py_XINCREF(self->m_Annotations);
-	return self->m_Annotations;
 	JP_PY_CATCH(nullptr); // GCOVR_EXCL_LINE
 }
 
 int PyJPMethod_setAnnotations(PyJPMethod *self, PyObject* obj, void *ctx)
 {
-	Py_CLEAR(self->m_Annotations);
-	self->m_Annotations = obj;
-	Py_XINCREF(self->m_Annotations);
+	methodSetField(self, &self->m_Annotations, obj);
 	return 0;
 }
 
@@ -339,17 +360,19 @@ PyObject *PyJPMethod_getCodeAttr(PyJPMethod *self, void *ctx, const char *attr)
 {
 	JP_PY_TRY("PyJPMethod_getCodeAttr");
 	PyJPModule_getContext();
-	if (self->m_CodeRep == nullptr)
+	JPPyObject rep = JPPyObject::accept(methodGetField(self, &self->m_CodeRep));
+	if (rep.get() == nullptr)
 	{
 		JPPyObject args = JPPyTuple_Pack(self);
 		JP_TRACE("Call Python");
-		self->m_CodeRep = PyObject_Call(_JMethodCode, args.get(), nullptr);
+		PyObject *made = PyObject_Call(_JMethodCode, args.get(), nullptr);
 		// Failed (e.g. at the recursion limit): its error is raised, and the
 		// next access tries again.
-		if (self->m_CodeRep == nullptr)
+		if (made == nullptr)
 			return nullptr;
+		rep = JPPyObject::claim(methodFillField(self, &self->m_CodeRep, made));
 	}
-	return PyObject_GetAttrString(self->m_CodeRep, attr);
+	return PyObject_GetAttrString(rep.get(), attr);
 	JP_PY_CATCH(nullptr);
 }
 
@@ -416,10 +439,23 @@ struct PyGetSetDef methodGetSet[] = {
 	{"__kwdefaults__", (getter) (&PyJPMethod_getNone), nullptr, nullptr, nullptr},
 	{"__globals__", (getter) (&PyJPMethod_getGlobals), nullptr, nullptr, nullptr},
 	{"__qualname__", (getter) (&PyJPMethod_getQualName), nullptr, nullptr, nullptr},
+	{"__dict__", PyObject_GenericGetDict, PyObject_GenericSetDict, nullptr, nullptr},
 	{nullptr},
 };
 
+#if PY_VERSION_HEX >= 0x03090000
+// Attributes and weak references, as a function allows.  Python 3.8 does
+// not read these from a spec and would leave them visible as attributes,
+// so there the offsets are set directly in PyJPMethod_initType.
+static PyMemberDef methodMembers[] = {
+	{"__dictoffset__", T_PYSSIZET, offsetof(PyJPMethod, m_Dict), READONLY, nullptr},
+	{"__weaklistoffset__", T_PYSSIZET, offsetof(PyJPMethod, m_WeakRefs), READONLY, nullptr},
+	{nullptr},
+};
+#endif
+
 static PyType_Slot methodSlots[] = {
+	{Py_tp_new,       (void*) PyJPMethod_new},
 	{Py_tp_dealloc,   (void*) PyJPMethod_dealloc},
 	{Py_tp_traverse,  (void*) PyJPMethod_traverse},
 	{Py_tp_clear,     (void*) PyJPMethod_clear},
@@ -429,6 +465,9 @@ static PyType_Slot methodSlots[] = {
 	{Py_tp_descr_get, (void*) PyJPMethod_get},
 	{Py_tp_methods,   (void*) methodMethods},
 	{Py_tp_getset,    (void*) methodGetSet},
+#if PY_VERSION_HEX >= 0x03090000
+	{Py_tp_members,   (void*) methodMembers},
+#endif
 	{0}
 };
 
@@ -447,14 +486,18 @@ static PyType_Spec methodSpec = {
 
 void PyJPMethod_initType(PyObject* module)
 {
-	// We inherit from PyFunction_Type just so we are an instance
-	// for purposes of inspect and tab completion tools.  But
-	// we will just ignore their memory layout as we have our own.
-	JPPyObject tuple = JPPyTuple_Pack(&PyFunction_Type);
-	unsigned long flags = PyFunction_Type.tp_flags;
-	PyFunction_Type.tp_flags |= Py_TPFLAGS_BASETYPE;
-	PyJPMethod_Type = (PyTypeObject*) PyType_FromSpecWithBases(&methodSpec, tuple.get());
-	PyFunction_Type.tp_flags = flags;
+	// Not a subclass of FunctionType, which is final: inspect and pydoc
+	// treat a Java method as a routine through the function attributes
+	// it provides (__code__, __defaults__, __annotations__, ...).
+	PyJPMethod_Type = (PyTypeObject*) PyType_FromSpec(&methodSpec);
+#if PY_VERSION_HEX < 0x03090000
+	// Python 3.8 ignores the offset members of a spec.
+	if (PyJPMethod_Type != nullptr)
+	{
+		PyJPMethod_Type->tp_dictoffset = offsetof(PyJPMethod, m_Dict);
+		PyJPMethod_Type->tp_weaklistoffset = offsetof(PyJPMethod, m_WeakRefs);
+	}
+#endif
 	JP_PY_CHECK();
 
 	PyObject *doc = PyJP_NewUnboundSafeGetSet(PyJPMethod_Type, (getter) PyJPMethod_getDoc, (setter) PyJPMethod_setDoc);
@@ -478,6 +521,8 @@ JPPyObject PyJPMethod_create(JPMethodDispatch *m, PyObject *instance)
 	self->m_Doc = nullptr;
 	self->m_Annotations = nullptr;
 	self->m_CodeRep = nullptr;
+	self->m_Dict = nullptr;
+	self->m_WeakRefs = nullptr;
 	Py_XINCREF(self->m_Instance);
 	return JPPyObject::claim((PyObject*) self);
 	JP_TRACE_OUT; /// GCOVR_EXCL_LINE
