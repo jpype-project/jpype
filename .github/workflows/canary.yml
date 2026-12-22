@@ -1,0 +1,71 @@
+# Downstream canary: run downstream projects' test suites against this JPype
+# and against the JPype release each project pins, and fail only on tests that
+# pass on the release but fail here.  Findings are triaged by hand; nothing is
+# filed automatically.  See doc/canary.md.
+name: Downstream canary
+
+# It is a gate before a release is started (doc/release.rst), not part of the
+# release: release branches are pushed many times while bugs are shaken out.
+on:
+  # On demand: gh workflow run canary.yml --ref <branch>
+  workflow_dispatch:
+  # Weekly, on master.
+  schedule:
+    - cron: '23 4 * * 1'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: canary-${{ github.ref }}
+
+jobs:
+  wheel:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # Same Debian as the test image, so the wheel's glibc matches.
+    container: python:3.12-bookworm
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Install a JDK and Ant
+        run: apt-get update -qq && apt-get install -y -qq openjdk-17-jdk-headless ant
+      - name: Build the JPype wheel
+        run: python -m pip wheel . --no-deps -w dist
+      - uses: actions/upload-artifact@v7
+        with:
+          name: jpype-wheel
+          path: dist/*.whl
+
+  orekit:
+    needs: wheel
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    # orekit_jpype's own CI image: no system Java, the JVM comes from jdk4py.
+    container: ghcr.io/astral-sh/uv:python3.12-bookworm
+    env:
+      UV_LINK_MODE: copy
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          path: jpype
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: jpype-wheel
+          path: dist
+      - name: Fetch orekit_jpype
+        run: git clone --depth 1 https://gitlab.orekit.org/orekit/orekit_jpype.git orekit
+      - name: Run on the pinned JPype release
+        run: jpype/.github/canary/run_orekit.sh baseline
+      - name: Run on this JPype build
+        run: jpype/.github/canary/run_orekit.sh canary "$(ls $GITHUB_WORKSPACE/dist/*.whl)"
+      - name: Compare
+        if: always()
+        run: python jpype/.github/canary/compare.py orekit_jpype results/baseline results/canary
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: orekit-results
+          path: results
