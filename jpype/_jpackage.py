@@ -15,6 +15,8 @@
 #   See NOTICE file for details.
 #
 # *****************************************************************************
+import typing
+
 import _jpype
 
 __all__ = ['JPackage']
@@ -66,4 +68,7 @@ class JPackage(_jpype._JPackage, metaclass=_JPackageMeta):
         result = google.common.IntMath.pow(x,m)
 
     """
-    pass
+    if typing.TYPE_CHECKING:
+        # _jpype._JPackage takes only the name; through JPackage the
+        # documented strict keyword is accepted and ignored.
+        def __init__(self, name: str, /, *, strict: bool = False) -> None: ...

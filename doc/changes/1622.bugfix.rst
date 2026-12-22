@@ -1,0 +1,6 @@
+``%`` and ``/`` on a :obj:`jpype.JChar` (and a boxed ``java.lang.Character``)
+now promote the char to int, as in Java, like ``//`` and ``divmod()`` already
+did. ``%`` is integer remainder (``JChar('f') % 3 == 1``) and ``/`` is true
+division (``JChar('f') / 2 == 51.0``, as for ``JInt``); both used to raise
+:obj:`TypeError`. A ``str`` on the left of ``%`` still formats, so
+``"%s" % JChar('a') == 'a'``.
