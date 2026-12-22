@@ -16,11 +16,19 @@
 #
 # *****************************************************************************
 import sys
+import sysconfig
 import _jpype
 import jpype
 from jpype.types import *
 from jpype import JPackage, java
 import common
+
+# ctypes callbacks installed as a buffer slot by testArrayOfExporterFailingWithoutError
+# are kept for the life of the process.  The test restores the slot in a finally
+# block, so the type no longer names a callback after it; either the restore or
+# this list removes the danger of a dangling slot, and the list is a
+# belt-and-braces keepalive.
+_keepAliveGetBuffer: list = []
 try:
     import numpy as np
 except ImportError:
@@ -497,6 +505,179 @@ class ArrayTestCase(common.JPypeTestCase):
         ja = JArray.of(a, dtype=jtype)
         self.assertIsInstance(ja, JArray(jtype))
         self.assertTrue(np.all(a.astype(dtype) == ja))
+
+    @common.unittest.skipIf(sys.version_info < (3, 12), "__buffer__ needs Python 3.12")
+    def testArrayOfAfterRefusedBufferRequest(self):
+        # JArray.of asks for the most general buffer first; an exporter that
+        # refuses it must still be asked for the simpler ones.
+        import inspect
+
+        class NoIndirect:
+            def __init__(self):
+                self.data = bytearray(b"\x01\x00\x00\x00\x02\x00\x00\x00")
+
+            def __buffer__(self, flags):
+                if flags & inspect.BufferFlags.INDIRECT == inspect.BufferFlags.INDIRECT:
+                    raise BufferError("indirect buffers not supported")
+                return memoryview(self.data).cast("i")
+
+        self.assertEqual(list(JArray.of(NoIndirect())), [1, 2])
+
+    def testArrayOfReportsWhyBufferWasRefused(self):
+        m = memoryview(b"abc")
+        m.release()
+        with self.assertRaises(TypeError) as cm:
+            JArray.of(m)
+        self.assertIsInstance(cm.exception.__cause__, ValueError)
+
+    @common.unittest.skipIf(sys.version_info < (3, 12), "__buffer__ needs Python 3.12")
+    def testArrayOfInterruptedBufferRequest(self):
+        class Interrupted:
+            def __buffer__(self, flags):
+                raise KeyboardInterrupt
+
+        with self.assertRaises(KeyboardInterrupt):
+            JArray.of(Interrupted())
+
+    @common.unittest.skipIf(sys.version_info < (3, 12), "__buffer__ needs Python 3.12")
+    def testArrayOfInterruptStillPropagatesOnEachBufferRequest(self):
+        # Pins behaviour that JArray.of() already has: an interrupt is not a
+        # refusal, so it comes back to the caller whichever of the three
+        # requests raises it.  The loop in arrayFromBuffer lets it through,
+        # and the change that routes the other buffer probes through
+        # JPPyBuffer::clearRefusal() does not touch that loop, so this test
+        # does not fail without that change.
+        import inspect
+        flagsOf = inspect.BufferFlags
+
+        def request(flags):
+            if flags & flagsOf.INDIRECT == flagsOf.INDIRECT:
+                return 1
+            if flags & flagsOf.STRIDES == flagsOf.STRIDES:
+                return 2
+            return 3
+
+        for probe in (1, 2, 3):
+            for exc in (KeyboardInterrupt, SystemExit):
+                class Exporter:
+                    def __buffer__(self, flags):
+                        if request(flags) < probe:
+                            raise BufferError("refused")
+                        raise exc
+
+                with self.subTest(probe=probe, exc=exc.__name__):
+                    with self.assertRaises(exc):
+                        JArray.of(Exporter())
+
+    @common.unittest.skipIf(sys.version_info < (3, 12), "__buffer__ needs Python 3.12")
+    def testPrimitiveArrayFromSequenceBufferInterrupt(self):
+        # The typed array constructors and slice assignment ask the exporter
+        # for a buffer before falling back to the sequence protocol.  A
+        # refusal falls back; an interrupt is not a refusal.
+        def exporter(exc):
+            class Exporter:
+                def __len__(self):
+                    return 3
+
+                def __getitem__(self, i):
+                    return 1
+
+                def __buffer__(self, flags):
+                    raise exc
+            return Exporter()
+
+        for jtype in (JBoolean, JByte, JShort, JInt, JLong, JFloat, JDouble):
+            for exc in (KeyboardInterrupt, SystemExit):
+                with self.subTest(jtype=jtype.__name__, exc=exc.__name__, via="constructor"):
+                    with self.assertRaises(exc):
+                        JArray(jtype)(exporter(exc))
+                with self.subTest(jtype=jtype.__name__, exc=exc.__name__, via="slice"):
+                    ja = JArray(jtype)(3)
+                    with self.assertRaises(exc):
+                        ja[:] = exporter(exc)
+            with self.subTest(jtype=jtype.__name__, via="refusal"):
+                self.assertEqual(list(JArray(jtype)(exporter(BufferError("refused")))),
+                                 [jtype(1)] * 3)
+
+    @common.unittest.skipIf(sys.version_info < (3, 12), "__buffer__ needs Python 3.12")
+    def testBufferArgumentInterrupt(self):
+        # Matching a Python object against a primitive array parameter asks
+        # it for a buffer.  An interrupt raised there reaches the caller
+        # instead of becoming "No matching overloads".
+        class Exporter:
+            def __init__(self, exc):
+                self.exc = exc
+
+            def __len__(self):
+                return 3
+
+            def __getitem__(self, i):
+                return 1
+
+            def __buffer__(self, flags):
+                raise self.exc
+
+        Arrays = JClass("java.util.Arrays")
+        for exc in (KeyboardInterrupt, SystemExit):
+            with self.subTest(exc=exc.__name__, via="method"):
+                with self.assertRaises(exc):
+                    Arrays.toString(Exporter(exc))
+            with self.subTest(exc=exc.__name__, via="cast"):
+                with self.assertRaises(exc):
+                    JObject(Exporter(exc), JArray(JInt))
+        # A refusal still falls back to the sequence protocol, both through
+        # the constructor and when matching a method argument.
+        self.assertEqual(str(Arrays.toString(JArray(JInt)(Exporter(BufferError("refused"))))), "[1, 1, 1]")
+        IntBuffer = JClass("java.nio.IntBuffer")
+        with self.subTest(via="refused method argument"):
+            buf = IntBuffer.wrap(Exporter(BufferError("refused")))
+            self.assertEqual(buf.capacity(), 3)
+            self.assertEqual([buf.get(i) for i in range(3)], [1, 1, 1])
+        for exc in (KeyboardInterrupt, SystemExit):
+            with self.subTest(exc=exc.__name__, via="interrupted method argument"):
+                with self.assertRaises(exc):
+                    IntBuffer.wrap(Exporter(exc))
+
+    @common.unittest.skipIf(sys.implementation.name != "cpython", "needs CPython type layout")
+    @common.unittest.skipIf(hasattr(sys, "gettotalrefcount"), "a debug build asserts on this exporter")
+    @common.unittest.skipIf(bool(sysconfig.get_config_var("Py_GIL_DISABLED")),
+                            "type layout differs on free-threaded builds")
+    def testArrayOfExporterFailingWithoutError(self):
+        # An exporter that returns failure without setting an exception
+        # breaks the buffer protocol.  It is a refusal with no reason to
+        # report, and the result is the usual TypeError, not a SystemError.
+        import ctypes
+
+        class Broken:
+            pass
+
+        word = ctypes.sizeof(ctypes.c_void_p)
+        # tp_name and tp_basicsize identify the layout before it is written to.
+        tp_name = ctypes.c_char_p.from_address(id(Broken) + 3 * word).value
+        tp_basicsize = ctypes.c_ssize_t.from_address(id(Broken) + 4 * word).value
+        if tp_name != b"Broken" or tp_basicsize != Broken.__basicsize__:
+            self.skipTest("unrecognised type object layout")
+        # tp_as_buffer is the 21st field of a type object; the first field
+        # of a PyBufferProcs is bf_getbuffer.
+        as_buffer = ctypes.c_void_p.from_address(id(Broken) + 20 * word).value
+        self.assertTrue(as_buffer)
+        getbuffer = ctypes.PYFUNCTYPE(ctypes.c_int, ctypes.py_object, ctypes.c_void_p, ctypes.c_int)(
+            lambda obj, view, flags: -1)
+        # The type keeps pointing at the callback, so it must outlive the
+        # test; the slot is also put back as it was.
+        _keepAliveGetBuffer.append(getbuffer)
+        slot = ctypes.c_void_p.from_address(as_buffer)
+        original = slot.value
+        slot.value = ctypes.cast(getbuffer, ctypes.c_void_p).value
+        try:
+            with self.assertRaises(TypeError) as cm:
+                JArray.of(Broken())
+            self.assertIn("buffer protocol for 'Broken' not supported", str(cm.exception))
+            self.assertIsNone(cm.exception.__cause__)
+            with self.assertRaises(TypeError):
+                JArray.of(Broken(), JInt)
+        finally:
+            slot.value = original
 
     @common.requireNumpy
     def testArrayOfBoolean(self):
