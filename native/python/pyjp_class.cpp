@@ -14,6 +14,7 @@
    See NOTICE file for details.
  *****************************************************************************/
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <cstring>
 #include <Python.h>
@@ -1315,6 +1316,68 @@ static PyObject *PyJPClass_array(PyJPClass *self, PyObject *item)
 	JP_PY_CATCH(nullptr);
 }
 
+// Java (long)d: NaN is 0, out of range saturates.
+static jlong PyJPClass_saturate(jdouble d)
+{
+	if (d != d)
+		return 0;
+	if (d >= 9223372036854775807.0)
+		return INT64_MAX;
+	if (d <= -9223372036854775808.0)
+		return INT64_MIN;
+	return (jlong) d;
+}
+
+// Truncate a source which is not an integer toward zero, saturated to a long.
+// NaN is 0.  Returns false with the Python error set.
+static bool PyJPClass_truncate(PyObject *other, jlong &w)
+{
+	PyNumberMethods *nb = Py_TYPE(other)->tp_as_number;
+	if (nb->nb_int == nullptr)
+	{
+		jdouble d = PyFloat_AsDouble(other);
+		if (d == -1.0 && PyErr_Occurred())
+			return false;
+		w = PyJPClass_saturate(d);
+		return true;
+	}
+
+	// Exact for any size of number
+	PyObject *integer = PyNumber_Long(other);
+	if (integer != nullptr)
+	{
+		int overflow = 0;
+		w = (jlong) PyLong_AsLongLongAndOverflow(integer, &overflow);
+		if (overflow != 0)
+			w = overflow > 0 ? INT64_MAX : INT64_MIN;
+		Py_DECREF(integer);
+		return true;
+	}
+
+	// NaN and the infinities have no integer value, so ask for the float.
+	if (nb->nb_float == nullptr || (!PyErr_ExceptionMatches(PyExc_ValueError)
+			&& !PyErr_ExceptionMatches(PyExc_OverflowError)))
+		return false;
+	PyObject *type, *value, *trace;
+	PyErr_Fetch(&type, &value, &trace);
+	jdouble d = PyFloat_AsDouble(other);
+	bool failed = PyErr_Occurred() != nullptr;
+	// Keep an interrupt from __float__; otherwise the first error stands.
+	bool interrupted = failed && !PyErr_ExceptionMatches(PyExc_Exception);
+	if (!interrupted && (failed || std::isfinite(d)))
+	{
+		PyErr_Restore(type, value, trace);
+		return false;
+	}
+	Py_XDECREF(type);
+	Py_XDECREF(value);
+	Py_XDECREF(trace);
+	if (interrupted)
+		return false;
+	w = PyJPClass_saturate(d);
+	return true;
+}
+
 static PyObject *PyJPClass_cast(PyJPClass *self, PyObject *other)
 {
 	JP_PY_TRY("PyJPClass_cast");
@@ -1332,6 +1395,77 @@ static PyObject *PyJPClass_cast(PyJPClass *self, PyObject *other)
 	// Cast on non-Java
 	if (valCls == nullptr || valCls->isPrimitive())
 	{
+		// A number cast to an integral primitive follows JLS 5.1.3.  Other
+		// targets must not touch the source here, as reading it can fail.
+		JPPrimitiveType *prim = dynamic_cast<JPPrimitiveType*> (type);
+		char target = (prim != nullptr) ? prim->getTypeCode() : 'Z';
+		if (target == 'B' || target == 'C' || target == 'S' || target == 'I'
+				|| target == 'J')
+		{
+			jlong w = 0;
+			bool real = false;
+			bool isNumber = false;
+			if (valCls != nullptr)
+			{
+				// A Java primitive source, boolean excluded.
+				JPPrimitiveType *src = dynamic_cast<JPPrimitiveType*> (valCls);
+				char code = (src != nullptr) ? src->getTypeCode() : 'Z';
+				real = (code == 'F' || code == 'D');
+				isNumber = (code != 'Z');
+				if (isNumber)
+				{
+					jvalue sv = PyJPValue_getJValue(frame, other);
+					w = real ? PyJPClass_saturate(src->getAsDouble(sv))
+							: src->getAsLong(sv);
+				}
+			} else if (PyIndex_Check(other))
+			{
+				// An integer rolls; __index__ is called only once.
+				JPPyObject index = JPPyObject::call(PyNumber_Index(other));
+				int overflow = 0;
+				w = (jlong) PyLong_AsLongLongAndOverflow(index.get(), &overflow);
+				if (overflow != 0)
+					w = (jlong) PyLong_AsUnsignedLongLongMask(index.get());
+				isNumber = true;
+			} else if (!PyUnicode_Check(other) && !PyBytes_Check(other))
+			{
+				// A string subclass with __int__ is still a string.
+				PyNumberMethods *nb = Py_TYPE(other)->tp_as_number;
+				if (nb != nullptr && (nb->nb_int != nullptr || nb->nb_float != nullptr))
+				{
+					if (!PyJPClass_truncate(other, w))
+						return nullptr;
+					real = true;
+					isNumber = true;
+				}
+			}
+			if (isNumber)
+			{
+				// A real source saturates to an int before it narrows further.
+				if (real && target != 'J')
+					w = std::max<jlong>(INT32_MIN, std::min<jlong>(INT32_MAX, w));
+				jvalue cv = jvalue();
+				switch (target)
+				{
+					case 'B':
+						cv.b = (jbyte) w;
+						break;
+					case 'C':
+						cv.c = (jchar) w;
+						break;
+					case 'S':
+						cv.s = (jshort) w;
+						break;
+					case 'I':
+						cv.i = (jint) w;
+						break;
+					default:
+						cv.j = w;
+						break;
+				}
+				return type->convertToPythonObject(frame, cv, true).keep();
+			}
+		}
 		JPMatch match(&frame, other);
 		type->findJavaConversion(match);
 		// Otherwise, see if we can convert it
