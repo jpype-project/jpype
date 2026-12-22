@@ -1,0 +1,13 @@
+Fixed ``Cursor.execute()`` and ``executemany()`` in ``jpype.dbapi2`` being
+given no parameters for a statement that has parameter markers.  A missing
+parameter is now a ``ProgrammingError`` raised before the statement runs, with
+no row inserted, on every driver that reports its parameter count.  A driver
+that reports no parameter metadata still runs the statement.  Before, the
+result depended on the driver.
+SQLite silently inserted a row of NULL for both ``execute()`` and
+``executemany()`` with ``[()]``.  Derby raised its own exception for
+``execute()`` ("At least one parameter ... uninitialized") but inserted a row of
+NULL for ``executemany()`` with ``[()]``.  H2 and HSQLDB raised the driver's own
+exception for both.  The driver's parameter metadata is only consulted when the
+statement text contains ``?`` (the ``qmark`` parameter style), so other
+statements without parameters still skip it.
