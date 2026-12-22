@@ -138,6 +138,25 @@ inherit from :py:class:`jpype.dbapi2.Error`.  This is the exception inheritance 
           |__ProgrammingError
           |__NotSupportedError
 
+In addition, the JDBC 4 subclasses of ``java.sql.SQLException`` are also the
+matching DB-API exceptions, so an exception raised by the driver can be
+caught either way:
+
+- ``java.sql.SQLIntegrityConstraintViolationException`` is an
+  :py:class:`~jpype.dbapi2.IntegrityError`,
+- ``java.sql.SQLDataException`` is a :py:class:`~jpype.dbapi2.DataError`,
+- ``java.sql.SQLFeatureNotSupportedException`` is a
+  :py:class:`~jpype.dbapi2.NotSupportedError`,
+- ``java.sql.SQLNonTransientConnectionException``,
+  ``java.sql.SQLTransientConnectionException`` and
+  ``java.sql.SQLTimeoutException`` are an
+  :py:class:`~jpype.dbapi2.OperationalError`.
+
+Portable code should catch the DB-API exceptions.  A future JPype release
+may raise them for driver errors that are not one of these Java classes as
+well (for example a plain ``SQLException`` whose SQLState marks an integrity
+violation); code that catches ``java.sql.SQLException`` would not see those.
+
 
 
 Type Access
@@ -317,6 +336,12 @@ example, the default configuration maps ``BLOB`` to the same getter as
 ``BINARY`` (returning ``bytes``); on a driver that implements
 ``getBlob()``, calling ``cur.fetchone(types=[BLOB])`` instead returns the
 column as a Java ``Blob`` object.
+
+Up to JPype 1.8, the ``types`` given to a ``.fetch*()`` call are also used
+by later fetches from the same result set that do not pass ``types``; such a
+fetch issues a :py:class:`FutureWarning`.  From JPype 1.9, ``types`` applies
+to the call it is given to only, so pass it to each ``.fetch*()`` call that
+needs it.
 
 ======== ======================== =================== ============== ================= ===============
 Group    JDBC Type                Default Getter      Default Setter PyTypes           Special Getter
