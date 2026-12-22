@@ -204,3 +204,175 @@ class ConversionTestCase(common.JPypeTestCase):
             warnings.filterwarnings("ignore", category=DeprecationWarning)
             String.copyValueOf(b"abc")
         self.assertEqual([w.category for w in caught], [jpype.JPypeDeprecationWarning])
+
+
+class BufferElementTestCase(common.JPypeTestCase):
+    """ A buffer whose items are stored like the Java element type picks that
+    primitive array over the others (#1645). """
+
+    def setUp(self):
+        common.JPypeTestCase.setUp(self)
+        self.take = JClass("jpype.array.BufferOverloads").take
+
+    def testBytesLike(self):
+        import array
+        for value in (memoryview(b"AB"), memoryview(bytearray(b"AB")),
+                      bytearray(b"AB"), array.array("b", b"AB"),
+                      array.array("B", b"AB")):
+            self.assertEqual(self.take(value), "byte[65, 66]", value)
+            self.assertEqual(str(JString(value)), "AB", value)
+
+    def testArrayModule(self):
+        import array
+        self.assertEqual(self.take(array.array("h", [1, -2])), "short[1, -2]")
+        self.assertEqual(self.take(array.array("H", [1, 65535])), "char[1, 65535]")
+        self.assertEqual(self.take(array.array("i", [1, -2])), "int[1, -2]")
+        self.assertEqual(self.take(array.array("q", [1, -2])), "long[1, -2]")
+        self.assertEqual(self.take(array.array("f", [1.5])), "float[1.5]")
+        self.assertEqual(self.take(array.array("d", [1.5])), "double[1.5]")
+
+    def testBytearraySubclass(self):
+        # A subclass can change its items, so the overload chosen for one
+        # call is not reused for the next.
+        class Items(bytearray):
+            def __getitem__(self, index):
+                return 1.5 if bytearray.__getitem__(self, index) == 0 else 7
+        pair = JClass("jpype.array.BufferOverloads").pair
+        self.assertEqual(pair(Items(b"\x00")), "double")
+        with self.assertRaisesRegex(TypeError, "Ambiguous"):
+            pair(Items(b"\x01"))
+        self.assertEqual(self.take(Items(b"AB")), "byte[65, 66]")
+
+    def testBytearrayRatingIgnoresLength(self):
+        # An exact bytearray rates the same against a primitive array type
+        # whether or not it is empty, which is why one cached choice serves
+        # every exact bytearray.  byte[] takes it as stored; the others
+        # convert its int items.
+        for jtype, rating in ((JByte, "derived"), (JChar, "implicit"),
+                              (JShort, "implicit"), (JInt, "implicit"),
+                              (JLong, "implicit"), (JFloat, "implicit"),
+                              (JDouble, "implicit"), (JBoolean, "implicit")):
+            for data in (bytearray(), bytearray(b"AB"), bytearray(b"\x00")):
+                with self.subTest(jtype=jtype.__name__, size=len(data)):
+                    self.assertEqual(JArray(jtype)._canConvertToJava(data), rating)
+
+    @common.requireInstrumentation
+    def testBytearrayOverloadCached(self):
+        # An exact bytearray always has format "B", so its overload is
+        # chosen by type and reused.  The fault fires if the call resolves
+        # its overload again instead of using the cache.
+        valueOf = JClass("java.lang.String").valueOf
+        self.assertEqual(str(valueOf(bytearray(b"AB"))), "AB")
+        _jpype.fault("JPMethodDispatch::findOverload::resolve")
+        try:
+            self.assertEqual(str(valueOf(bytearray())), "")
+            self.assertEqual(str(valueOf(bytearray(b"C"))), "C")
+        finally:
+            _jpype.fault(None)
+
+    @common.requireInstrumentation
+    def testBytearraySubclassNotCached(self):
+        # A subclass can change its items, so an overload chosen for one
+        # call is resolved again from the next call's contents.
+        class Items(bytearray):
+            def __getitem__(self, index):
+                return 1.5 if bytearray.__getitem__(self, index) == 0 else 7
+        valueOf = JClass("java.lang.String").valueOf
+        # The exact bytearray fills the cache with the char[] overload.
+        self.assertEqual(str(valueOf(bytearray(b"AB"))), "AB")
+        # The subclass reads its items as 7, which char[] accepts.
+        self.assertEqual(str(valueOf(Items(b"AB"))), "\x07\x07")
+        # Item 0 reads as 1.5, which no overload accepts.
+        with self.assertRaises(TypeError):
+            valueOf(Items(b"\x00"))
+        valueOf(Items(b"AB"))
+        _jpype.fault("JPMethodDispatch::findOverload::resolve")
+        try:
+            with self.assertRaises(SystemError):
+                valueOf(Items(b"AB"))
+        finally:
+            _jpype.fault(None)
+
+    def testStridedView(self):
+        # A view that skips items is not read as a buffer of bytes, so its
+        # items are converted one by one and no overload takes it as stored.
+        import array
+        view = memoryview(array.array("B", range(6)))[::2]
+        self.assertEqual(JArray(JByte)._canConvertToJava(view), "implicit")
+        self.assertEqual(list(JArray(JByte)(view)), [0, 2, 4])
+        with self.assertRaisesRegex(TypeError, "Ambiguous"):
+            self.take(view)
+
+    def exporter(self, fmt, values):
+        # A buffer of one format, which array and numpy only export with
+        # their own spelling of it.
+        try:
+            from _testbuffer import ndarray  # type: ignore[import-not-found]
+        except ImportError:
+            raise common.unittest.SkipTest("_testbuffer not available")
+        return memoryview(ndarray(values, shape=[2], format=fmt))
+
+    def testFormatPrefixes(self):
+        # A byte order or alignment prefix does not change what an item is.
+        for prefix in ("", "@", "=", "<", ">", "!"):
+            with self.subTest(prefix=prefix):
+                view = self.exporter(prefix + "i", [1, -2])
+                self.assertEqual(JArray(JInt)._canConvertToJava(view), "derived")
+                self.assertEqual(list(JArray(JInt)(view)), [1, -2])
+
+    def testNativeLong(self):
+        # A native "l" is as wide as the platform's C long (8 bytes on
+        # Linux and macOS, 4 on Windows), so it is a Java long or int to
+        # match; a standard "=l" is always 4 bytes.
+        import array
+        import struct
+        nativeLong = struct.calcsize("@l")
+        same, other = (JLong, JInt) if nativeLong == 8 else (JInt, JLong)
+        native = array.array("l", [1, -2])
+        self.assertEqual(native.itemsize, nativeLong)
+        self.assertEqual(JArray(same)._canConvertToJava(native), "derived")
+        self.assertEqual(JArray(other)._canConvertToJava(native), "implicit")
+        self.assertEqual(self.take(native), "long[1, -2]" if nativeLong == 8 else "int[1, -2]")
+        standard = self.exporter("=l", [1, -2])
+        self.assertEqual(standard.itemsize, 4)
+        self.assertEqual(JArray(JInt)._canConvertToJava(standard), "derived")
+
+    @common.requireNumpy
+    def testNumpy(self):
+        import numpy as np
+        cases = [
+            (np.bool_, [True, False], "boolean[true, false]"),
+            (np.int8, [1, -2], "byte[1, -2]"),
+            (np.uint8, [1, 255], "byte[1, -1]"),
+            (np.uint16, [1, 65535], "char[1, 65535]"),
+            (np.int16, [1, -2], "short[1, -2]"),
+            (np.int32, [1, -2], "int[1, -2]"),
+            (np.int64, [1, -2], "long[1, -2]"),
+            (np.float32, [1.5], "float[1.5]"),
+            (np.float64, [1.5], "double[1.5]"),
+            (">i2", [1, -2], "short[1, -2]"),
+            ("<i4", [1, -2], "int[1, -2]"),
+            (">f8", [1.5], "double[1.5]"),
+        ]
+        # Alternating element types through the same method also checks
+        # that the choice is not reused from an earlier call.
+        for _ in range(2):
+            for dtype, values, expected in cases:
+                self.assertEqual(self.take(np.array(values, dtype=dtype)), expected, dtype)
+        self.assertEqual(str(JString(np.array([65, 66], dtype=np.uint8))), "AB")
+        self.assertEqual(str(JString(np.array([65, 66], dtype=np.int8))), "AB")
+
+    @common.requireNumpy
+    def testNoExactElement(self):
+        import numpy as np
+        # Java has no unsigned 32 or 64 bit type, so these stay ambiguous.
+        for dtype in (np.uint32, np.uint64):
+            with self.assertRaisesRegex(TypeError, "Ambiguous"):
+                self.take(np.array([1, 2], dtype=dtype))
+        # A two dimensional buffer is not a buffer of bytes.
+        # Its items are only convertible, so no overload takes it as stored.
+        byte = JArray(JByte)
+        self.assertEqual(byte._canConvertToJava(np.zeros((2, 2), dtype=np.uint8)), "implicit")
+        self.assertEqual(byte._canConvertToJava(np.zeros(2, dtype=np.uint8)), "derived")
+        self.assertEqual(byte._canConvertToJava(np.zeros(0, dtype=np.uint8)), "derived")
+        self.assertEqual(JArray(JChar)._canConvertToJava(np.zeros(2, dtype=np.uint8)), "implicit")

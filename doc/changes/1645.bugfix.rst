@@ -1,0 +1,9 @@
+Fixed buffers such as ``memoryview``, ``array.array`` and numpy arrays being
+ambiguous between primitive array overloads.  A one dimensional, contiguous
+buffer whose items are stored the way Java stores the array's elements now
+ranks that array type above the others, so a numpy ``uint8`` array or a
+``memoryview`` of bytes picks ``byte[]`` over ``char[]``, a numpy ``int32``
+array picks ``int[]`` over ``long[]``, and so on.  One byte items match
+``byte[]`` whether signed or not, unsigned 16 bit items match ``char[]``, and
+the other integer types match only when signed.  This replaces the special
+case for ``bytearray`` (issue 598).
