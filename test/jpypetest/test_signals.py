@@ -24,6 +24,7 @@ import tempfile
 import threading
 import time
 import unittest
+from pathlib import Path
 import jpype
 import subrun
 
@@ -374,3 +375,81 @@ class SigIntHandlerAfterStartTest(unittest.TestCase):
 
     def testSigIntInProxy(self):
         _assertSigIntInProxyRaises(self)
+
+
+@subrun.TestCase
+class FinalReturnInterruptTest(unittest.TestCase):
+    """A return whose declared class is final is not asked for its runtime
+    class, so the pending-interrupt check made by that lookup does not run.
+    The Java interrupt flag of the main thread is only acted on when JPype
+    installed its signal handlers, so this needs its own JVM."""
+
+    @classmethod
+    def setUpClass(cls):
+        cp = Path(__file__).parent / "../classes"
+        assert cp.exists()
+        # interrupt=False leaves the signal handling to JPype.
+        jpype.startJVM(classpath=cp.absolute(), convertStrings=False,
+                       interrupt=False)
+
+    def interruptAfter(self, call):
+        # Set the interrupt flag of the main thread, make the call, and
+        # return its result and whether the flag is still set.
+        Thread = jpype.JClass("java.lang.Thread")
+        Thread.currentThread().interrupt()
+        try:
+            value = call()
+        finally:
+            pending = Thread.interrupted()
+        return value, pending
+
+    def testNonFinalReturnReportsInterrupt(self):
+        # The lookup for a non-final declared class reports the interrupt.
+        al = jpype.JClass("java.util.ArrayList")()
+        al.add("a")
+        with self.assertRaises(jpype.JClass("java.lang.InterruptedException")):
+            self.interruptAfter(lambda: al.get(0))
+
+    def testFinalMethodReturnSkipsLookup(self):
+        sb = jpype.JClass("java.lang.StringBuilder")("abc")
+        value, pending = self.interruptAfter(lambda: sb.toString())
+        self.assertEqual(value, "abc")
+        self.assertTrue(pending)
+        Integer = jpype.JClass("java.lang.Integer")
+        value, pending = self.interruptAfter(lambda: Integer.valueOf(5))
+        self.assertEqual(value, 5)
+        self.assertTrue(pending)
+
+    def testFinalFieldReturnSkipsLookup(self):
+        File = jpype.JClass("java.io.File")
+        value, pending = self.interruptAfter(lambda: File.separator)
+        self.assertEqual(value, File.separator)
+        self.assertTrue(pending)
+        t1 = jpype.JClass("jpype.attr.Test1")()
+        value, pending = self.interruptAfter(lambda: t1.stringValue)
+        self.assertEqual(value, "Foo")
+        self.assertTrue(pending)
+
+    def testFinalArrayItemSkipsLookup(self):
+        ja = jpype.JArray(jpype.JString)(["a", "b"])
+        value, pending = self.interruptAfter(lambda: ja[1])
+        self.assertEqual(value, "b")
+        self.assertTrue(pending)
+
+    def testPrimitiveArrayItemSkipsLookup(self):
+        ja = jpype.JArray(jpype.JInt)([1, 2])
+        value, pending = self.interruptAfter(lambda: ja[1])
+        self.assertEqual(value, 2)
+        self.assertTrue(pending)
+
+    def testNonFinalArrayItemReportsInterrupt(self):
+        # A component type that is not final still asks Java for the class of
+        # each item, so the interrupt is reported and the flag cleared.
+        InterruptedException = jpype.JClass("java.lang.InterruptedException")
+        Integer = jpype.JClass("java.lang.Integer")
+        for comp, items in ((jpype.JObject, ["a", "b"]),
+                            (jpype.JClass("java.lang.Number"),
+                             [Integer(1), Integer(2)])):
+            ja = jpype.JArray(comp)(items)
+            with self.assertRaises(InterruptedException):
+                self.interruptAfter(lambda: ja[1])

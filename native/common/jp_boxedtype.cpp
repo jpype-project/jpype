@@ -150,7 +150,7 @@ JPPyObject JPBoxedType::convertToPythonObject(JPJavaFrame& frame, jvalue value, 
 			return JPPyObject::getNone();
 		}
 
-		cls = frame.findClassForObject(value.l);
+		cls = getRuntimeClass(frame, value.l);
 		if (cls != this)
 			return cls->convertToPythonObject(frame, value, true);
 	}
