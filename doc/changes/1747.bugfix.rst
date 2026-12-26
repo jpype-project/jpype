@@ -1,0 +1,3 @@
+Fixed a crash when an array of a lambda or anonymous Java class was created
+or returned to Python.  Items of such an array now have the same Python type
+as the object has outside of the array.
