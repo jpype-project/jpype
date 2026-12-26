@@ -748,6 +748,34 @@ class ArrayTestCase(common.JPypeTestCase):
         with self.assertRaises(TypeError):
             b = a * 3
 
+    def checkUnnamedComponent(self, obj, wrapper):
+        # Lambda and anonymous classes have no canonical name, and neither
+        # do arrays of them.
+        cls = obj.getClass()
+        Array = JClass("java.lang.reflect.Array")
+        arr = Array.newInstance(cls, 1)
+        self.assertEqual(type(arr).__name__, str(cls.getName()) + "[]")
+        self.assertIsNone(arr[0])
+        arr[0] = obj
+        self.assertEqual(arr[0], obj)
+        self.assertIs(type(arr[0]), wrapper)
+        nested = Array.newInstance(arr.getClass(), 1)
+        self.assertEqual(type(nested).__name__, str(cls.getName()) + "[][]")
+        nested[0] = arr
+        self.assertIs(type(nested[0][0]), wrapper)
+
+    def testArrayOfLambdaClass(self):
+        Function = JClass("java.util.function.Function")
+        obj = Function.identity()
+        self.checkUnnamedComponent(obj, type(obj))
+
+    def testArrayOfAnonymousClass(self):
+        VirtualTest = JClass("jpype.types.VirtualTest")
+        # one that implements an interface and one that extends a class
+        for obj in (VirtualTest.getObjectAnon(), VirtualTest.getCharAnonExtends()):
+            with self.subTest(cls=str(obj.getClass().getName())):
+                self.checkUnnamedComponent(obj, type(obj))
+
     @common.requireNumpy
     def testNumpyBool2dArray(self):
         """Regression test for numpy 2.3"""
