@@ -506,14 +506,19 @@ def initializeResources(*, worker_started=False):
     # JDK 21+ waits for the thread that created the JVM, even when that
     # Python thread has already finished. A worker is not the thread that
     # can shut down JPype, so give it the same daemon attachment as other
-    # Python workers, before running any user initializers on it. Reuse
-    # the JVM's original context class loader for this worker.
+    # Python workers, before running any user initializers on it. Keep the
+    # Java name ("main") and the context class loader of the original
+    # attachment, so only the daemon flag changes.
     if worker_started and getJVMVersion()[0] >= 21:
         thread = _jpype.JClass("java.lang.Thread")
-        loader = thread.currentThread().getContextClassLoader()
+        current = thread.currentThread()
+        name = current.getName()
+        loader = current.getContextClassLoader()
         _jpype.detachThreadFromJVM()
         _jpype.attachThreadAsDaemon()
-        thread.currentThread().setContextClassLoader(loader)
+        current = thread.currentThread()
+        current.setName(name)
+        current.setContextClassLoader(loader)
 
     _jinit.runJVMInitializers()
 

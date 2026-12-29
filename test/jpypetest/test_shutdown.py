@@ -125,6 +125,7 @@ def start():
         thread = jpype.java.lang.Thread.currentThread()
         loader = jpype.java.lang.ClassLoader.getSystemClassLoader()
         assert thread.getContextClassLoader() == loader
+        assert thread.getName() == "main", thread.getName()
         assert jpype.java.lang.System.getProperty("java.version")
     except BaseException as exc:
         ready.put(exc)
