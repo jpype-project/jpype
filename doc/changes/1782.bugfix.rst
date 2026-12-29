@@ -1,0 +1,1 @@
+Fixed a race in which a path added with ``addClassPath()`` while another thread ran ``startJVM()`` never reached the class loader, and serialized JVM start, shutdown and classpath changes across threads.
