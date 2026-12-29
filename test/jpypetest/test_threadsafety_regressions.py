@@ -412,3 +412,64 @@ assert not errors, errors
 print("HINTS OK", flush=True)
 '''
         _run(script, "HINTS OK", timeout=180)
+
+    def testConversionVisibleOnClassBeingBuilt(self):
+        """A class must not be visible to other threads before its hints.
+
+        The wrapper used to be published before the post load step assigned
+        the hints, so another thread could look the class up, find no hints
+        and skip its user conversions: a call then picked another overload
+        or raised TypeError.  This also happened with the GIL.  Registers a
+        conversion for about 500 classes before they are loaded, then has
+        eight threads load them at once and check the conversion applies
+        wherever it applies once the class is complete.
+        """
+        script = r'''
+import threading
+import jpype
+
+jpype.startJVM()
+names = []
+for pkg in ("java.util", "java.util.concurrent", "java.time", "java.text",
+            "java.nio.file", "java.net", "java.io", "java.security"):
+    names += [pkg + "." + n for n in dir(jpype.JPackage(pkg)) if n[:1].isupper()]
+
+class Token(str):
+    pass
+
+for name in names:
+    jpype.JConversion(name, instanceof=Token)(lambda jcls, obj: None)
+
+token = Token("x")
+errors, missed = [], []
+barrier = threading.Barrier(8, timeout=30)
+
+def worker():
+    try:
+        barrier.wait()
+        for name in names:
+            try:
+                cls = jpype.JClass(name)
+            except Exception:
+                continue   # not every listed name is a loadable class
+            if cls._canConvertToJava(token) != "implicit":
+                missed.append(name)
+    except BaseException as ex:
+        errors.append(ex)
+
+threads = [threading.Thread(target=worker) for _ in range(8)]
+for t in threads:
+    t.start()
+for t in threads:
+    t.join(120)
+assert all(not t.is_alive() for t in threads), "hang"
+assert not errors, errors
+# Some classes refuse str on purpose (collections exclude it); count only
+# lookups that missed a conversion the finished class does apply.
+raced = [n for n in missed
+         if jpype.JClass(n)._canConvertToJava(token) == "implicit"]
+assert not raced, "conversion missing on %d lookups, e.g. %s" % (
+    len(raced), sorted(set(raced))[:5])
+print("VISIBLE OK", flush=True)
+'''
+        _run(script, "VISIBLE OK", timeout=180)

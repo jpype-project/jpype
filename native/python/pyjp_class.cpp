@@ -1866,6 +1866,13 @@ void PyJPClass_hook(JPJavaFrame &frame, JPClass* cls)
 	PyJPValue_assignJavaSlot(frame, (PyObject*) self, JPValue(context->_java_lang_Class,
 			(jobject) self->m_Class->getJavaClass()));
 
+	// Attach the hints before the wrapper is published.  Once setHost() has
+	// run, other threads find the class, and without its hints they would
+	// skip its user conversions and pick another overload.
+	JP_TRACE("set hints");
+	JPPyObject hints = JPPyObject::call(PyObject_Call(_JClassHints, args.get(), nullptr));
+	cls->setHints(hints.get());
+
 	// Attach the cache  (adds reference, thus wrapper lives to end of JVM)
 	JP_TRACE("set host");
 	cls->setHost((PyObject*) self);
