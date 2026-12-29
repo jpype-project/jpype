@@ -27,6 +27,8 @@ import subprocess
 import sys
 import unittest
 
+import pytest
+
 
 CLASSES = Path(__file__).resolve().parents[1] / "classes"
 
@@ -473,3 +475,48 @@ assert not raced, "conversion missing on %d lookups, e.g. %s" % (
 print("VISIBLE OK", flush=True)
 '''
         _run(script, "VISIBLE OK", timeout=180)
+
+
+# One fresh interpreter per boxed type, so each first cast of None is raced on
+# its own and a failure names the type.
+@pytest.mark.parametrize("name", ["Boolean", "Byte", "Short", "Integer", "Long", "Character"])
+def test_first_null_cast_keeps_one_singleton(name):
+    """Concurrent first casts of None to a boxed type share one singleton.
+
+    Null-ness of the reconstructing boxed types is recognised by identity
+    with a cached singleton.  Racing first casts used to replace it, so an
+    instance handed out earlier was no longer that singleton and no longer
+    compared equal to None.
+    """
+    script = r'''
+import threading
+import jpype
+
+jpype.startJVM()
+threads_count = 8
+cls = jpype.JClass("java.lang.@NAME@")
+barrier = threading.Barrier(threads_count, timeout=30)
+results = [None] * threads_count
+errors = []
+
+def work(t):
+    try:
+        barrier.wait()
+        results[t] = jpype.JObject(None, cls)   # first cast of None
+    except BaseException as ex:
+        errors.append(ex)
+        barrier.abort()
+
+threads = [threading.Thread(target=work, args=(t,)) for t in range(threads_count)]
+for t in threads:
+    t.start()
+for t in threads:
+    t.join(60)
+assert all(not t.is_alive() for t in threads), "hang"
+assert not errors, errors
+first = jpype.JObject(None, cls)
+assert all(v is first for v in results), "several null singletons"
+assert all(v == None for v in results), "a null value is not null"   # noqa: E711
+print("BOXED OK", flush=True)
+'''
+    _run(script.replace("@NAME@", name), "BOXED OK", timeout=120)
