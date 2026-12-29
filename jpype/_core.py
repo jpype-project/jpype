@@ -381,6 +381,7 @@ def startJVM(
 
     try:
         import locale
+        import threading
         # Gather a list of locale settings that Java may override (excluding LC_ALL)
         categories = [getattr(locale, i) for i in dir(
             locale) if i.startswith('LC_') and i != 'LC_ALL']
@@ -390,7 +391,9 @@ def startJVM(
         _jpype.startup(jvmpath, tuple(jvm_args + extra_jvm_args),
                        ignoreUnrecognized, convertStrings, interrupt, tmp)
         # Collect required resources for operation
-        initializeResources()
+        initializeResources(
+            worker_started=threading.current_thread() is not threading.main_thread()
+        )
         # Restore locale
         for i, j in zip(categories, prior):
             try:
@@ -425,7 +428,7 @@ def startJVM(
         from . import imports  # noqa: F401
 
 
-def initializeResources():
+def initializeResources(*, worker_started=False):
     global _JVM_started
     _jpype._java_lang_Class = None
     _jpype._java_lang_Object = _jpype.JClass("java.lang.Object")
@@ -500,6 +503,23 @@ def initializeResources():
     _jpype._type_classes[_jpype.JString] = _jpype._java_lang_String
     _jpype._type_classes[_jpype.JObject] = _jpype._java_lang_Object
     _jpype._type_classes[_jpype.JClass] = _jpype._java_lang_Class
+    # JDK 21+ waits for the thread that created the JVM, even when that
+    # Python thread has already finished. A worker is not the thread that
+    # can shut down JPype, so give it the same daemon attachment as other
+    # Python workers, before running any user initializers on it. Keep the
+    # Java name ("main") and the context class loader of the original
+    # attachment, so only the daemon flag changes.
+    if worker_started and getJVMVersion()[0] >= 21:
+        thread = _jpype.JClass("java.lang.Thread")
+        current = thread.currentThread()
+        name = current.getName()
+        loader = current.getContextClassLoader()
+        _jpype.detachThreadFromJVM()
+        _jpype.attachThreadAsDaemon()
+        current = thread.currentThread()
+        current.setName(name)
+        current.setContextClassLoader(loader)
+
     _jinit.runJVMInitializers()
 
     _jpype.JClass('org.jpype.JPypeKeywords').setKeywords(
