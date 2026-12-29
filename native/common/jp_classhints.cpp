@@ -104,38 +104,69 @@ JPMethodMatch::JPMethodMatch(JPJavaFrame &frame, JPPyObjectVector& args, bool ca
 JPConversion::~JPConversion() = default;
 JPClassHints::JPClassHints() = default;
 
-// The conversions and every published list are owned by m_Owned and m_Lists
-// and released with them.  No reader can be active any more: the hints object
-// is dying.
+// The conversions and every block are owned by m_Owned and the lanes and
+// released with them.  No reader can be active any more: the hints object is
+// dying.
 JPClassHints::~JPClassHints() = default;
 
-template <class Edit>
-void JPClassHints::update(Edit edit)
+void JPClassHints::append(Lane &lane, JPConversion *conversion)
 {
 	std::lock_guard<JPMutex> guard(m_Lock);
-	const ConversionList *current = m_Conversions.load(std::memory_order_relaxed);
-	auto next = current ? std::make_unique<ConversionList>(*current)
-			: std::make_unique<ConversionList>();
-	edit(*next);
-	const ConversionList *published = next.get();
-	m_Lists.emplace_back(std::move(next));
-	m_Conversions.store(published, std::memory_order_release);
+	m_Owned.emplace_back(conversion);
+	Block *block = lane.m_Current.load(std::memory_order_relaxed);
+	size_t size = block ? block->m_Size.load(std::memory_order_relaxed) : 0;
+	if (block != nullptr && size < block->m_Capacity)
+	{
+		// Readers only read below the published size, so this slot is free.
+		block->m_Items[size] = conversion;
+		block->m_Size.store(size + 1, std::memory_order_release);
+		return;
+	}
+	auto next = std::make_unique<Block>(block ? 2 * block->m_Capacity : 4);
+	for (size_t i = 0; i < size; ++i)
+		next->m_Items[i] = block->m_Items[i];
+	next->m_Items[size] = conversion;
+	next->m_Size.store(size + 1, std::memory_order_relaxed);
+	Block *published = next.get();
+	lane.m_Blocks.emplace_back(std::move(next));
+	lane.m_Current.store(published, std::memory_order_release);
+}
+
+template <class Visit>
+void JPClassHints::forEach(Visit visit) const
+{
+	const Block *block = m_Excludes.m_Current.load(std::memory_order_acquire);
+	if (block != nullptr)
+	{
+		for (size_t i = block->m_Size.load(std::memory_order_acquire); i > 0; --i)
+			if (visit(block->m_Items[i - 1]))
+				return;
+	}
+	block = m_Conversions.m_Current.load(std::memory_order_acquire);
+	if (block != nullptr)
+	{
+		size_t size = block->m_Size.load(std::memory_order_acquire);
+		for (size_t i = 0; i < size; ++i)
+			if (visit(block->m_Items[i]))
+				return;
+	}
 }
 
 JPMatch::Type JPClassHints::getConversion(JPMatch& match, JPClass *cls)
 {
 	JPConversion *best = nullptr;
-	const ConversionList *conversions = snapshot();
-	if (!conversions)
-		return match.type = JPMatch::_none;
-	for (auto & conversion : *conversions)
+	bool done = false;
+	forEach([&](JPConversion *conversion)
 	{
 		JPMatch::Type quality = conversion->matches(cls, match);
 		if (quality > JPMatch::_explicit)
-			return match.type;
+			return done = true;
 		if (quality != JPMatch::_none)
 			best = conversion;
-	}
+		return false;
+	});
+	if (done)
+		return match.type;
 	match.conversion = best;
 	if (best == nullptr)
 		return match.type = JPMatch::_none;
@@ -250,11 +281,7 @@ void JPClassHints::addAttributeConversion(const string &attribute, PyObject *con
 	JP_TRACE_IN("JPClassHints::addAttributeConversion", this);
 	JP_TRACE(attribute);
 	auto *created = new JPAttributeConversion(attribute, conversion);
-	update([this, created](ConversionList & list)
-	{
-		m_Owned.emplace_back(created);
-		list.push_back(created);
-	});
+	append(m_Conversions, created);
 	JP_TRACE_OUT;
 }
 
@@ -343,11 +370,7 @@ void JPClassHints::addTypeConversion(PyObject *type, PyObject *method, bool exac
 	// Set before publishing, so a reader that finds the conversion also sees the flag.
 	if (PyJPClass_Check(type))
 		m_ConvertJava.store(true, std::memory_order_release);
-	update([this, created](ConversionList & list)
-	{
-		m_Owned.emplace_back(created);
-		list.push_back(created);
-	});
+	append(m_Conversions, created);
 	JP_TRACE_OUT;
 }
 
@@ -355,21 +378,17 @@ void JPClassHints::excludeConversion(PyObject *type)
 {
 	JP_TRACE_IN("JPClassHints::addTypeConversion", this);
 	auto *created = new JPNoneConversion(type);
-	update([this, created](ConversionList & list)
-	{
-		m_Owned.emplace_back(created);
-		list.insert(list.begin(), created);
-	});
+	append(m_Excludes, created);
 	JP_TRACE_OUT;
 }
 
 void JPClassHints::getInfo(JPClass *cls, JPConversionInfo &info)
 {
-	const ConversionList *conversions = snapshot();
-	if (!conversions)
-		return;
-	for (auto conversion : *conversions)
+	forEach([&](JPConversion *conversion)
+	{
 		conversion->getInfo(cls, info);
+		return false;
+	});
 }
 
 class JPHintsConversion : public JPConversion
