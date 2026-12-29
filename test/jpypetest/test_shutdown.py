@@ -20,6 +20,7 @@ import sys
 import unittest
 import jpype
 import subrun
+import common
 
 
 @subrun.TestCase
