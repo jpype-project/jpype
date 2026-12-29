@@ -102,24 +102,33 @@ JPMethodMatch::JPMethodMatch(JPJavaFrame &frame, JPPyObjectVector& args, bool ca
 }
 
 JPConversion::~JPConversion() = default;
-JPClassHints::JPClassHints()
-{
-	m_ConvertJava = false;
-}
+JPClassHints::JPClassHints() = default;
 
-JPClassHints::~JPClassHints()
+// The conversions and every published list are owned by m_Owned and m_Lists
+// and released with them.  No reader can be active any more: the hints object
+// is dying.
+JPClassHints::~JPClassHints() = default;
+
+template <class Edit>
+void JPClassHints::update(Edit edit)
 {
-	for (auto & conversion : conversions)
-	{
-		delete conversion;
-	}
-	conversions.clear();
+	std::lock_guard<JPMutex> guard(m_Lock);
+	const ConversionList *current = m_Conversions.load(std::memory_order_relaxed);
+	auto next = current ? std::make_unique<ConversionList>(*current)
+			: std::make_unique<ConversionList>();
+	edit(*next);
+	const ConversionList *published = next.get();
+	m_Lists.emplace_back(std::move(next));
+	m_Conversions.store(published, std::memory_order_release);
 }
 
 JPMatch::Type JPClassHints::getConversion(JPMatch& match, JPClass *cls)
 {
 	JPConversion *best = nullptr;
-	for (auto & conversion : conversions)
+	const ConversionList *conversions = snapshot();
+	if (!conversions)
+		return match.type = JPMatch::_none;
+	for (auto & conversion : *conversions)
 	{
 		JPMatch::Type quality = conversion->matches(cls, match);
 		if (quality > JPMatch::_explicit)
@@ -240,7 +249,12 @@ void JPClassHints::addAttributeConversion(const string &attribute, PyObject *con
 {
 	JP_TRACE_IN("JPClassHints::addAttributeConversion", this);
 	JP_TRACE(attribute);
-	conversions.push_back(new JPAttributeConversion(attribute, conversion));
+	auto *created = new JPAttributeConversion(attribute, conversion);
+	update([this, created](ConversionList & list)
+	{
+		m_Owned.emplace_back(created);
+		list.push_back(created);
+	});
 	JP_TRACE_OUT;
 }
 
@@ -325,26 +339,37 @@ private:
 void JPClassHints::addTypeConversion(PyObject *type, PyObject *method, bool exact)
 {
 	JP_TRACE_IN("JPClassHints::addTypeConversion", this);
+	auto *created = new JPTypeConversion(type, method, exact);
+	// Set before publishing, so a reader that finds the conversion also sees the flag.
 	if (PyJPClass_Check(type))
-		m_ConvertJava = true;
-	conversions.push_back(new JPTypeConversion(type, method, exact));
+		m_ConvertJava.store(true, std::memory_order_release);
+	update([this, created](ConversionList & list)
+	{
+		m_Owned.emplace_back(created);
+		list.push_back(created);
+	});
 	JP_TRACE_OUT;
 }
 
 void JPClassHints::excludeConversion(PyObject *type)
 {
 	JP_TRACE_IN("JPClassHints::addTypeConversion", this);
-	conversions.push_front(new JPNoneConversion(type));
+	auto *created = new JPNoneConversion(type);
+	update([this, created](ConversionList & list)
+	{
+		m_Owned.emplace_back(created);
+		list.insert(list.begin(), created);
+	});
 	JP_TRACE_OUT;
 }
 
 void JPClassHints::getInfo(JPClass *cls, JPConversionInfo &info)
 {
-	for (auto iter = conversions.begin();
-			iter != conversions.end(); ++iter)
-	{
-		(*iter)->getInfo(cls, info);
-	}
+	const ConversionList *conversions = snapshot();
+	if (!conversions)
+		return;
+	for (auto conversion : *conversions)
+		conversion->getInfo(cls, info);
 }
 
 class JPHintsConversion : public JPConversion
@@ -354,6 +379,8 @@ public:
 	JPMatch::Type matches(JPClass *cls, JPMatch &match) override
 	{
 		auto *pyhints = (PyJPClassHints*) cls->getHints();
+		if (pyhints == nullptr)
+			return match.type = JPMatch::_none;
 		JPClassHints *hints = pyhints->m_Hints;
 		hints->getConversion(match, cls);
 		return match.type;
@@ -362,6 +389,8 @@ public:
 	void getInfo(JPClass *cls, JPConversionInfo &info) override
 	{
 		auto *pyhints = (PyJPClassHints*) cls->getHints();
+		if (pyhints == nullptr)
+			return;
 		JPClassHints *hints = pyhints->m_Hints;
 		hints->getInfo(cls, info);
 	}
@@ -709,8 +738,7 @@ public:
 		if (!assignable)
 		{
 			auto *pyhints = (PyJPClassHints*) cls->getHints();
-			JPClassHints *hints = pyhints->m_Hints;
-			if (hints->m_ConvertJava)
+			if (pyhints != nullptr && pyhints->m_Hints->m_ConvertJava)
 				return match.type;
 		}
 

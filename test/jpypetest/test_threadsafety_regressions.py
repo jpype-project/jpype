@@ -226,3 +226,189 @@ assert not mismatch, mismatch[:10]
 print("SLOTS OK", len(methods), flush=True)
 '''
         _run(script, "SLOTS OK", timeout=300)
+
+
+class ConversionRegistrationRaceTest(unittest.TestCase):
+
+    def testRegisterConversionsWhileResolving(self):
+        """Registering a JConversion while other threads resolve overloads.
+
+        The per-class conversion list was a plain std::list that was appended
+        to while method calls iterated it.
+        """
+        script = r'''
+import sys
+import threading
+import jpype
+
+jpype.startJVM(classpath=[sys.argv[1]])
+name = "jpype.classhints.Custom"
+harness = jpype.JClass("jpype.classhints.ClassHintsTest")
+
+def to_custom(cls, value):
+    return jpype.JObject(None, cls)
+
+class Seed:
+    pass
+
+jpype.JConversion(name, exact=Seed)(to_custom)
+# Resolve the overload once first: concurrent first resolutions of a method
+# are a separate race, not the one this test is about.
+harness.call(Seed())
+writers_done = threading.Event()
+registered = []
+errors = []
+barrier = threading.Barrier(8, timeout=10)
+
+def writer(n):
+    try:
+        barrier.wait()
+        for i in range(500):
+            tp = type("T%d_%d" % (n, i), (), {})
+            jpype.JConversion(name, exact=tp)(to_custom)
+            registered.append(tp)
+    except BaseException as ex:
+        errors.append(ex)
+
+def reader():
+    try:
+        barrier.wait()
+        while not writers_done.is_set():
+            harness.call(Seed())
+    except BaseException as ex:
+        errors.append(ex)
+
+writers = [threading.Thread(target=writer, args=(n,)) for n in range(4)]
+readers = [threading.Thread(target=reader) for _ in range(4)]
+for t in writers + readers:
+    t.start()
+for t in writers:
+    t.join(60)
+writers_done.set()
+for t in readers:
+    t.join(60)
+assert all(not t.is_alive() for t in writers + readers), "hang"
+assert not errors, errors
+assert len(registered) == 2000
+for tp in registered:
+    harness.call(tp())   # every registration must have been kept
+print("CONVERSIONS OK", flush=True)
+'''
+        _run(script, "CONVERSIONS OK", timeout=120)
+
+
+class ConversionInfoRaceTest(unittest.TestCase):
+
+    def testConversionInfoIsNeverOlderThanTheCall(self):
+        """``_conversionInfo()`` lists every conversion registered before it.
+
+        The conversion lists used to be cached as attributes on the shared
+        hints object, guarded by a version counter.  Concurrent builders could
+        overwrite newer lists with older ones, so a reader got lists missing
+        conversions registered before its call.  The lists are now built per
+        call and shared with nobody.
+        """
+        script = r'''
+import sys
+import threading
+import jpype
+
+jpype.startJVM(classpath=[sys.argv[1]])
+name = "jpype.classhints.Custom"
+Custom = jpype.JClass(name)
+
+def to_custom(cls, value):
+    return jpype.JObject(None, cls)
+
+writers_count, readers_count, per_writer = 4, 8, 300
+registered = []
+stale = []
+errors = []
+done = threading.Event()
+barrier = threading.Barrier(writers_count + readers_count, timeout=30)
+
+def writer(n):
+    try:
+        barrier.wait()
+        for i in range(per_writer):
+            tp = type("T%d_%d" % (n, i), (), {})
+            jpype.JConversion(name, exact=tp)(to_custom)
+            registered.append(tp)   # only after the registration returned
+    except BaseException as ex:
+        errors.append(ex)
+
+def reader():
+    try:
+        barrier.wait()
+        while not done.is_set():
+            before = registered[:len(registered)]
+            implicit = Custom._conversionInfo().implicit
+            if before and before[-1] not in implicit:
+                stale.append(len(before))
+    except BaseException as ex:
+        errors.append(ex)
+
+writers = [threading.Thread(target=writer, args=(n,)) for n in range(writers_count)]
+readers = [threading.Thread(target=reader) for _ in range(readers_count)]
+for t in writers + readers:
+    t.start()
+for t in writers:
+    t.join(60)
+done.set()
+for t in readers:
+    t.join(60)
+assert all(not t.is_alive() for t in writers + readers), "hang"
+assert not errors, errors
+assert not stale, "%d reads returned conversion info older than the call" % len(stale)
+implicit = Custom._conversionInfo().implicit
+assert all(tp in implicit for tp in registered), "final info is missing conversions"
+print("CONVERSION INFO OK", flush=True)
+'''
+        _run(script, "CONVERSION INFO OK", timeout=120)
+
+
+class HintsPublicationRaceTest(unittest.TestCase):
+
+    def testConversionOnClassBeingBuilt(self):
+        """A conversion lookup on a class another thread is still building.
+
+        The class wrapper is published before its post load step assigns the
+        hints, so a second thread could find the class while its hints were
+        still missing, and the conversion lookup dereferenced them.  Without
+        the GIL this crashed in JPHintsConversion::matches.  Loads about 500
+        fresh classes on eight threads at once.
+        """
+        script = r'''
+import threading
+import jpype
+
+jpype.startJVM()
+names = []
+for pkg in ("java.util", "java.util.concurrent", "java.time", "java.text",
+            "java.nio.file", "java.net", "java.io", "java.security"):
+    names += [pkg + "." + n for n in dir(jpype.JPackage(pkg)) if n[:1].isupper()]
+errors = []
+barrier = threading.Barrier(8, timeout=30)
+
+def worker():
+    try:
+        barrier.wait()
+        for name in names:
+            try:
+                cls = jpype.JClass(name)
+            except Exception:
+                continue   # not every listed name is a loadable class
+            cls._canConvertToJava(1)
+    except BaseException as ex:
+        errors.append(ex)
+
+threads = [threading.Thread(target=worker) for _ in range(8)]
+for t in threads:
+    t.start()
+for t in threads:
+    t.join(120)
+assert all(not t.is_alive() for t in threads), "hang"
+assert not errors, errors
+print("HINTS OK", flush=True)
+'''
+        _run(script, "HINTS OK", timeout=180)
