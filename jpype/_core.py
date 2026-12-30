@@ -21,6 +21,7 @@ import atexit
 import os
 from pathlib import Path
 import sys
+import threading
 import typing
 
 import _jpype
@@ -66,28 +67,39 @@ class JPypeDeprecationWarning(FutureWarning):
         warnings.filterwarnings("ignore", category=jpype.JPypeDeprecationWarning)
     """
 
+_jedi_lock = threading.Lock()
+
+
 def _register_jedi():
-    # Activate jedi tab completion
-    try:
-        from jedi import __version__ as _jedi_version
+    # Activate jedi tab completion.  Adding our types to jedi's global tuple
+    # is a read-modify-write, so it runs under a lock and only adds what is
+    # missing; jedi's own caches are not thread-safe, so completions from
+    # several threads must still be serialized by the caller.
+    with _jedi_lock:
         try:
-            # Jedi < 0.18
-            import jedi.access as _jedi_access
-            if hasattr(_jedi_access, 'ALLOWED_DESCRIPTOR_ACCESS'):
-                _jedi_access.ALLOWED_DESCRIPTOR_ACCESS += (_jpype._JMethod, _jpype._JField)
-        except ModuleNotFoundError:
-            # Jedi >= 0.18 (The "Inference" era)
+            from jedi import __version__ as _jedi_version
             try:
-                import jedi.inference.compiled.access as _jedi_access
-                # Add to ALLOWED_GETITEM_TYPES if it exists
-                current = getattr(_jedi_access, 'ALLOWED_GETITEM_TYPES', ())
-                setattr(_jedi_access, 'ALLOWED_GETITEM_TYPES', current + (_jpype._JMethod, _jpype._JField))
-            except (ModuleNotFoundError, AttributeError):
-                # If Jedi moves things again, we just move on.
-                pass
-    except (ModuleNotFoundError, ImportError):
-        # No Jedi installed, or something went wrong during early lookup
-        pass
+                # Jedi < 0.18
+                import jedi.access as _jedi_access
+                name = 'ALLOWED_DESCRIPTOR_ACCESS'
+                if not hasattr(_jedi_access, name):
+                    return
+            except ModuleNotFoundError:
+                # Jedi >= 0.18 (The "Inference" era)
+                try:
+                    import jedi.inference.compiled.access as _jedi_access
+                except ModuleNotFoundError:
+                    # If Jedi moves things again, we just move on.
+                    return
+                name = 'ALLOWED_GETITEM_TYPES'
+            current = tuple(getattr(_jedi_access, name, ()))
+            missing = tuple(t for t in (_jpype._JMethod, _jpype._JField)
+                            if t not in current)
+            if missing:
+                setattr(_jedi_access, name, current + missing)
+        except (ModuleNotFoundError, ImportError):
+            # No Jedi installed, or something went wrong during early lookup
+            pass
 
 if 'jedi' in sys.modules:
     _register_jedi()
@@ -384,6 +396,7 @@ def startJVM(
 
     try:
         import locale
+        import threading
         # Gather a list of locale settings that Java may override (excluding LC_ALL)
         categories = [getattr(locale, i) for i in dir(
             locale) if i.startswith('LC_') and i != 'LC_ALL']
@@ -393,7 +406,9 @@ def startJVM(
         _jpype.startup(jvmpath, tuple(jvm_args + extra_jvm_args),
                        ignoreUnrecognized, convertStrings, interrupt, tmp)
         # Collect required resources for operation
-        initializeResources()
+        initializeResources(
+            worker_started=threading.current_thread() is not threading.main_thread()
+        )
         # Restore locale
         for i, j in zip(categories, prior):
             try:
@@ -428,7 +443,7 @@ def startJVM(
         from . import imports  # noqa: F401
 
 
-def initializeResources():
+def initializeResources(*, worker_started=False):
     global _JVM_started
     _jpype._java_lang_Class = None
     _jpype._java_lang_Object = _jpype.JClass("java.lang.Object")
@@ -503,6 +518,23 @@ def initializeResources():
     _jpype._type_classes[_jpype.JString] = _jpype._java_lang_String
     _jpype._type_classes[_jpype.JObject] = _jpype._java_lang_Object
     _jpype._type_classes[_jpype.JClass] = _jpype._java_lang_Class
+    # JDK 21+ waits for the thread that created the JVM, even when that
+    # Python thread has already finished. A worker is not the thread that
+    # can shut down JPype, so give it the same daemon attachment as other
+    # Python workers, before running any user initializers on it. Keep the
+    # Java name ("main") and the context class loader of the original
+    # attachment, so only the daemon flag changes.
+    if worker_started and getJVMVersion()[0] >= 21:
+        thread = _jpype.JClass("java.lang.Thread")
+        current = thread.currentThread()
+        name = current.getName()
+        loader = current.getContextClassLoader()
+        _jpype.detachThreadFromJVM()
+        _jpype.attachThreadAsDaemon()
+        current = thread.currentThread()
+        current.setName(name)
+        current.setContextClassLoader(loader)
+
     _jinit.runJVMInitializers()
 
     _jpype.JClass('org.jpype.JPypeKeywords').setKeywords(
