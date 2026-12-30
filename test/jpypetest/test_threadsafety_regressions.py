@@ -27,6 +27,8 @@ import subprocess
 import sys
 import unittest
 
+import pytest
+
 
 CLASSES = Path(__file__).resolve().parents[1] / "classes"
 
@@ -315,3 +317,103 @@ assert first in paths and second in paths, paths
 print("CLASSPATH OK", flush=True)
 '''
         _run(script, "CLASSPATH OK", timeout=60)
+
+
+# A Java thread that calls shutdownJVM() or startJVM() while the main thread
+# shuts the JVM down must get its error at once.  DestroyJavaVM waits for
+# that non-daemon thread, so if it blocked on the lifecycle lock the shutdown
+# would never return.  "atexit" leaves the shutdown to the exit handler.
+@pytest.mark.parametrize("call", ["shutdownJVM", "startJVM"])
+@pytest.mark.parametrize("shutdown", ["explicit", "atexit"])
+def test_lifecycle_call_from_java_thread_during_shutdown(call, shutdown):
+    script = r'''
+import sys, time
+import jpype
+from jpype import JImplements, JOverride
+
+jpype.startJVM()
+
+@JImplements("java.lang.Runnable")
+class Late:
+    @JOverride
+    def run(self):
+        time.sleep(1)    # let the main thread enter the shutdown
+        try:
+            jpype.@CALL@()
+        except Exception as ex:
+            print("REFUSED", type(ex).__name__, flush=True)
+
+jpype.JClass("java.lang.Thread")(Late()).start()
+print("EXITING", flush=True)
+if "@SHUTDOWN@" == "explicit":
+    jpype.shutdownJVM()
+'''
+    script = script.replace("@CALL@", call).replace("@SHUTDOWN@", shutdown)
+    _run(script, "EXITING", timeout=30)
+
+
+# An initializer that starts a thread reading or extending the classpath and
+# waits for it must not block that thread on the start's classpath lock.
+@pytest.mark.parametrize("call", ["getClassPath", "addClassPath"])
+def test_initializer_thread_uses_classpath(call):
+    script = r'''
+import sys, threading
+import jpype
+
+done = []
+
+@jpype.onJVMStart
+def init():
+    def work():
+        if "@CALL@" == "addClassPath":
+            jpype.addClassPath(sys.argv[1])
+        else:
+            jpype.getClassPath()
+        done.append(True)
+    t = threading.Thread(target=work)
+    t.start()
+    t.join(20)
+    assert not t.is_alive(), "initializer thread blocked on the classpath"
+
+jpype.startJVM()
+assert done
+print("INIT OK", flush=True)
+'''
+    _run(script.replace("@CALL@", call), "INIT OK", timeout=60)
+
+
+@pytest.mark.skipif(not hasattr(os, "fork"), reason="needs os.fork")
+def test_fork_while_lock_held():
+    """A child forked while another thread holds a lifecycle lock can use it.
+
+    The holder does not exist in the child, so a copied lock would never be
+    released there.
+    """
+    script = r'''
+import os, signal, threading, warnings
+import jpype, jpype._core, jpype._classpath
+
+warnings.simplefilter("ignore", DeprecationWarning)   # fork with threads
+held, release = threading.Event(), threading.Event()
+
+def hold():
+    with jpype._core._jvm_lock, jpype._classpath._classpath_lock:
+        held.set()
+        release.wait()
+
+t = threading.Thread(target=hold)
+t.start()
+held.wait()
+pid = os.fork()
+if pid == 0:
+    signal.alarm(10)       # a hang kills the child instead of the test
+    jpype.getClassPath()
+    assert jpype._core._jvm_lock.acquire(blocking=False)
+    os._exit(0)
+release.set()
+t.join()
+_, status = os.waitpid(pid, 0)
+assert os.WIFEXITED(status) and os.WEXITSTATUS(status) == 0, status
+print("FORK OK", flush=True)
+'''
+    _run(script, "FORK OK", timeout=60)
