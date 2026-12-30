@@ -71,23 +71,59 @@ class JediTestCase(common.JPypeTestCase):
         compl = [i.name for i in script.complete()]
         self.assertEqual(compl, ['CASE_INSENSITIVE_ORDER'])
 
+    @staticmethod
+    def _access():
+        # The jedi module JPype registers its descriptor types with.
+        import importlib
+        import jpype._core
+        for name in jpype._core._JEDI_ACCESS_MODULES:
+            try:
+                return importlib.import_module(name)
+            except ImportError:
+                pass
+        raise common.unittest.SkipTest("unknown jedi layout")
+
+    @common.unittest.skipUnless(have_jedi, "jedi not available")
+    def testCompleteWithoutUnsafeExecutions(self):
+        # Without unsafe executions jedi reads only the descriptors listed in
+        # ALLOWED_DESCRIPTOR_ACCESS, so completing past a Java method call
+        # or field needs JPype's types there.
+        import jedi.settings
+        import jpype._core
+        if not hasattr(jedi.settings, "allow_unsafe_interpreter_executions"):
+            raise common.unittest.SkipTest("jedi has no safe mode")
+        # This module imports jedi after jpype, so register explicitly.
+        jpype._core._register_jedi()
+        Point = jpype.JClass("java.awt.Point")
+        names = {"obj": self.obj, "String": self.cls, "p": Point(1, 2)}
+        cases = {
+            "obj.con": ["concat", "contains", "contentEquals"],
+            "obj.substring(1).con": ["concat", "contains", "contentEquals"],
+            "String.CASE_INSENSITIVE_ORDER.compare": ["compare"],
+            "obj.substring.__nam": ["__name__"],
+            "p.x.bit_le": ["bit_length"],
+            "p.getLocation().getX().is_int": ["is_integer"],
+        }
+        saved = jedi.settings.allow_unsafe_interpreter_executions
+        jedi.settings.allow_unsafe_interpreter_executions = False
+        try:
+            for src, expected in cases.items():
+                with self.subTest(src=src):
+                    script = jedi.Interpreter(src, [names])
+                    self.assertEqual([c.name for c in script.complete()], expected)
+        finally:
+            jedi.settings.allow_unsafe_interpreter_executions = saved
+
     @common.unittest.skipUnless(have_jedi, "jedi not available")
     def testRegisterAddsTypesOnce(self):
         # Registering again, e.g. from another thread, must not add the
         # types a second time.
         import _jpype
         import jpype._core
-        try:
-            import jedi.inference.compiled.access as access
-            name = 'ALLOWED_GETITEM_TYPES'
-        except ModuleNotFoundError:
-            import jedi.access as access
-            name = 'ALLOWED_DESCRIPTOR_ACCESS'
-        if not hasattr(access, name):
-            raise common.unittest.SkipTest("jedi has no %s" % name)
+        access = self._access()
         jpype._core._register_jedi()
         jpype._core._register_jedi()
-        allowed = getattr(access, name)
+        allowed = access.ALLOWED_DESCRIPTOR_ACCESS
         self.assertEqual(allowed.count(_jpype._JMethod), 1)
         self.assertEqual(allowed.count(_jpype._JField), 1)
 
@@ -97,14 +133,7 @@ class JediTestCase(common.JPypeTestCase):
         import threading
         import _jpype
         import jpype._core
-        try:
-            import jedi.inference.compiled.access as access
-            name = 'ALLOWED_GETITEM_TYPES'
-        except ModuleNotFoundError:
-            import jedi.access as access
-            name = 'ALLOWED_DESCRIPTOR_ACCESS'
-        if not hasattr(access, name):
-            raise common.unittest.SkipTest("jedi has no %s" % name)
+        access = self._access()
         barrier = threading.Barrier(8)
 
         def register():
@@ -116,6 +145,35 @@ class JediTestCase(common.JPypeTestCase):
             t.start()
         for t in threads:
             t.join()
-        allowed = getattr(access, name)
+        allowed = access.ALLOWED_DESCRIPTOR_ACCESS
         self.assertEqual(allowed.count(_jpype._JMethod), 1)
         self.assertEqual(allowed.count(_jpype._JField), 1)
+
+    def testRegisterOtherJediLayouts(self):
+        # Other jedi versions keep the list elsewhere or not at all; these
+        # are simulated, so no particular jedi has to be installed.
+        from unittest import mock
+        import _jpype
+        import jpype._core
+        new, old = jpype._core._JEDI_ACCESS_MODULES
+
+        def module(**attrs):
+            m = types.ModuleType("fake_jedi_access")
+            m.__dict__.update(attrs)
+            return m
+
+        with self.subTest("jedi 0.12 to 0.15"):
+            fake = module(ALLOWED_DESCRIPTOR_ACCESS=(int,))
+            with mock.patch.dict(sys.modules, {new: None, old: fake}):
+                jpype._core._register_jedi()
+                jpype._core._register_jedi()
+            self.assertEqual(fake.ALLOWED_DESCRIPTOR_ACCESS,
+                             (int, _jpype._JMethod, _jpype._JField))
+        with self.subTest("list missing"):
+            fake = module()
+            with mock.patch.dict(sys.modules, {new: fake, old: None}):
+                jpype._core._register_jedi()
+            self.assertFalse(hasattr(fake, "ALLOWED_DESCRIPTOR_ACCESS"))
+        with self.subTest("no jedi"):
+            with mock.patch.dict(sys.modules, {new: None, old: None}):
+                jpype._core._register_jedi()   # must not raise
