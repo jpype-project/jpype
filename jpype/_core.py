@@ -68,28 +68,39 @@ class JPypeDeprecationWarning(FutureWarning):
         warnings.filterwarnings("ignore", category=jpype.JPypeDeprecationWarning)
     """
 
+_jedi_lock = threading.Lock()
+
+
 def _register_jedi():
-    # Activate jedi tab completion
-    try:
-        from jedi import __version__ as _jedi_version
+    # Activate jedi tab completion.  Adding our types to jedi's global tuple
+    # is a read-modify-write, so it runs under a lock and only adds what is
+    # missing; jedi's own caches are not thread-safe, so completions from
+    # several threads must still be serialized by the caller.
+    with _jedi_lock:
         try:
-            # Jedi < 0.18
-            import jedi.access as _jedi_access
-            if hasattr(_jedi_access, 'ALLOWED_DESCRIPTOR_ACCESS'):
-                _jedi_access.ALLOWED_DESCRIPTOR_ACCESS += (_jpype._JMethod, _jpype._JField)
-        except ModuleNotFoundError:
-            # Jedi >= 0.18 (The "Inference" era)
+            from jedi import __version__ as _jedi_version
             try:
-                import jedi.inference.compiled.access as _jedi_access
-                # Add to ALLOWED_GETITEM_TYPES if it exists
-                current = getattr(_jedi_access, 'ALLOWED_GETITEM_TYPES', ())
-                setattr(_jedi_access, 'ALLOWED_GETITEM_TYPES', current + (_jpype._JMethod, _jpype._JField))
-            except (ModuleNotFoundError, AttributeError):
-                # If Jedi moves things again, we just move on.
-                pass
-    except (ModuleNotFoundError, ImportError):
-        # No Jedi installed, or something went wrong during early lookup
-        pass
+                # Jedi < 0.18
+                import jedi.access as _jedi_access
+                name = 'ALLOWED_DESCRIPTOR_ACCESS'
+                if not hasattr(_jedi_access, name):
+                    return
+            except ModuleNotFoundError:
+                # Jedi >= 0.18 (The "Inference" era)
+                try:
+                    import jedi.inference.compiled.access as _jedi_access
+                except ModuleNotFoundError:
+                    # If Jedi moves things again, we just move on.
+                    return
+                name = 'ALLOWED_GETITEM_TYPES'
+            current = tuple(getattr(_jedi_access, name, ()))
+            missing = tuple(t for t in (_jpype._JMethod, _jpype._JField)
+                            if t not in current)
+            if missing:
+                setattr(_jedi_access, name, current + missing)
+        except (ModuleNotFoundError, ImportError):
+            # No Jedi installed, or something went wrong during early lookup
+            pass
 
 if 'jedi' in sys.modules:
     _register_jedi()

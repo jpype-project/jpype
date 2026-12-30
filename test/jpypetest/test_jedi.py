@@ -70,3 +70,52 @@ class JediTestCase(common.JPypeTestCase):
         script = jedi.Interpreter(src, [locals()])
         compl = [i.name for i in script.complete()]
         self.assertEqual(compl, ['CASE_INSENSITIVE_ORDER'])
+
+    @common.unittest.skipUnless(have_jedi, "jedi not available")
+    def testRegisterAddsTypesOnce(self):
+        # Registering again, e.g. from another thread, must not add the
+        # types a second time.
+        import _jpype
+        import jpype._core
+        try:
+            import jedi.inference.compiled.access as access
+            name = 'ALLOWED_GETITEM_TYPES'
+        except ModuleNotFoundError:
+            import jedi.access as access
+            name = 'ALLOWED_DESCRIPTOR_ACCESS'
+        if not hasattr(access, name):
+            raise common.unittest.SkipTest("jedi has no %s" % name)
+        jpype._core._register_jedi()
+        jpype._core._register_jedi()
+        allowed = getattr(access, name)
+        self.assertEqual(allowed.count(_jpype._JMethod), 1)
+        self.assertEqual(allowed.count(_jpype._JField), 1)
+
+    @common.unittest.skipUnless(have_jedi, "jedi not available")
+    def testRegisterFromThreads(self):
+        # Concurrent registrations must neither lose nor duplicate types.
+        import threading
+        import _jpype
+        import jpype._core
+        try:
+            import jedi.inference.compiled.access as access
+            name = 'ALLOWED_GETITEM_TYPES'
+        except ModuleNotFoundError:
+            import jedi.access as access
+            name = 'ALLOWED_DESCRIPTOR_ACCESS'
+        if not hasattr(access, name):
+            raise common.unittest.SkipTest("jedi has no %s" % name)
+        barrier = threading.Barrier(8)
+
+        def register():
+            barrier.wait()
+            jpype._core._register_jedi()
+
+        threads = [threading.Thread(target=register) for _ in range(8)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        allowed = getattr(access, name)
+        self.assertEqual(allowed.count(_jpype._JMethod), 1)
+        self.assertEqual(allowed.count(_jpype._JField), 1)
