@@ -87,6 +87,24 @@ static PyObject *PyJPObject_new(PyTypeObject *type, PyObject *pyargs, PyObject *
 	JP_PY_CATCH(nullptr);
 }
 
+// Bytes which are not UTF-8 equal no Java string.  A comparison asks, so it
+// answers where converting such an argument would raise.
+static bool isUndecodableBytes(PyObject *other, const JPMatch &match)
+{
+	if (!PyBytes_Check(other) || match.conversion != stringConversion)
+		return false;
+	PyObject *text = PyUnicode_FromEncodedObject(other, "UTF-8", "strict");
+	if (text != nullptr)
+	{
+		Py_DECREF(text);
+		return false;
+	}
+	if (!PyErr_ExceptionMatches(PyExc_UnicodeDecodeError))
+		JP_RAISE_PYTHON();  // GCOVR_EXCL_LINE
+	PyErr_Clear();
+	return true;
+}
+
 static PyObject *PyJPObject_compare(PyObject *self, PyObject *other, int op)
 {
 	JP_PY_TRY("PyJPObject_compare");
@@ -133,6 +151,8 @@ static PyObject *PyJPObject_compare(PyObject *self, PyObject *other, int op)
 		// logic in JPype so we will try to match it.
 		JPMatch match(&frame, other);
 		cls0->findJavaConversion(match);
+		if (isUndecodableBytes(other, match))
+			Py_RETURN_FALSE;
 		if (match.type < JPMatch::_implicit)
 			Py_RETURN_FALSE;
 		return PyBool_FromLong(frame.equals(obj0, match.convert().l));
@@ -191,7 +211,8 @@ static PyObject *PyJPComparable_compare(PyObject *self, PyObject *other, int op)
 			Py_INCREF(out);
 			return out;
 		}
-		if (match.type < JPMatch::Type::_implicit)
+		if (match.type < JPMatch::Type::_implicit
+				|| ((op == Py_EQ || op == Py_NE) && isUndecodableBytes(other, match)))
 		{
 			if (op == Py_EQ || op == Py_NE)
 				return  PyBool_FromLong(op == Py_NE);

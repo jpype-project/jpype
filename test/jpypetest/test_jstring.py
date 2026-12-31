@@ -42,6 +42,104 @@ class JStringTestCase(common.JPypeTestCase):
         b = jpype.JClass("java.lang.String")("def")
         self.assertNotEqual(a, b)
 
+    def _bytesToString(self, data):
+        """The Java string made from data by each way of handing it over."""
+        String = JClass("java.lang.String")
+        ArrayList = JClass("java.util.ArrayList")
+
+        def add():
+            items = ArrayList()
+            items.add(data)
+            return items.get(0)
+
+        source = jpype.JProxy("java.util.function.Supplier", dict={"get": lambda: data})
+        return {
+            "JString()": lambda: JString(data),
+            "JString@": lambda: JString @ data,
+            "JObject()": lambda: JObject(data, JString),
+            "String parameter": lambda: JClass("java.lang.Exception")(data).getMessage(),
+            "Object parameter": add,
+            "String[] element": lambda: JArray(JString)([data])[0],
+            "proxy return": lambda: JObject(source).get(),
+        }
+
+    def testBytesDecodedAsUTF8(self):
+        texts = ["", "abc", "h\xe9\u20ac", "\U0001f600"]
+        if not common.isAndroid():  # NewStringUTF ends there at the NUL
+            texts.append("a\0b")
+        for text in texts:
+            for way, convert in self._bytesToString(text.encode()).items():
+                self.assertEqual(str(convert()), text, (way, text))
+
+    def testBytesNotUTF8Raise(self):
+        # Invalid, truncated, surrogate and overlong sequences
+        for data in (b"a\xffbc", b"\xffabc", b"ab\x80cd", b"abc\xc3",
+                     b"\xed\xa0\x80", b"\xc0\xaf"):
+            for way, convert in self._bytesToString(data).items():
+                with self.assertRaises(UnicodeDecodeError, msg=(way, data)):
+                    convert()
+
+    def testBytesNotUTF8CompareUnequal(self):
+        for name in ("String", "Object", "CharSequence", "Comparable"):
+            s = JObject(JString("z"), JClass("java.lang." + name))
+            for data in (b"a\xff", b"\xed\xa0\x80", b"\xc0\xaf"):
+                msg = (name, data)
+                self.assertFalse(s == data, msg)
+                self.assertFalse(data == s, msg)
+                self.assertTrue(s != data, msg)
+                self.assertTrue(data != s, msg)
+                self.assertNotIn(data, [s], msg)
+                self.assertNotIn(s, [data], msg)
+                self.assertIsNone({s: 1}.get(data), msg)
+            if name != "Comparable":  # takes no bytes
+                self.assertTrue(s == b"z", name)
+                self.assertFalse(s != b"z", name)
+
+    def testBytesNotUTF8NotEqualToPrefix(self):
+        # Cut short at the bad byte these would be equal
+        for text, data in (("a", b"a\xff"), ("/", b"\xc0\xaf")):
+            s = JString(text)
+            self.assertFalse(s == data, data)
+            self.assertTrue(s != data, data)
+            self.assertNotIn(data, [s])
+
+    def testBytesNotUTF8InComparedListRaises(self):
+        # As for other values in a list which do not convert
+        array = JArray(JString)(["a"])
+        items = JObject(JClass("java.util.ArrayList")([JString("a")]),
+                        JClass("java.util.Collection"))
+        for obj in (array, items):
+            with self.assertRaises(UnicodeDecodeError):
+                obj == [b"a\xff"]
+        with self.assertRaises(OverflowError):
+            JArray(JInt)([1]) == [2**80]
+
+    def testBytesNotUTF8OrderingRaises(self):
+        with self.assertRaises(UnicodeDecodeError):
+            JString("a") < b"a\xff"
+
+    def testBytesNotUTF8AsArgumentToQueryRaises(self):
+        items = JClass("java.util.ArrayList")([JString("a")])
+        for query in (items.contains, items.__contains__, JString("a").__contains__):
+            with self.assertRaises(UnicodeDecodeError):
+                query(b"a\xff")
+
+    def testComparisonKeepsConversionError(self):
+        class Source(bytes):
+            pass
+
+        def fail(cls, obj):
+            raise UnicodeDecodeError("utf-8", bytes(obj), 0, 1, "from the conversion")
+
+        UUID = JClass("java.util.UUID")
+        jpype.JConversion("java.util.UUID", exact=Source)(fail)
+        with self.assertRaisesRegex(UnicodeDecodeError, "from the conversion"):
+            UUID(1, 2) == Source(b"\xff")
+
+    def testBytesClassNameNotUTF8Raise(self):
+        with self.assertRaises(UnicodeDecodeError):
+            JClass(b"java.lang.String\xff")
+
     def testNotEqPy(self):
         a = jpype.JString("abc")
         self.assertNotEqual(a, "def")

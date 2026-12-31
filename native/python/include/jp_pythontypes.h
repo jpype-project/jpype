@@ -256,6 +256,12 @@ public:
 	 */
 	static string asStringUTF8(PyObject* obj);
 
+	/** Get the UTF-8 of a str or bytes that is to become a Java string.
+	 *
+	 * Raises UnicodeDecodeError for bytes that are not valid UTF-8.
+	 */
+	static string asTextUTF8(PyObject* obj);
+
 	static JPPyObject fromCharUTF16(jchar c);
 	static bool checkCharUTF16(PyObject* obj);
 	static jchar asCharUTF16(PyObject* obj);
