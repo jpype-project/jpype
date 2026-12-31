@@ -255,6 +255,36 @@ static void attachCppCause(const JPStackTrace& trace)
 	}
 }
 
+/** Name a Java exception which has no Python form in the context of the error
+ * that is set, keeping the context that error already had.
+ */
+static void attachJavaContext(jthrowable th)
+{
+	JPPyErrFrame eframe;
+	eframe.normalize();
+	PyObject *error = eframe.m_ExceptionValue.get();
+	if (error == nullptr)
+		return; // GCOVR_EXCL_LINE
+	try
+	{
+		JPJavaFrame frame = JPJavaFrame::external(JPContext_global->getEnv());
+		string mesg = "Java exception: " + frame.describeThrowable(th);
+		JPPyObject args = JPPyTuple_Pack(JPPyString::fromStringUTF8(mesg).get());
+		JPPyObject java = JPPyObject::call(PyObject_Call(PyExc_Exception, args.get(), nullptr));
+		JPPyObject trace = PyTrace_FromJavaException(frame, th, nullptr);
+		if (trace.get() != nullptr)
+			PyException_SetTraceback(java.get(), trace.get());
+		PyException_SetContext(java.get(), PyException_GetContext(error));
+		PyException_SetContext(error, java.keep());
+		// "raise ... from None" must not hide it.
+		if (JPPyObject::accept(PyException_GetCause(error)).isNull())
+			PyObject_SetAttrString(error, "__suppress_context__", Py_False);
+	} catch (...) // GCOVR_EXCL_LINE
+	{
+		// The error is reported even if the Java exception cannot be named.
+	} // GCOVR_EXCL_LINE
+}
+
 void JPJavaError::toPython()
 {
 	JP_TRACE_IN("JPJavaError::toPython");
@@ -264,7 +294,16 @@ void JPJavaError::toPython()
 			return;
 		if (PyErr_Occurred())
 			return;
-		convertJavaToPython(getThrowable());
+		try
+		{
+			convertJavaToPython(getThrowable());
+		} catch (JPBaseError& ex)
+		{
+			// The Python form could not be built, for instance because a
+			// customizer of the exception's class raised.  Report that.
+			ex.toPython();
+			attachJavaContext(getThrowable());
+		}
 	} catch (...) // GCOVR_EXCL_LINE
 	{
 		// GCOVR_EXCL_START
