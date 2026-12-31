@@ -126,32 +126,58 @@ jobs:
 
   # Coverage runs on the oldest and the newest LTS JDK.  Code that only runs
   # on one of them (a branch for JDK 21+, a JNI path only older JDKs take)
-  # is otherwise reported as uncovered.  Codecov merges the two uploads.
+  # is otherwise reported as uncovered.  A third run uses the free-threaded
+  # build without the global interpreter lock: the branches that only a lost
+  # race between threads takes never run under the lock.  Codecov merges the
+  # uploads.
   coverage:
-    name: Coverage (JDK ${{ matrix.java }})
+    name: Coverage (JDK ${{ matrix.java }}${{ matrix.freethreaded && ', free-threaded' || '' }})
     needs: deps
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
         java: ["11", "25"]
+        include:
+          - {java: "17", python: "3.14", freethreaded: true}
     permissions:
       contents: read
       id-token: write  # Codecov upload (OIDC)
     # A hung test must not hold the run for the default 6 h.
     timeout-minutes: 60
+    # Like the free-threaded test leg, it reports but does not fail the run.
+    continue-on-error: ${{ matrix.freethreaded == true }}
     steps:
       - uses: actions/checkout@v6
       - uses: ./.github/actions/setup-python
+        with:
+          version: ${{ matrix.python || '3.12' }}
+          freethreaded: ${{ matrix.freethreaded && 'true' || 'false' }}
+      # See the test job.
+      - name: Keep the global interpreter lock off
+        if: ${{ matrix.freethreaded }}
+        run: echo "PYTHON_GIL=0" >> "$GITHUB_ENV"
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: ${{ matrix.java }}
       - uses: ./.github/actions/test-jars
+      # polars has no free-threaded wheel (see the test job).
       - name: Install requirements
-        run: uv pip install gcovr pytest-cov -r test-requirements.txt numpy
+        env:
+          FREETHREADED: ${{ matrix.freethreaded && 'true' || 'false' }}
+        run: |
+          if [ "$FREETHREADED" = "true" ]; then
+            grep -v -E '^polars' test-requirements.txt > "$RUNNER_TEMP/requirements.txt"
+          else
+            cp test-requirements.txt "$RUNNER_TEMP/requirements.txt"
+          fi
+          uv pip install gcovr pytest-cov -r "$RUNNER_TEMP/requirements.txt" numpy
       - name: Build
         run: pip install -e . --config-setting cmake.args="-DENABLE_COVERAGE=ON" -vv
+      - name: Check that the global interpreter lock stays off
+        if: ${{ matrix.freethreaded }}
+        run: python -c "import sys, jpype; assert not sys._is_gil_enabled(), 'global interpreter lock is enabled'"
       - name: Build java tests
         run: ant -f test
       - name: Test
@@ -191,7 +217,7 @@ jobs:
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v7
         with:
-          name: Test Results (coverage, JDK ${{ matrix.java }})
+          name: Test Results (coverage, JDK ${{ matrix.java }}${{ matrix.freethreaded && ', free-threaded' || '' }})
           path: test_coverage.xml
           if-no-files-found: ignore
 
