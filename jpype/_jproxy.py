@@ -168,13 +168,14 @@ def _convertInterfaces(intf):
         else:
             intflist.extend(item)
 
-    # Look up the classes if given as a string
-    actualIntf = set()
+    # Look up the classes if given as a string.  Duplicates are dropped but the
+    # order is kept, as it decides between default methods of the same name.
+    actualIntf = {}
     for item in intflist:
         if isinstance(item, str):
-            actualIntf.add(_jpype.JClass(item))
+            actualIntf[_jpype.JClass(item)] = None
         else:
-            actualIntf.add(item)
+            actualIntf[item] = None
 
     # Check that all are interfaces
     if not actualIntf:

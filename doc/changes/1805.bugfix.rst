@@ -1,0 +1,4 @@
+A proxy that implements an interface from the class path together with one of
+Java's platform modules, such as ``java.sql.Driver``, no longer fails by chance
+with ``IllegalArgumentException``.  The interfaces of a proxy now keep the order
+in which they were given.
