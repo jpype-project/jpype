@@ -1,0 +1,3 @@
+Fixed a ``byte[]`` argument silently arriving shortened when ``bytes`` or a
+``bytearray`` of more than 4 GiB was passed.  A ``bytes``, ``bytearray``, buffer
+or sequence argument too long for a Java array now raises ``ValueError``.
