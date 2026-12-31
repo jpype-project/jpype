@@ -87,6 +87,12 @@ public:
 	jobject getReceiver(JPJavaFrame& frame, JPMethodMatch& match);
 	JPValue invokeConstructor(JPJavaFrame &frame, JPMethodMatch& match, JPPyObjectVector& arg);
 
+	/** The class that declares this method. */
+	JPClass* getClass() const
+	{
+		return m_Class;
+	}
+
 	bool isAbstract() const
 	{
 		return JPModifier::isAbstract(m_Modifiers);

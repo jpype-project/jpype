@@ -1,0 +1,7 @@
+Fixed calls of an interface method that overloads a method of
+``java.lang.Object``, such as ``toString(int)``, ``equals(String)`` or
+``notify(Event)``, on an object that is seen as the interface (an anonymous
+class, a lambda or a cast). They raised ``TypeError``, or ran the method of
+``Object`` without an error. If an interface overloads ``equals`` for a
+primitive type, a call may now be ambiguous, as it already was on an object of
+a public class; cast the argument to choose.

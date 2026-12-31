@@ -480,6 +480,87 @@ class OverloadTestCase(common.JPypeTestCase):
         print("=== End Diagnostic ===\n")
 
 
+class ObjectOverloadsTestCase(common.JPypeTestCase):
+    """An interface that overloads a method of java.lang.Object has the
+    overload and Object's own method, as its implementations do."""
+
+    def setUp(self):
+        common.JPypeTestCase.setUp(self)
+        self.cls = JClass('jpype.overloads.ObjectOverloads')
+        self.Base = JClass('jpype.overloads.ObjectOverloads$Base')
+        self.Derived = JClass('jpype.overloads.ObjectOverloads$Derived')
+        self.Same = JClass('jpype.overloads.ObjectOverloads$Same')
+        self.impl = JClass('jpype.overloads.ObjectOverloads$Impl')()
+
+    def check(self, obj):
+        self.assertEqual(obj.toString(1), "Base.toString(int)")
+        self.assertEqual(obj.toString(), "impl")
+        self.assertEqual(str(obj), "impl")
+        self.assertEqual(obj.hashCode(1), 2)
+        self.assertEqual(obj.hashCode(), 7)
+        self.assertIs(obj.equals("s"), True)
+        self.assertIs(obj.equals(java.lang.Object()), False)
+        self.assertIs(obj.equals(obj), True)
+        self.assertEqual(obj.notify(java.lang.Object()), "Base.notify(Object)")
+        self.assertEqual(obj.wait("s"), "Base.wait(String)")
+        with self.assertRaises(java.lang.IllegalMonitorStateException):
+            obj.notify()
+
+    def testAnonymous(self):
+        obj = self.cls.base()
+        self.assertIs(type(obj), self.Base)
+        self.check(obj)
+        self.assertIs(obj.equals(None), True)
+
+    def testCast(self):
+        obj = JObject(self.impl, self.Base)
+        self.assertIs(type(obj), self.Base)
+        self.check(obj)
+
+    def testDerivedInterface(self):
+        obj = JObject(self.impl, self.Derived)
+        self.assertIs(type(obj), self.Derived)
+        self.check(obj)
+        self.assertIs(obj.equals(None), True)  # the String one, as in Java
+        self.assertEqual(obj.toString("s"), "Derived.toString(String)")
+
+    def testPublicClass(self):
+        self.check(self.impl)
+        self.assertEqual(self.impl.toString("s"), "Derived.toString(String)")
+
+    def testUnbound(self):
+        self.assertEqual(self.Base.toString(self.impl, 1), "Base.toString(int)")
+        self.assertIs(self.Base.equals(self.impl, "s"), True)
+        # Any object can still be passed to the methods of Object.
+        o = java.lang.Object()
+        for interface in (self.Base, self.Derived, self.Same):
+            self.assertIs(interface.equals(o, o), True)
+            self.assertEqual(interface.hashCode(o), o.hashCode())
+
+    def testVariableArity(self):
+        """The method of Object goes before one of variable arity."""
+        impl = JClass('jpype.overloads.ObjectOverloads$VariableImpl')()
+        interface = JClass('jpype.overloads.ObjectOverloads$Variable')
+        for obj in (impl, JObject(impl, interface)):
+            with self.subTest(cls=type(obj)):
+                self.assertEqual(obj.toString(), "impl")
+                self.assertEqual(obj.hashCode(), 7)
+                with self.assertRaises(java.lang.IllegalMonitorStateException):
+                    obj.wait()
+                self.assertEqual(obj.toString("s"), "Variable.toString(Object...)")
+                self.assertEqual(obj.hashCode(1, 2), -1)
+                self.assertEqual(obj.wait("s"), "Variable.wait(String...)")
+
+    def testDeclaredAgain(self):
+        """An interface that overloads nothing keeps Object's methods."""
+        obj = JObject(self.impl, self.Same)
+        self.assertEqual(obj.toString(), "impl")
+        self.assertIs(obj.equals("s"), False)
+        self.assertIs(obj.equals(obj), True)
+        for interface in (self.Same, java.util.List, java.util.Comparator):
+            self.assertEqual(str(interface.equals), "java.lang.Object.equals")
+
+
 class OverloadDispatchCacheTestCase(common.JPypeTestCase):
     """Regression tests for JPMethodDispatch::findOverload's single-slot
     overload cache.

@@ -29,9 +29,11 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.nio.Buffer;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Iterator;
 import java.util.LinkedList;
 import java.util.List;
+import java.util.Set;
 import java.util.TreeSet;
 import org.jpype.JPypeContext;
 import org.jpype.JPypeUtilities;
@@ -676,6 +678,8 @@ public class TypeManager
 
     // Get the list of all public, non-overrided methods we will process
     LinkedList<Method> methods = filterOverridden(cls, cls.getMethods());
+    if (cls.isInterface())
+      addObjectOverloads(methods);
 
     // Get the list of public declared methods
     LinkedList<Method> declaredMethods = filterOverridden(cls, cls.getDeclaredMethods());
@@ -697,6 +701,65 @@ public class TypeManager
     for (String name : resolve)
     {
       desc.methodDispatch[i++] = this.createMethodDispatch(desc, name, methods);
+    }
+  }
+
+  /**
+   * Add the public methods of java.lang.Object that an interface overloads.
+   *
+   * Every interface has them (JLS 9.2), but getMethods() leaves them out. A
+   * name for which the interface only declares Object's methods again gets
+   * nothing, as Object's own dispatch serves there.
+   */
+  private static void addObjectOverloads(List<Method> methods)
+  {
+    Set<String> overloaded = new HashSet<>();
+    for (Method method : methods)
+    {
+      if (findObjectMethod(method) == null)
+        overloaded.add(method.getName());
+    }
+    for (Method method : Object.class.getMethods())
+    {
+      if (overloaded.contains(method.getName()))
+        methods.add(method);
+    }
+  }
+
+  /**
+   * Leave out the methods that an interface declares again if Object's own
+   * are among the overloads. Both reach the same method, and Object's takes
+   * any object.
+   *
+   * @param overloads is the list after the wrappers were created.
+   * @param overloadPtrs is the wrappers, in the opposite order.
+   * @return the wrappers to use.
+   */
+  private static long[] withoutObjectRedeclarations(List<MethodResolution> overloads,
+          long[] overloadPtrs)
+  {
+    boolean hasObject = false;
+    for (MethodResolution ov : overloads)
+      hasObject |= ov.executable.getDeclaringClass() == Object.class;
+    if (!hasObject)
+      return overloadPtrs;
+    overloads.removeIf(ov -> ov.executable.getDeclaringClass() != Object.class
+            && findObjectMethod((Method) ov.executable) != null);
+    long[] out = new long[overloads.size()];
+    int n = out.length;
+    for (MethodResolution ov : overloads)
+      out[--n] = ov.ptr;
+    return out;
+  }
+
+  private static Method findObjectMethod(Method method)
+  {
+    try
+    {
+      return Object.class.getMethod(method.getName(), method.getParameterTypes());
+    } catch (NoSuchMethodException ex)
+    {
+      return null;
     }
   }
 
@@ -764,6 +827,8 @@ public class TypeManager
     // Convert overload list to a list of overloads pointers
     List<MethodResolution> overloads = MethodResolution.sortMethods(methods);
     long[] overloadPtrs = this.createMethods(desc, overloads);
+    if (desc.cls.isInterface())
+      overloadPtrs = withoutObjectRedeclarations(overloads, overloadPtrs);
 
     long methodContainer = typeFactory.defineMethodDispatch(context,
             desc.classPtr,
