@@ -666,6 +666,79 @@ print("VISIBLE OK", flush=True)
         _run(script, "VISIBLE OK", timeout=180)
 
 
+class MethodTypeCacheRaceTest(unittest.TestCase):
+
+    def testFirstResolutionIsComplete(self):
+        """Concurrent first resolutions of a method see its complete signature.
+
+        Parameter and return types are resolved lazily.  The return type used
+        to be published before the parameter types, so a racing thread could
+        take the method as resolved and match against no parameters.  Races
+        thousands of fresh overload sets; a hit is probabilistic.
+        """
+        script = r'''
+import threading
+import jpype
+
+jpype.startJVM()
+threads_count = 8
+barrier = threading.Barrier(threads_count, timeout=30)
+errors = []
+
+# Overload sets whose parameter types were never resolved in this interpreter.
+# _matches() resolves them on first use and needs no valid arguments.
+pkgs = {
+    "java.lang": ("StringBuilder", "StringBuffer", "Character", "Integer", "Long",
+                  "Short", "Byte", "Double", "Float", "Math", "StrictMath",
+                  "Thread", "ThreadGroup", "ClassLoader", "Runtime", "ProcessBuilder"),
+    "java.util": ("ArrayList", "LinkedList", "Vector", "HashMap", "TreeMap", "HashSet",
+                  "TreeSet", "ArrayDeque", "PriorityQueue", "Hashtable", "LinkedHashMap",
+                  "BitSet", "Calendar", "GregorianCalendar", "Date", "Random", "Scanner",
+                  "Locale", "UUID", "Optional", "Objects", "Arrays", "Collections",
+                  "StringJoiner", "Properties", "IdentityHashMap", "WeakHashMap",
+                  "Formatter", "StringTokenizer", "Base64", "Timer", "EnumSet"),
+    "java.io": ("File", "StringReader", "StringWriter", "PrintWriter", "PrintStream",
+                "BufferedReader", "ByteArrayOutputStream", "DataOutputStream"),
+    "java.math": ("BigInteger", "BigDecimal"),
+    "java.util.concurrent": ("ConcurrentHashMap", "ConcurrentLinkedQueue",
+                             "CopyOnWriteArrayList", "LinkedBlockingQueue",
+                             "ThreadPoolExecutor", "CompletableFuture", "Executors"),
+}
+methods = []
+for pkg, names in pkgs.items():
+    for n in names:
+        cls = jpype.JClass(pkg + "." + n)
+        for attr in sorted(vars(cls)):
+            m = vars(cls)[attr]
+            if type(m).__name__ == "_JMethod":
+                methods.append(m)
+args = ("x",)
+results = [[None] * threads_count for _ in methods]
+
+def work(t):
+    try:
+        for i, m in enumerate(methods):
+            barrier.wait()
+            results[i][t] = m._matches(*args)
+    except BaseException as ex:
+        errors.append(ex)
+        barrier.abort()
+
+threads = [threading.Thread(target=work, args=(t,)) for t in range(threads_count)]
+for t in threads:
+    t.start()
+for t in threads:
+    t.join(300)
+assert all(not t.is_alive() for t in threads), "hang"
+assert not errors, errors
+bad = [m.__qualname__ for m, r in zip(methods, results)
+       if any(v != m._matches(*args) for v in r)]
+assert not bad, (len(bad), bad[:10])
+print("TYPECACHE OK", len(methods), flush=True)
+'''
+        _run(script, "TYPECACHE OK", timeout=300)
+
+
 # One fresh interpreter per boxed type, so each first cast of None is raced on
 # its own and a failure names the type.
 @pytest.mark.parametrize("name", ["Boolean", "Byte", "Short", "Integer", "Long", "Character"])

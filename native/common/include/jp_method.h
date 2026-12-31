@@ -37,6 +37,17 @@ public:
 			JPClass *returnType,
 			JPClassList&& parameterTypes);
 
+	/** Check if the return and parameter types have been resolved.
+	 *
+	 * Type resolution is lazy and happens on the first call. Several
+	 * threads may reach a method at the same time, so the flag is
+	 * published with release/acquire ordering after the types are set.
+	 */
+	bool hasParameters() const
+	{
+		return m_ParametersReady.load(std::memory_order_acquire);
+	}
+
 	/** Check to see if this overload matches the argument list.
 	 *
 	 * @param frame is the scope to hold Java local variables.
@@ -123,6 +134,7 @@ private:
 	std::atomic<jmethodID>   m_MethodID{nullptr};
 	JPClass*                 m_ReturnType{};
 	JPClassList              m_ParameterTypes;
+	std::atomic<bool>        m_ParametersReady{false};
 	JPMethodList             m_MoreSpecificOverloads;
 	jint                     m_Modifiers{};
 } ;
