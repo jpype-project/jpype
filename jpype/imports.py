@@ -49,6 +49,7 @@ Example:
 from __future__ import annotations
 
 import sys
+from types import ModuleType
 from importlib.abc import Loader, MetaPathFinder
 from importlib.machinery import ModuleSpec as _ModuleSpec
 from typing import Optional, Protocol
@@ -167,7 +168,7 @@ class _JImportLoader(MetaPathFinder, Loader):
     """ (internal) Finder hook for importlib. """
 
     def find_spec(self, name: str, path, target=None):
-        base: Optional[str | _jpype._JPackage]
+        base: Optional[str | ModuleType]
         # If jvm is not started then we just check against the TLDs
         if not _jpype.isStarted():
             base = name.partition('.')[0]
@@ -251,7 +252,7 @@ class _JImportLoader(MetaPathFinder, Loader):
 sys.meta_path.append(_JImportLoader())
 
 # %% Domains
-_JDOMAINS : dict[str, Optional[str]] = {}
+_JDOMAINS: dict[str, str] = {}
 
 
 def registerDomain(mod: str, alias=None):

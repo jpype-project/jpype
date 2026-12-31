@@ -165,6 +165,68 @@ finally:
         self._check_shutdown(True)
 
 
+@unittest.skipIf(sys.platform == "win32", "POSIX signals")
+class ShutdownUserSignalTest(unittest.TestCase):
+    # After shutdownJVM() the process handles these signals as it did before
+    # startJVM(); the JVM's handlers would drop them.  Each child sets the
+    # handler and unblocks the signal itself first, as the parent may have
+    # it ignored, or blocked (a child started while a JVM runs inherits a
+    # blocked SIGQUIT).
+
+    def _signal(self, name, handler="signal.SIG_DFL"):
+        script = (
+            "import jpype, os, signal, time\n"
+            "signal.signal(signal.%s, %s)\n" % (name, handler) +
+            "signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.%s})\n" % name +
+            "jpype.startJVM(convertStrings=False)\n"
+            "jpype.shutdownJVM()\n"
+            "try:\n"
+            "    os.kill(os.getpid(), signal.%s)\n"
+            "    time.sleep(10)\n"
+            "    print('ignored', flush=True)\n"
+            "except KeyboardInterrupt:\n"
+            "    print('interrupted', flush=True)\n" % name)
+        return subprocess.run([sys.executable, "-c", script],
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                              timeout=120)
+
+    def testTerm(self):
+        import signal
+        result = self._signal("SIGTERM")
+        self.assertEqual(result.returncode, -signal.SIGTERM, result.stdout)
+
+    def testHangup(self):
+        import signal
+        result = self._signal("SIGHUP")
+        self.assertEqual(result.returncode, -signal.SIGHUP, result.stdout)
+
+    def testInterrupt(self):
+        # Python's own handler, which the JVM replaced, is back.
+        result = self._signal("SIGINT", "signal.default_int_handler")
+        self.assertIn(b"interrupted", result.stdout, result.stderr)
+
+    def testQuit(self):
+        # A handler rather than SIGQUIT's default action, which dumps core.
+        result = self._signal("SIGQUIT", "signal.default_int_handler")
+        self.assertIn(b"interrupted", result.stdout, result.stderr)
+
+    def testHandlerSetDuringJVMKept(self):
+        # A handler Python set while the JVM ran is not replaced.
+        script = (
+            "import jpype, os, signal, time\n"
+            "jpype.startJVM(convertStrings=False)\n"
+            "signal.signal(signal.SIGTERM, lambda *a: print('handled', flush=True))\n"
+            "jpype.shutdownJVM()\n"
+            "os.kill(os.getpid(), signal.SIGTERM)\n"
+            "time.sleep(0.5)\n"
+            "print('done', flush=True)\n")
+        result = subprocess.run([sys.executable, "-c", script],
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                timeout=120)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(b"handled", result.stdout)
+
+
 class ShutdownParkedDaemonProxyTest(unittest.TestCase):
     """A Python proxy invoked from a *daemon* thread can still be blocked
     inside its Python callback when shutdownJVM() runs: DestroyJavaVM()
@@ -452,3 +514,56 @@ class ShutdownTest(unittest.TestCase):
         with self.assertRaises(jpype.JVMNotRunning):
             hash(type(self).jobj)
 
+
+class ShutdownKeywordTest(unittest.TestCase):
+    """Objects can outlive shutdownJVM(), which frees the Java classes.
+    Rejecting keyword arguments must not read a freed class to build its
+    message."""
+
+    script = (
+        "import jpype\n"
+        "from jpype.types import *\n"
+        "jpype.startJVM(convertStrings=False)\n"
+        "String = jpype.JClass('java.lang.String')\n"
+        "text = String('x')\n"
+        "cases = {\n"
+        "  'static': (String.valueOf, (1,)),\n"
+        "  'bound': (text.length, ()),\n"
+        "  'unbound': (String.substring, (text, 1)),\n"
+        "  'constructor': (String, ('a',)),\n"
+        "  'object': (jpype.JClass('java.lang.Object'), ()),\n"
+        "  'exception': (jpype.JClass('java.lang.RuntimeException'), ('m',)),\n"
+        "  'int': (JInt, (1,)),\n"
+        "  'double': (JDouble, (1.0,)),\n"
+        "  'boxed': (jpype.JClass('java.lang.Integer'), (1,)),\n"
+        "  'char': (JChar, ('a',)),\n"
+        "  'boolean': (JBoolean, (True,)),\n"
+        "  'array': (JArray(JInt), ([1],)),\n"
+        "}\n"
+        "jpype.shutdownJVM()\n"
+        "for name, (factory, args) in cases.items():\n"
+        "    try:\n"
+        "        factory(*args, bogus=1)\n"
+        "        print(name, 'NoError', '')\n"
+        "    except Exception as ex:\n"
+        "        print(name, type(ex).__name__, ascii(str(ex)))\n"
+    )
+
+    def testKeywordsAfterShutdown(self):
+        result = subprocess.run([sys.executable, "-c", self.script],
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                timeout=120)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        lines = result.stdout.decode("ascii").splitlines()
+        self.assertEqual(len(lines), 12)
+        for line in lines:
+            name, kind, text = line.split(" ", 2)
+            with self.subTest(name=name):
+                # Methods must fail as they do without keywords.  The others
+                # may reject the keyword from the Python type's own name.
+                if name in ("static", "bound", "unbound"):
+                    self.assertEqual((kind, text), ("JVMNotRunning", "'Java Virtual Machine is not running'"), line)
+                else:
+                    self.assertIn(kind, ("JVMNotRunning", "TypeError"), line)
+                    if kind == "TypeError":
+                        self.assertRegex(text, r"^'[\w.\[\]]+\(\) takes no keyword arguments'$", line)

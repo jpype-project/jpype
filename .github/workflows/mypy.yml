@@ -15,6 +15,12 @@ jobs:
     - name: Install Dependencies
       run: |
         pip install mypy types-pyinstaller -r test-requirements.txt
+    # mypy only looks for a stub-only package (PEP 561) in site-packages, so
+    # install _jpype-stubs where the wheel puts it rather than building
+    # jpype itself.
+    - name: Install the _jpype stubs
+      run: |
+        cp -r _jpype-stubs "$(python -c 'import sysconfig; print(sysconfig.get_paths()["purelib"])')/"
     - name: mypy
       run: |
         mypy ./jpype/ ./test/jpypetest/

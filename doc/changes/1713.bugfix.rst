@@ -1,0 +1,2 @@
+``JBoolean(x)`` no longer leaks an object when ``x.__bool__`` raises, and the
+capsule holding a Java package's reference is now released with the package.

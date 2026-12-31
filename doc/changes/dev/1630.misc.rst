@@ -1,0 +1,1 @@
+New tests cover edge cases of the pickle input stream, rectangular array collection, buffer byte order and shutdown hook removal.

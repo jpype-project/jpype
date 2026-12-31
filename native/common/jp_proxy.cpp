@@ -31,6 +31,33 @@
 #include <unistd.h>
 #endif
 
+// NumPy before 2.3 gives numpy.bool_ an __index__, so the integer conversions
+// take it as implicit.  It is not an integer, so a proxy may not return it for
+// one without a stated conversion, whatever the NumPy version.
+static bool isNumPyBoolForInteger(JPClass* cls, PyObject* value)
+{
+	if (!PyJP_IsInstanceSingle(value, (PyTypeObject*) _numpy_bool_type))
+		return false;
+	JPContext *context = JPContext_global;
+	return cls == context->_byte || cls == context->_java_lang_Byte
+			|| cls == context->_short || cls == context->_java_lang_Short
+			|| cls == context->_int || cls == context->_java_lang_Integer
+			|| cls == context->_long || cls == context->_java_lang_Long;
+}
+
+// A proxy return value must convert implicitly to the declared Java return
+// type; an explicit conversion (a narrowing such as float to int) is refused,
+// the same as for a method argument.
+static void requireImplicitReturn(JPClass* cls, JPMatch& match)
+{
+	JPMatch::Type type = cls->findJavaConversion(match);
+	if (type == JPMatch::_explicit
+			|| (type > JPMatch::_explicit && isNumPyBoolForInteger(cls, match.object)))
+		JP_RAISE(PyExc_TypeError, "Return value requires an explicit conversion to the required type.");
+	if (type < JPMatch::_implicit)
+		JP_RAISE(PyExc_TypeError, "Return value is not compatible with required type.");
+}
+
 JPPyObject getArgs(jlongArray parameterTypePtrs,
 		jobjectArray args, PyObject* self, int addSelf)
 {
@@ -143,10 +170,17 @@ extern "C" JNIEXPORT jobject JNICALL Java_org_jpype_proxy_JPypeProxy_hostInvoke(
 		jobjectArray args,
 		jobject missing)
 {
-	JPJavaFrame frame = JPJavaFrame::external(env);
+	JPJavaFrame frame = JPJavaFrame::entry(env);
 
 	// We need the resources to be held for the full duration of the proxy.
 	JPPyCallAcquire callback;
+
+	// The shutdown hook may have run while this thread waited for the GIL.
+	// It releases the Python objects that Java holds, the proxy for this
+	// call among them, so nothing passed in may be used.
+	if (!JPContext_global->isRunning())
+		abandonThreadAfterShutdown(nullptr); // GCOVR_EXCL_LINE
+
 	try
 	{
 		JP_TRACE_IN("JPype_InvocationHandler_hostInvoke");
@@ -157,6 +191,7 @@ extern "C" JNIEXPORT jobject JNICALL Java_org_jpype_proxy_JPypeProxy_hostInvoke(
 			// Sanity check, should never be hit
 			if (hostObj == 0)
 			{
+				JP_JNI_PARK();
 				env->functions->ThrowNew(env, JPContext_global->m_RuntimeException.get(),
 						"host reference is null");
 				return nullptr;
@@ -173,7 +208,11 @@ extern "C" JNIEXPORT jobject JNICALL Java_org_jpype_proxy_JPypeProxy_hostInvoke(
 
 			// If method can't be called, throw an exception
 			if (callable.isNull() || callable.get() == Py_None)
-                return missing;
+			{
+				// getCallable may have run Python code that gave up the GIL.
+				JP_JNI_PARK();
+				return missing;
+			}
 
 			// Find the return type
 			auto* returnClass = (JPClass*) returnTypePtr;
@@ -184,7 +223,15 @@ extern "C" JNIEXPORT jobject JNICALL Java_org_jpype_proxy_JPypeProxy_hostInvoke(
 			JPPyObject pyargs = getArgs(parameterTypePtrs, args, proxy->m_Instance->m_Target, addSelf);
 
 			JP_TRACE("Call Python");
-			PyObject* rawReturn = PyObject_Call(callable.get(), pyargs.get(), nullptr);
+			PyObject* rawReturn = nullptr;
+			try
+			{
+				rawReturn = PyObject_Call(callable.get(), pyargs.get(), nullptr);
+			}
+			// The interpreter began to finalize while the Python code was
+			// waiting without the GIL.  Nothing in this frame may be
+			// destroyed and the Java frames beneath it may not be reached.
+			JP_PY_CATCH_THREAD_EXIT
 
 			// The JVM may have been destroyed while we were blocked in the
 			// call above (see abandonThreadAfterShutdown()).
@@ -210,11 +257,14 @@ extern "C" JNIEXPORT jobject JNICALL Java_org_jpype_proxy_JPypeProxy_hostInvoke(
 
 			// We must box here.
 			JPMatch returnMatch(&frame, returnValue.get());
+			// The return value is held to the same standard as a method
+			// argument: an implicit conversion is accepted, but an explicit
+			// one (such as narrowing 1.5 to an int) is not, as that would
+			// silently change the value.
 			if (returnClass->isPrimitive())
 			{
 				JP_TRACE("Box return");
-				if (returnClass->findJavaConversion(returnMatch) == JPMatch::_none)
-					JP_RAISE(PyExc_TypeError, "Return value is not compatible with required type.");
+				requireImplicitReturn(returnClass, returnMatch);
 				jvalue res = returnMatch.convert();
 				auto *boxed =  dynamic_cast<JPBoxedType *>( (dynamic_cast<JPPrimitiveType*>( returnClass))->getBoxedClass(frame));
 				jvalue res2;
@@ -222,11 +272,8 @@ extern "C" JNIEXPORT jobject JNICALL Java_org_jpype_proxy_JPypeProxy_hostInvoke(
 				return frame.keep(res2.l);
 			}
 
-			if (returnClass->findJavaConversion(returnMatch) == JPMatch::_none)
-			{
-				JP_TRACE("Cannot convert");
-				JP_RAISE(PyExc_TypeError, "Return value is not compatible with required type.");
-			}
+			JP_TRACE("Check return conversion");
+			requireImplicitReturn(returnClass, returnMatch);
 
 			JP_TRACE("Convert return to", returnClass->getCanonicalName());
 			jvalue res = returnMatch.convert();
@@ -234,10 +281,16 @@ extern "C" JNIEXPORT jobject JNICALL Java_org_jpype_proxy_JPypeProxy_hostInvoke(
 		} catch (JPBaseError& ex)
 		{
 			JP_TRACE("JPBaseError raised");
+			// The shutdown hook stopped JPype while this call was in
+			// progress.  The error cannot be converted for Java any more,
+			// and the Java caller may not be resumed.
+			if (!JPContext_global->isRunning())
+				abandonThreadAfterShutdown(nullptr); // GCOVR_EXCL_LINE
 			ex.toJava();
 		} catch (...)  // GCOVR_EXCL_LINE
 		{
 			JP_TRACE("Other Exception raised");
+			JP_JNI_PARK();
 			env->functions->ThrowNew(env, JPContext_global->m_RuntimeException.get(),
 					"unknown error occurred");
 		}
@@ -395,9 +448,23 @@ JPProxyDirect::JPProxyDirect(PyJPProxy* inst, JPClassList& intf)
 JPProxyDirect::~JPProxyDirect()
 = default;
 
+/** Look up an attribute by a Java method name.  The name may hold an
+ * unpaired surrogate, which PyObject_GetAttrString (strict UTF-8) cannot
+ * spell, so the name is decoded with surrogatepass first.
+ */
+static PyObject *getAttrByName(PyObject *obj, const string& name)
+{
+	PyObject *key = PyUnicode_DecodeUTF8(name.c_str(), (Py_ssize_t) name.size(), "surrogatepass");
+	if (key == nullptr)
+		return nullptr;
+	PyObject *out = PyObject_GetAttr(obj, key);
+	Py_DECREF(key);
+	return out;
+}
+
 JPPyObject JPProxyDirect::getCallable(const string& cname, int& addSelf)
 {
-	return JPPyObject::accept(PyObject_GetAttrString((PyObject*) m_Instance, cname.c_str()));
+	return JPPyObject::accept(getAttrByName((PyObject*) m_Instance, cname));
 }
 
 JPProxyIndirect::JPProxyIndirect(PyJPProxy* inst, JPClassList& intf)
@@ -410,13 +477,13 @@ JPProxyIndirect::~JPProxyIndirect()
 
 JPPyObject JPProxyIndirect::getCallable(const string& cname, int& addSelf)
 {
-	JPPyObject out = JPPyObject::accept(PyObject_GetAttrString(m_Instance->m_Dispatch, cname.c_str()));
+	JPPyObject out = JPPyObject::accept(getAttrByName(m_Instance->m_Dispatch, cname));
 	if (!out.isNull())
 	{
 		addSelf = (m_Instance->m_Dispatch != m_Instance->m_Target) && (m_Instance->m_Target != Py_None);
 		return out;
 	}
-	return JPPyObject::accept(PyObject_GetAttrString((PyObject*) m_Instance, cname.c_str()));
+	return JPPyObject::accept(getAttrByName((PyObject*) m_Instance, cname));
 }
 
 JPProxyFunctional::JPProxyFunctional(PyJPProxy* inst, JPClassList& intf)
@@ -432,5 +499,5 @@ JPPyObject JPProxyFunctional::getCallable(const string& cname, int& addSelf)
 {
 	if (cname == m_Functional->getMethod())
 		return JPPyObject::accept(PyObject_GetAttrString(m_Instance->m_Dispatch, "__call__"));
-	return JPPyObject::accept(PyObject_GetAttrString((PyObject*) m_Instance, cname.c_str()));
+	return JPPyObject::accept(getAttrByName((PyObject*) m_Instance, cname));
 }

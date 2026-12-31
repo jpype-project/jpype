@@ -94,8 +94,9 @@ Behavior differences
 Some changes in JPype behavior occur simply because the DVM operates
 differently.  These changes include
 
-- java.lang.Class.forName will not load classes from classes.dex.  Attempting
-  to access classes with forName will get ClassNotFoundException.  Applying
-  forName to base classes that use the system classloader function as expected.
+- ``java.lang.Class.forName(String)`` called from Python loads with the class
+  loader that loaded JPype, which on Android is the application's own loader,
+  so it finds classes in the APK as it would on a desktop JVM.  Code that asks
+  for ``ClassLoader.getSystemClassLoader()`` gets a loader that cannot see them.
 
 

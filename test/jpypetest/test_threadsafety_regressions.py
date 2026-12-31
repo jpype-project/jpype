@@ -172,20 +172,117 @@ print("TRAVERSE OK", flush=True)
         _run(script, "TRAVERSE OK", timeout=60)
 
 
+class ClassDocSlotTest(unittest.TestCase):
+
+    def testSetDoc(self):
+        """``__doc__`` of a class can be set, replaced and deleted."""
+        script = r'''
+import gc
+import weakref
+import jpype
+
+class Doc(str):
+    pass
+
+jpype.startJVM()
+cls = jpype.JClass("java.util.ArrayList")
+doc = Doc("first")
+ref = weakref.ref(doc)
+cls.__doc__ = doc
+assert cls.__doc__ is doc
+del doc
+gc.collect()
+assert ref() is not None, "the class does not keep its __doc__"
+cls.__doc__ = "second"
+gc.collect()
+assert cls.__doc__ == "second", cls.__doc__
+assert ref() is None, "the replaced __doc__ was not released"
+del cls.__doc__
+assert isinstance(cls.__doc__, str) and cls.__doc__ != "second", cls.__doc__
+print("SETDOC OK", flush=True)
+'''
+        _run(script, "SETDOC OK")
+
+    def testDocSetWhileClassIsCreated(self):
+        """A ``__doc__`` set by ``__init_subclass__`` is kept.
+
+        It runs inside type.__new__, before the type's own init.
+        """
+        script = r'''
+import jpype
+
+@jpype.JImplementationFor("java.util.zip.Adler32", base=True)
+class Base:
+    def __init_subclass__(cls, **kwargs):
+        cls.__doc__ = "from __init_subclass__"
+
+jpype.startJVM()
+cls = jpype.JClass("java.util.zip.Adler32")
+assert cls.__doc__ == "from __init_subclass__", cls.__doc__
+print("EARLY DOC OK", flush=True)
+'''
+        _run(script, "EARLY DOC OK")
+
+    def testFailedBuildIsNotCached(self):
+        """An error while building ``__doc__`` is raised, and not cached."""
+        script = r'''
+import _jpype
+import jpype
+
+fail = True
+
+def wrap(original):
+    def build(*args):
+        if fail:
+            raise RuntimeError("build failed")
+        return original(*args)
+    return build
+
+_jpype._jclassDoc = wrap(_jpype._jclassDoc)
+_jpype.getMethodDoc = wrap(_jpype.getMethodDoc)
+jpype.startJVM()
+cls = jpype.JClass("java.util.ArrayList")
+for obj in (cls, cls.add):
+    fail = True
+    try:
+        obj.__doc__
+    except RuntimeError as ex:
+        assert str(ex) == "build failed", ex
+    else:
+        raise AssertionError("no error from %r" % obj)
+    fail = False
+    assert isinstance(obj.__doc__, str), obj
+print("FAILED BUILD OK", flush=True)
+'''
+        _run(script, "FAILED BUILD OK")
+
+
 class LazySlotFirstAccessTest(unittest.TestCase):
 
     def testFirstAccessPublishesOneObject(self):
-        """Concurrent first reads of a method's lazy slots return one object.
+        """Concurrent first reads of a lazy slot return one object.
 
-        ``__doc__``, ``__annotations__`` and ``__code__`` are built on first
-        access.  Every thread racing to build one must get the same object,
-        and so must later reads; the unsynchronized slots used to hand each
-        racer its own result and keep whichever was stored last.
+        ``__doc__``, ``__annotations__`` and ``__code__`` of a method and
+        ``__doc__`` of a class are built on first access.  Every thread racing
+        to build one must get the same object, and so must later reads; the
+        unsynchronized slots used to hand each racer its own result and keep
+        whichever was stored last.
         """
         script = r'''
 import threading
+import _jpype
 import jpype
 
+original_code = _jpype.getMethodCode
+
+def code(method):
+    # The code object of a nested function is shared by all its instances.
+    # Give each build its own, so that two builds can be told apart.
+    func = original_code(method)
+    func.__code__ = func.__code__.replace()
+    return func
+
+_jpype.getMethodCode = code
 jpype.startJVM()
 threads_count = 8
 barrier = threading.Barrier(threads_count, timeout=30)
@@ -200,9 +297,22 @@ classes = [jpype.JClass(c) for c in ("java.util.ArrayList", "java.util.LinkedLis
                                     "java.util.Vector")]
 methods = [getattr(c, n) for c in classes for n in names if hasattr(c, n)]
 results = [[None] * threads_count for _ in methods]
+class_docs = [[None] * threads_count for _ in classes]
+
+# Build the metadata of another class first, so that the threads race on the
+# slots and not on the first use of the reflection methods.
+HashMap = jpype.JClass("java.util.HashMap")
+HashMap.__doc__
+for m in (HashMap.put, HashMap.remove):
+    m.__doc__, m.__annotations__, m.__code__
 
 def work(t):
     try:
+        # The classes go first: building the __doc__ of a method reads the
+        # __doc__ of its class.
+        for i, c in enumerate(classes):
+            barrier.wait()
+            class_docs[i][t] = c.__doc__
         for i, m in enumerate(methods):
             barrier.wait()
             results[i][t] = (m.__doc__, m.__annotations__, m.__code__)
@@ -217,6 +327,10 @@ for t in threads:
     t.join(120)
 assert all(not t.is_alive() for t in threads), "hang"
 assert not errors, errors
+for c, values in zip(classes, class_docs):
+    assert isinstance(values[0], str), values[0]
+    if any(v is not values[0] for v in values) or c.__doc__ is not values[0]:
+        mismatch.append((c.__name__, "__doc__"))
 for m, per_thread in zip(methods, results):
     for k, key in enumerate(("__doc__", "__annotations__", "__code__")):
         values = [r[k] for r in per_thread]
@@ -230,77 +344,193 @@ print("SLOTS OK", len(methods), flush=True)
         _run(script, "SLOTS OK", timeout=300)
 
 
-class MethodTypeCacheRaceTest(unittest.TestCase):
+class ClasspathStartupRaceTest(unittest.TestCase):
 
-    def testFirstResolutionIsComplete(self):
-        """Concurrent first resolutions of a method see its complete signature.
+    def testAddClassPathDuringStartIsNotLost(self):
+        """addClassPath() racing startJVM() must still reach the class loader.
 
-        Parameter and return types are resolved lazily.  The return type used
-        to be published before the parameter types, so a racing thread could
-        take the method as resolved and match against no parameters.  Races
-        thousands of fresh overload sets; a hit is probabilistic.
+        startJVM snapshots the classpath long before the JVM runs.  A path
+        added in between used to be recorded only in the Python list (the
+        JVM was "not started yet") and never loaded.
         """
         script = r'''
+import sys
 import threading
+import time
+import _jpype
 import jpype
 
+added = threading.Event()
+original = _jpype.startup
+
+def add():
+    jpype.addClassPath(sys.argv[1])
+    added.set()
+
+adder = threading.Thread(target=add, daemon=True)
+
+def slow_startup(*args, **kwargs):
+    # The classpath has been snapshotted; the JVM is not running yet.  Race
+    # an addClassPath() into exactly this window.  Without the fix it
+    # completes here (and is lost); with the fix it waits for startJVM.
+    adder.start()
+    time.sleep(0.2)
+    return original(*args, **kwargs)
+
+_jpype.startup = slow_startup
+# Start on the main thread: a JVM started from a worker thread hangs at exit.
 jpype.startJVM()
-threads_count = 8
-barrier = threading.Barrier(threads_count, timeout=30)
-errors = []
-
-# Overload sets whose parameter types were never resolved in this interpreter.
-# _matches() resolves them on first use and needs no valid arguments.
-pkgs = {
-    "java.lang": ("StringBuilder", "StringBuffer", "Character", "Integer", "Long",
-                  "Short", "Byte", "Double", "Float", "Math", "StrictMath",
-                  "Thread", "ThreadGroup", "ClassLoader", "Runtime", "ProcessBuilder"),
-    "java.util": ("ArrayList", "LinkedList", "Vector", "HashMap", "TreeMap", "HashSet",
-                  "TreeSet", "ArrayDeque", "PriorityQueue", "Hashtable", "LinkedHashMap",
-                  "BitSet", "Calendar", "GregorianCalendar", "Date", "Random", "Scanner",
-                  "Locale", "UUID", "Optional", "Objects", "Arrays", "Collections",
-                  "StringJoiner", "Properties", "IdentityHashMap", "WeakHashMap",
-                  "Formatter", "StringTokenizer", "Base64", "Timer", "EnumSet"),
-    "java.io": ("File", "StringReader", "StringWriter", "PrintWriter", "PrintStream",
-                "BufferedReader", "ByteArrayOutputStream", "DataOutputStream"),
-    "java.math": ("BigInteger", "BigDecimal"),
-    "java.util.concurrent": ("ConcurrentHashMap", "ConcurrentLinkedQueue",
-                             "CopyOnWriteArrayList", "LinkedBlockingQueue",
-                             "ThreadPoolExecutor", "CompletableFuture", "Executors"),
-}
-methods = []
-for pkg, names in pkgs.items():
-    for n in names:
-        cls = jpype.JClass(pkg + "." + n)
-        for attr in sorted(vars(cls)):
-            m = vars(cls)[attr]
-            if type(m).__name__ == "_JMethod":
-                methods.append(m)
-args = ("x",)
-results = [[None] * threads_count for _ in methods]
-
-def work(t):
-    try:
-        for i, m in enumerate(methods):
-            barrier.wait()
-            results[i][t] = m._matches(*args)
-    except BaseException as ex:
-        errors.append(ex)
-        barrier.abort()
-
-threads = [threading.Thread(target=work, args=(t,)) for t in range(threads_count)]
-for t in threads:
-    t.start()
-for t in threads:
-    t.join(300)
-assert all(not t.is_alive() for t in threads), "hang"
-assert not errors, errors
-bad = [m.__qualname__ for m, r in zip(methods, results)
-       if any(v != m._matches(*args) for v in r)]
-assert not bad, (len(bad), bad[:10])
-print("TYPECACHE OK", len(methods), flush=True)
+adder.join(30)
+assert not adder.is_alive(), "addClassPath deadlock"
+assert added.is_set()
+jpype.JClass("jpype.classhints.ClassHintsTest")  # ClassNotFound without the fix
+print("CLASSPATH OK", flush=True)
 '''
-        _run(script, "TYPECACHE OK", timeout=300)
+        _run(script, "CLASSPATH OK")
+
+
+class ClasspathCustomizerDeadlockTest(unittest.TestCase):
+
+    def testAddClassPathFromCustomizerWhileAnotherThreadAdds(self):
+        """addClassPath() must not call Java while holding the classpath lock.
+
+        Loading a path into the running JVM creates class wrappers, which
+        takes the type factory monitor.  A customizer runs with that monitor
+        held; if it calls addClassPath() while another thread holds the
+        classpath lock and waits for the monitor, neither can proceed.
+        """
+        script = r'''
+import sys
+import tempfile
+import threading
+import time
+import jpype
+
+in_customizer = threading.Event()
+first, second = tempfile.mkdtemp(), tempfile.mkdtemp()
+
+@jpype.JImplementationFor("jpype.classhints.Custom")
+class _Customizer:
+    def __jclass_init__(cls):
+        # Runs with the type factory monitor held.
+        in_customizer.set()
+        time.sleep(0.5)               # let the other thread enter addClassPath
+        jpype.addClassPath(second)
+
+jpype.startJVM(classpath=[sys.argv[1]])
+creator = threading.Thread(target=lambda: jpype.JClass("jpype.classhints.Custom"), daemon=True)
+creator.start()
+assert in_customizer.wait(10), "customizer did not run"
+adder = threading.Thread(target=lambda: jpype.addClassPath(first), daemon=True)
+adder.start()
+creator.join(15)
+adder.join(15)
+assert not creator.is_alive() and not adder.is_alive(), "classpath deadlock"
+paths = jpype.getClassPath(env=False)
+assert first in paths and second in paths, paths
+print("CLASSPATH OK", flush=True)
+'''
+        _run(script, "CLASSPATH OK", timeout=60)
+
+
+# A Java thread that calls shutdownJVM() or startJVM() while the main thread
+# shuts the JVM down must get its error at once.  DestroyJavaVM waits for
+# that non-daemon thread, so if it blocked on the lifecycle lock the shutdown
+# would never return.  "atexit" leaves the shutdown to the exit handler.
+@pytest.mark.parametrize("call", ["shutdownJVM", "startJVM"])
+@pytest.mark.parametrize("shutdown", ["explicit", "atexit"])
+def test_lifecycle_call_from_java_thread_during_shutdown(call, shutdown):
+    script = r'''
+import sys, time
+import jpype
+from jpype import JImplements, JOverride
+
+jpype.startJVM()
+
+@JImplements("java.lang.Runnable")
+class Late:
+    @JOverride
+    def run(self):
+        time.sleep(1)    # let the main thread enter the shutdown
+        try:
+            jpype.@CALL@()
+        except Exception as ex:
+            print("REFUSED", type(ex).__name__, flush=True)
+
+jpype.JClass("java.lang.Thread")(Late()).start()
+print("EXITING", flush=True)
+if "@SHUTDOWN@" == "explicit":
+    jpype.shutdownJVM()
+'''
+    script = script.replace("@CALL@", call).replace("@SHUTDOWN@", shutdown)
+    _run(script, "EXITING", timeout=30)
+
+
+# An initializer that starts a thread reading or extending the classpath and
+# waits for it must not block that thread on the start's classpath lock.
+@pytest.mark.parametrize("call", ["getClassPath", "addClassPath"])
+def test_initializer_thread_uses_classpath(call):
+    script = r'''
+import sys, threading
+import jpype
+
+done = []
+
+@jpype.onJVMStart
+def init():
+    def work():
+        if "@CALL@" == "addClassPath":
+            jpype.addClassPath(sys.argv[1])
+        else:
+            jpype.getClassPath()
+        done.append(True)
+    t = threading.Thread(target=work)
+    t.start()
+    t.join(20)
+    assert not t.is_alive(), "initializer thread blocked on the classpath"
+
+jpype.startJVM()
+assert done
+print("INIT OK", flush=True)
+'''
+    _run(script.replace("@CALL@", call), "INIT OK", timeout=60)
+
+
+@pytest.mark.skipif(not hasattr(os, "fork"), reason="needs os.fork")
+def test_fork_while_lock_held():
+    """A child forked while another thread holds a lifecycle lock can use it.
+
+    The holder does not exist in the child, so a copied lock would never be
+    released there.
+    """
+    script = r'''
+import os, signal, threading, warnings
+import jpype, jpype._core, jpype._classpath
+
+warnings.simplefilter("ignore", DeprecationWarning)   # fork with threads
+held, release = threading.Event(), threading.Event()
+
+def hold():
+    with jpype._core._jvm_lock, jpype._classpath._classpath_lock:
+        held.set()
+        release.wait()
+
+t = threading.Thread(target=hold)
+t.start()
+held.wait()
+pid = os.fork()
+if pid == 0:
+    signal.alarm(10)       # a hang kills the child instead of the test
+    jpype.getClassPath()
+    assert jpype._core._jvm_lock.acquire(blocking=False)
+    os._exit(0)
+release.set()
+t.join()
+_, status = os.waitpid(pid, 0)
+assert os.WIFEXITED(status) and os.WEXITSTATUS(status) == 0, status
+print("FORK OK", flush=True)
+'''
+    _run(script, "FORK OK", timeout=60)
 
 
 class ConversionRegistrationRaceTest(unittest.TestCase):
@@ -550,6 +780,79 @@ print("VISIBLE OK", flush=True)
         _run(script, "VISIBLE OK", timeout=180)
 
 
+class MethodTypeCacheRaceTest(unittest.TestCase):
+
+    def testFirstResolutionIsComplete(self):
+        """Concurrent first resolutions of a method see its complete signature.
+
+        Parameter and return types are resolved lazily.  The return type used
+        to be published before the parameter types, so a racing thread could
+        take the method as resolved and match against no parameters.  Races
+        thousands of fresh overload sets; a hit is probabilistic.
+        """
+        script = r'''
+import threading
+import jpype
+
+jpype.startJVM()
+threads_count = 8
+barrier = threading.Barrier(threads_count, timeout=30)
+errors = []
+
+# Overload sets whose parameter types were never resolved in this interpreter.
+# _matches() resolves them on first use and needs no valid arguments.
+pkgs = {
+    "java.lang": ("StringBuilder", "StringBuffer", "Character", "Integer", "Long",
+                  "Short", "Byte", "Double", "Float", "Math", "StrictMath",
+                  "Thread", "ThreadGroup", "ClassLoader", "Runtime", "ProcessBuilder"),
+    "java.util": ("ArrayList", "LinkedList", "Vector", "HashMap", "TreeMap", "HashSet",
+                  "TreeSet", "ArrayDeque", "PriorityQueue", "Hashtable", "LinkedHashMap",
+                  "BitSet", "Calendar", "GregorianCalendar", "Date", "Random", "Scanner",
+                  "Locale", "UUID", "Optional", "Objects", "Arrays", "Collections",
+                  "StringJoiner", "Properties", "IdentityHashMap", "WeakHashMap",
+                  "Formatter", "StringTokenizer", "Base64", "Timer", "EnumSet"),
+    "java.io": ("File", "StringReader", "StringWriter", "PrintWriter", "PrintStream",
+                "BufferedReader", "ByteArrayOutputStream", "DataOutputStream"),
+    "java.math": ("BigInteger", "BigDecimal"),
+    "java.util.concurrent": ("ConcurrentHashMap", "ConcurrentLinkedQueue",
+                             "CopyOnWriteArrayList", "LinkedBlockingQueue",
+                             "ThreadPoolExecutor", "CompletableFuture", "Executors"),
+}
+methods = []
+for pkg, names in pkgs.items():
+    for n in names:
+        cls = jpype.JClass(pkg + "." + n)
+        for attr in sorted(vars(cls)):
+            m = vars(cls)[attr]
+            if type(m).__name__ == "_JMethod":
+                methods.append(m)
+args = ("x",)
+results = [[None] * threads_count for _ in methods]
+
+def work(t):
+    try:
+        for i, m in enumerate(methods):
+            barrier.wait()
+            results[i][t] = m._matches(*args)
+    except BaseException as ex:
+        errors.append(ex)
+        barrier.abort()
+
+threads = [threading.Thread(target=work, args=(t,)) for t in range(threads_count)]
+for t in threads:
+    t.start()
+for t in threads:
+    t.join(300)
+assert all(not t.is_alive() for t in threads), "hang"
+assert not errors, errors
+bad = [m.__qualname__ for m, r in zip(methods, results)
+       if any(v != m._matches(*args) for v in r)]
+assert not bad, (len(bad), bad[:10])
+print("TYPECACHE OK", len(methods), flush=True)
+'''
+        _run(script, "TYPECACHE OK", timeout=300)
+
+
 # One fresh interpreter per boxed type, so each first cast of None is raced on
 # its own and a failure names the type.
 @pytest.mark.parametrize("name", ["Boolean", "Byte", "Short", "Integer", "Long", "Character"])
@@ -593,192 +896,3 @@ assert all(v == None for v in results), "a null value is not null"   # noqa: E71
 print("BOXED OK", flush=True)
 '''
     _run(script.replace("@NAME@", name), "BOXED OK", timeout=120)
-
-
-class ClasspathStartupRaceTest(unittest.TestCase):
-
-    def testAddClassPathDuringStartIsNotLost(self):
-        """addClassPath() racing startJVM() must still reach the class loader.
-
-        startJVM snapshots the classpath long before the JVM runs.  A path
-        added in between used to be recorded only in the Python list (the
-        JVM was "not started yet") and never loaded.
-        """
-        script = r'''
-import sys
-import threading
-import time
-import _jpype
-import jpype
-
-added = threading.Event()
-original = _jpype.startup
-
-def add():
-    jpype.addClassPath(sys.argv[1])
-    added.set()
-
-adder = threading.Thread(target=add, daemon=True)
-
-def slow_startup(*args, **kwargs):
-    # The classpath has been snapshotted; the JVM is not running yet.  Race
-    # an addClassPath() into exactly this window.  Without the fix it
-    # completes here (and is lost); with the fix it waits for startJVM.
-    adder.start()
-    time.sleep(0.2)
-    return original(*args, **kwargs)
-
-_jpype.startup = slow_startup
-# Start on the main thread: a JVM started from a worker thread hangs at exit.
-jpype.startJVM()
-adder.join(30)
-assert not adder.is_alive(), "addClassPath deadlock"
-assert added.is_set()
-jpype.JClass("jpype.classhints.ClassHintsTest")  # ClassNotFound without the fix
-print("CLASSPATH OK", flush=True)
-'''
-        _run(script, "CLASSPATH OK")
-
-
-class ClasspathCustomizerDeadlockTest(unittest.TestCase):
-
-    def testAddClassPathFromCustomizerWhileAnotherThreadAdds(self):
-        """addClassPath() must not call Java while holding the classpath lock.
-
-        Loading a path into the running JVM creates class wrappers, which
-        takes the type factory monitor.  A customizer runs with that monitor
-        held; if it calls addClassPath() while another thread holds the
-        classpath lock and waits for the monitor, neither can proceed.
-        """
-        script = r'''
-import sys
-import tempfile
-import threading
-import time
-import jpype
-
-in_customizer = threading.Event()
-first, second = tempfile.mkdtemp(), tempfile.mkdtemp()
-
-@jpype.JImplementationFor("jpype.classhints.Custom")
-class _Customizer:
-    def __jclass_init__(cls):
-        # Runs with the type factory monitor held.
-        in_customizer.set()
-        time.sleep(0.5)               # let the other thread enter addClassPath
-        jpype.addClassPath(second)
-
-jpype.startJVM(classpath=[sys.argv[1]])
-creator = threading.Thread(target=lambda: jpype.JClass("jpype.classhints.Custom"), daemon=True)
-creator.start()
-assert in_customizer.wait(10), "customizer did not run"
-adder = threading.Thread(target=lambda: jpype.addClassPath(first), daemon=True)
-adder.start()
-creator.join(15)
-adder.join(15)
-assert not creator.is_alive() and not adder.is_alive(), "classpath deadlock"
-paths = jpype.getClassPath(env=False)
-assert first in paths and second in paths, paths
-print("CLASSPATH OK", flush=True)
-'''
-        _run(script, "CLASSPATH OK", timeout=60)
-
-
-# A Java thread that calls shutdownJVM() or startJVM() while the main thread
-# shuts the JVM down must get its error at once.  DestroyJavaVM waits for
-# that non-daemon thread, so if it blocked on the lifecycle lock the shutdown
-# would never return.  "atexit" leaves the shutdown to the exit handler.
-@pytest.mark.parametrize("call", ["shutdownJVM", "startJVM"])
-@pytest.mark.parametrize("shutdown", ["explicit", "atexit"])
-def test_lifecycle_call_from_java_thread_during_shutdown(call, shutdown):
-    script = r'''
-import sys, time
-import jpype
-from jpype import JImplements, JOverride
-
-jpype.startJVM()
-
-@JImplements("java.lang.Runnable")
-class Late:
-    @JOverride
-    def run(self):
-        time.sleep(1)    # let the main thread enter the shutdown
-        try:
-            jpype.@CALL@()
-        except Exception as ex:
-            print("REFUSED", type(ex).__name__, flush=True)
-
-jpype.JClass("java.lang.Thread")(Late()).start()
-print("EXITING", flush=True)
-if "@SHUTDOWN@" == "explicit":
-    jpype.shutdownJVM()
-'''
-    script = script.replace("@CALL@", call).replace("@SHUTDOWN@", shutdown)
-    _run(script, "EXITING", timeout=30)
-
-
-# An initializer that starts a thread reading or extending the classpath and
-# waits for it must not block that thread on the start's classpath lock.
-@pytest.mark.parametrize("call", ["getClassPath", "addClassPath"])
-def test_initializer_thread_uses_classpath(call):
-    script = r'''
-import sys, threading
-import jpype
-
-done = []
-
-@jpype.onJVMStart
-def init():
-    def work():
-        if "@CALL@" == "addClassPath":
-            jpype.addClassPath(sys.argv[1])
-        else:
-            jpype.getClassPath()
-        done.append(True)
-    t = threading.Thread(target=work)
-    t.start()
-    t.join(20)
-    assert not t.is_alive(), "initializer thread blocked on the classpath"
-
-jpype.startJVM()
-assert done
-print("INIT OK", flush=True)
-'''
-    _run(script.replace("@CALL@", call), "INIT OK", timeout=60)
-
-
-@pytest.mark.skipif(not hasattr(os, "fork"), reason="needs os.fork")
-def test_fork_while_lock_held():
-    """A child forked while another thread holds a lifecycle lock can use it.
-
-    The holder does not exist in the child, so a copied lock would never be
-    released there.
-    """
-    script = r'''
-import os, signal, threading, warnings
-import jpype, jpype._core, jpype._classpath
-
-warnings.simplefilter("ignore", DeprecationWarning)   # fork with threads
-held, release = threading.Event(), threading.Event()
-
-def hold():
-    with jpype._core._jvm_lock, jpype._classpath._classpath_lock:
-        held.set()
-        release.wait()
-
-t = threading.Thread(target=hold)
-t.start()
-held.wait()
-pid = os.fork()
-if pid == 0:
-    signal.alarm(10)       # a hang kills the child instead of the test
-    jpype.getClassPath()
-    assert jpype._core._jvm_lock.acquire(blocking=False)
-    os._exit(0)
-release.set()
-t.join()
-_, status = os.waitpid(pid, 0)
-assert os.WIFEXITED(status) and os.WEXITSTATUS(status) == 0, status
-print("FORK OK", flush=True)
-'''
-    _run(script, "FORK OK", timeout=60)

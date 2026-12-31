@@ -489,6 +489,7 @@ def startJVM(
 
     try:
         import locale
+        import threading
         # Gather a list of locale settings that Java may override (excluding LC_ALL)
         categories = [getattr(locale, i) for i in dir(
             locale) if i.startswith('LC_') and i != 'LC_ALL']
@@ -628,14 +629,15 @@ def initializeResources(*, worker_started=False):
         current.setName(name)
         current.setContextClassLoader(loader)
 
+    # Before the initializers, which may look up classes by name.
+    _jpype.JPypeContext = _jpype.JClass('org.jpype.JPypeContext').getInstance()
+    _jpype.JPypeClassLoader = _jpype.JPypeContext.getClassLoader()
+
     _releaseStartClassPathLock()
     _jinit.runJVMInitializers()
 
     _jpype.JClass('org.jpype.JPypeKeywords').setKeywords(
         list(_pykeywords._KEYWORDS))
-
-    _jpype.JPypeContext = _jpype.JClass('org.jpype.JPypeContext').getInstance()
-    _jpype.JPypeClassLoader = _jpype.JPypeContext.getClassLoader()
 
     # Everything succeeded so started is now true.
     _JVM_started = True

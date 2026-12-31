@@ -17,6 +17,7 @@
 #include "pyjp.h"
 #include "jp_methoddispatch.h"
 #include "jp_method.h"
+#include <structmember.h>
 
 #ifdef __cplusplus
 extern "C"
@@ -25,51 +26,23 @@ extern "C"
 
 struct PyJPMethod
 {
-	PyFunctionObject func;
+	PyObject_HEAD
 	JPMethodDispatch* m_Method;
 	PyObject* m_Instance;
 	PyObject* m_Doc;
 	PyObject* m_Annotations;
 	PyObject* m_CodeRep;
+	PyObject* m_Dict;
+	PyObject* m_WeakRefs;
 } ;
-
-// _JMethod derives from Python's function type, so each instance also has
-// the function's fields.  JPype doesn't fill most of them, but Python code
-// can (m.x = 1 fills func_dict, m.__type_params__ = ... fills
-// func_typeparams, FunctionType.__module__.__set__(m, ...) fills
-// func_module), so
-// they are visited and released here as function's own dealloc would.
-// That dealloc can't be used, as it expects func_code and func_globals.
-#if PY_VERSION_HEX >= 0x030E0000
-#define PYJP_FUNC_EXTRA_3_14(X) X(func_annotate)
-#else
-#define PYJP_FUNC_EXTRA_3_14(X)
-#endif
-#if PY_VERSION_HEX >= 0x030C0000
-#define PYJP_FUNC_EXTRA_3_12(X) X(func_typeparams)
-#else
-#define PYJP_FUNC_EXTRA_3_12(X)
-#endif
-#if PY_VERSION_HEX >= 0x030A0000
-#define PYJP_FUNC_EXTRA_3_10(X) X(func_builtins)
-#else
-#define PYJP_FUNC_EXTRA_3_10(X)
-#endif
-#define PYJP_FUNC_FIELDS(X) \
-	X(func_code) X(func_globals) X(func_defaults) X(func_kwdefaults) \
-	X(func_closure) X(func_doc) X(func_name) X(func_dict) X(func_module) \
-	X(func_annotations) X(func_qualname) \
-	PYJP_FUNC_EXTRA_3_10(X) PYJP_FUNC_EXTRA_3_12(X) PYJP_FUNC_EXTRA_3_14(X)
 
 static int PyJPMethod_traverse(PyJPMethod *self, visitproc visit, void *arg)
 {
 #if PY_VERSION_HEX >= 0x03090000
 	Py_VISIT(Py_TYPE(self));
 #endif
-#define PYJP_VISIT_FUNC(f) Py_VISIT(self->func.f);
-	PYJP_FUNC_FIELDS(PYJP_VISIT_FUNC)
-#undef PYJP_VISIT_FUNC
 	Py_VISIT(self->m_Instance);
+	Py_VISIT(self->m_Dict);
 	// tp_traverse must hand the visitor's own result back, not a fixed -1.
 	int r = PyJPSlot_visit((PyObject*) self, &self->m_Doc, visit, arg);
 	if (r != 0)
@@ -82,9 +55,6 @@ static int PyJPMethod_traverse(PyJPMethod *self, visitproc visit, void *arg)
 
 static int PyJPMethod_clear(PyJPMethod *self)
 {
-#define PYJP_CLEAR_FUNC(f) Py_CLEAR(self->func.f);
-	PYJP_FUNC_FIELDS(PYJP_CLEAR_FUNC)
-#undef PYJP_CLEAR_FUNC
 	Py_CLEAR(self->m_Instance);
 	PyObject *doc = PyJPSlot_take((PyObject*) self, &self->m_Doc);
 	Py_XDECREF(doc);
@@ -92,6 +62,7 @@ static int PyJPMethod_clear(PyJPMethod *self)
 	Py_XDECREF(annotations);
 	PyObject *code = PyJPSlot_take((PyObject*) self, &self->m_CodeRep);
 	Py_XDECREF(code);
+	Py_CLEAR(self->m_Dict);
 	return 0;
 }
 
@@ -101,9 +72,10 @@ static void PyJPMethod_dealloc(PyJPMethod *self)
 	PyTypeObject *type = Py_TYPE(self);
 	PyObject_GC_UnTrack(self);
 	Py_TRASHCAN_BEGIN(self, PyJPMethod_dealloc)
-	// The type supports weak references (inherited from function), so
-	// they must be cleared before the memory is freed.
-	PyObject_ClearWeakRefs((PyObject*) self);
+	// The type supports weak references, so they must be cleared before
+	// the memory is freed.
+	if (self->m_WeakRefs != nullptr)
+		PyObject_ClearWeakRefs((PyObject*) self);
 	PyJPMethod_clear(self);
 	type->tp_free(self);
 	// Instances of a heap type hold a reference to it.
@@ -112,6 +84,12 @@ static void PyJPMethod_dealloc(PyJPMethod *self)
 	JP_PY_CATCH_NONE(); // GCOVR_EXCL_LINE
 }
 
+static PyObject *PyJPMethod_new(PyTypeObject *type, PyObject *args, PyObject *kwargs)
+{
+	// Only JPype makes these, with the Java method they call.
+	PyErr_Format(PyExc_TypeError, "cannot create '%s' instances", type->tp_name);
+	return nullptr;
+}
 
 static PyObject *PyJPMethod_get(PyJPMethod *self, PyObject *obj, PyObject *type)
 {
@@ -134,7 +112,17 @@ static PyObject *PyJPMethod_get(PyJPMethod *self, PyObject *obj, PyObject *type)
 static PyObject *PyJPMethod_call(PyJPMethod *self, PyObject *args, PyObject *kwargs)
 {
 	JP_PY_TRY("PyJPMethod_call");
+	// A method object can outlive shutdownJVM(), which frees its class, so
+	// the frame (which raises JVMNotRunning) comes before anything reads it.
 	JPJavaFrame frame = JPJavaFrame::outer();
+	// Java has no keyword arguments, so they would otherwise be dropped.
+	if (kwargs != nullptr && PyDict_Size(kwargs) > 0)
+	{
+		PyErr_Format(PyExc_TypeError, "%s.%s() takes no keyword arguments",
+				self->m_Method->getClass()->getCanonicalName().c_str(),
+				self->m_Method->getName().c_str());
+		return nullptr;
+	}
 	JP_TRACE(self->m_Method->getName());
 	// Clear any pending interrupts if we are on the main thread
 	if (hasInterrupt())
@@ -153,7 +141,7 @@ static PyObject *PyJPMethod_call(PyJPMethod *self, PyObject *args, PyObject *kwa
 	JP_PY_CATCH(nullptr); // GCOVR_EXCL_LINE
 }
 
-static PyObject *PyJPMethod_matches(PyJPMethod *self, PyObject *args, PyObject *kwargs)
+static PyObject *PyJPMethod_matches(PyJPMethod *self, PyObject *args)
 {
 	JP_PY_TRY("PyJPMethod_matches");
 	JPJavaFrame frame = JPJavaFrame::outer();
@@ -174,9 +162,12 @@ static PyObject *PyJPMethod_str(PyJPMethod *self)
 {
 	JP_PY_TRY("PyJPMethod_str");
 	JPJavaFrame frame = JPJavaFrame::outer();
-	return PyUnicode_FromFormat("%s.%s",
-			self->m_Method->getClass()->getCanonicalName().c_str(),
-			self->m_Method->getName().c_str());
+	// %U takes objects decoded like __name__, so a name with an unpaired
+	// surrogate reads the same in every spelling.  The class part is spelled
+	// like __name__ of the class, with the surrogate escaped.
+	JPPyObject cname = JPPyString::fromClassNameUTF8(self->m_Method->getClass()->getCanonicalName());
+	JPPyObject mname = JPPyString::fromNameUTF8(self->m_Method->getName());
+	return PyUnicode_FromFormat("%U.%U", cname.get(), mname.get());
 	JP_PY_CATCH(nullptr); // GCOVR_EXCL_LINE
 }
 
@@ -184,10 +175,11 @@ static PyObject *PyJPMethod_repr(PyJPMethod *self)
 {
 	JP_PY_TRY("PyJPMethod_repr");
 	PyJPModule_getContext();
-	return PyUnicode_FromFormat("<java %smethod '%s' of '%s'>",
+	JPPyObject mname = JPPyString::fromNameUTF8(self->m_Method->getName());
+	JPPyObject cname = JPPyString::fromClassNameUTF8(self->m_Method->getClass()->getCanonicalName());
+	return PyUnicode_FromFormat("<java %smethod '%U' of '%U'>",
 			(self->m_Instance != nullptr) ? "bound " : "",
-			self->m_Method->getName().c_str(),
-			self->m_Method->getClass()->getCanonicalName().c_str());
+			mname.get(), cname.get());
 	JP_PY_CATCH(nullptr); // GCOVR_EXCL_LINE
 }
 
@@ -211,7 +203,7 @@ static PyObject *PyJPMethod_getName(PyJPMethod *self, void *ctxt)
 {
 	JP_PY_TRY("PyJPMethod_getName");
 	PyJPModule_getContext();
-	return JPPyString::fromStringUTF8(self->m_Method->getName()).keep();
+	return JPPyString::fromNameUTF8(self->m_Method->getName()).keep();
 	JP_PY_CATCH(nullptr); // GCOVR_EXCL_LINE
 }
 
@@ -219,9 +211,9 @@ static PyObject *PyJPMethod_getQualName(PyJPMethod *self, void *ctxt)
 {
 	JP_PY_TRY("PyJPMethod_getQualName");
 	PyJPModule_getContext();
-	return PyUnicode_FromFormat("%s.%s",
-			self->m_Method->getClass()->getCanonicalName().c_str(),
-			self->m_Method->getName().c_str());
+	JPPyObject cname = JPPyString::fromClassNameUTF8(self->m_Method->getClass()->getCanonicalName());
+	JPPyObject mname = JPPyString::fromNameUTF8(self->m_Method->getName());
+	return PyUnicode_FromFormat("%U.%U", cname.get(), mname.get());
 	JP_PY_CATCH(nullptr); // GCOVR_EXCL_LINE
 }
 
@@ -380,7 +372,9 @@ PyObject *PyJPMethod_matchReport(PyJPMethod *self, PyObject *args)
 	PyJPModule_getContext();
 	JPPyObjectVector vargs(args);
 	string report = self->m_Method->matchReport(vargs);
-	return JPPyString::fromStringUTF8(report).keep();
+	// The report holds the parameter and return class names, spelled the way
+	// the class __name__ is, so a surrogate in one does not raise.
+	return JPPyString::fromClassNameUTF8(report).keep();
 	JP_PY_CATCH(nullptr);
 }
 
@@ -406,10 +400,23 @@ struct PyGetSetDef methodGetSet[] = {
 	{"__kwdefaults__", (getter) (&PyJPMethod_getNone), nullptr, nullptr, nullptr},
 	{"__globals__", (getter) (&PyJPMethod_getGlobals), nullptr, nullptr, nullptr},
 	{"__qualname__", (getter) (&PyJPMethod_getQualName), nullptr, nullptr, nullptr},
+	{"__dict__", PyObject_GenericGetDict, PyObject_GenericSetDict, nullptr, nullptr},
 	{nullptr},
 };
 
+#if PY_VERSION_HEX >= 0x03090000
+// Attributes and weak references, as a function allows.  Python 3.8 does
+// not read these from a spec and would leave them visible as attributes,
+// so there the offsets are set directly in PyJPMethod_initType.
+static PyMemberDef methodMembers[] = {
+	{"__dictoffset__", T_PYSSIZET, offsetof(PyJPMethod, m_Dict), READONLY, nullptr},
+	{"__weaklistoffset__", T_PYSSIZET, offsetof(PyJPMethod, m_WeakRefs), READONLY, nullptr},
+	{nullptr},
+};
+#endif
+
 static PyType_Slot methodSlots[] = {
+	{Py_tp_new,       (void*) PyJPMethod_new},
 	{Py_tp_dealloc,   (void*) PyJPMethod_dealloc},
 	{Py_tp_traverse,  (void*) PyJPMethod_traverse},
 	{Py_tp_clear,     (void*) PyJPMethod_clear},
@@ -419,6 +426,9 @@ static PyType_Slot methodSlots[] = {
 	{Py_tp_descr_get, (void*) PyJPMethod_get},
 	{Py_tp_methods,   (void*) methodMethods},
 	{Py_tp_getset,    (void*) methodGetSet},
+#if PY_VERSION_HEX >= 0x03090000
+	{Py_tp_members,   (void*) methodMembers},
+#endif
 	{0}
 };
 
@@ -437,14 +447,18 @@ static PyType_Spec methodSpec = {
 
 void PyJPMethod_initType(PyObject* module)
 {
-	// We inherit from PyFunction_Type just so we are an instance
-	// for purposes of inspect and tab completion tools.  But
-	// we will just ignore their memory layout as we have our own.
-	JPPyObject tuple = JPPyTuple_Pack(&PyFunction_Type);
-	unsigned long flags = PyFunction_Type.tp_flags;
-	PyFunction_Type.tp_flags |= Py_TPFLAGS_BASETYPE;
-	PyJPMethod_Type = (PyTypeObject*) PyType_FromSpecWithBases(&methodSpec, tuple.get());
-	PyFunction_Type.tp_flags = flags;
+	// Not a subclass of FunctionType, which is final: inspect and pydoc
+	// treat a Java method as a routine through the function attributes
+	// it provides (__code__, __defaults__, __annotations__, ...).
+	PyJPMethod_Type = (PyTypeObject*) PyType_FromSpec(&methodSpec);
+#if PY_VERSION_HEX < 0x03090000
+	// Python 3.8 ignores the offset members of a spec.
+	if (PyJPMethod_Type != nullptr)
+	{
+		PyJPMethod_Type->tp_dictoffset = offsetof(PyJPMethod, m_Dict);
+		PyJPMethod_Type->tp_weaklistoffset = offsetof(PyJPMethod, m_WeakRefs);
+	}
+#endif
 	JP_PY_CHECK();
 
 	PyObject *doc = PyJP_NewUnboundSafeGetSet(PyJPMethod_Type, (getter) PyJPMethod_getDoc, (setter) PyJPMethod_setDoc);
@@ -468,6 +482,8 @@ JPPyObject PyJPMethod_create(JPMethodDispatch *m, PyObject *instance)
 	self->m_Doc = nullptr;
 	self->m_Annotations = nullptr;
 	self->m_CodeRep = nullptr;
+	self->m_Dict = nullptr;
+	self->m_WeakRefs = nullptr;
 	Py_XINCREF(self->m_Instance);
 	return JPPyObject::claim((PyObject*) self);
 	JP_TRACE_OUT; /// GCOVR_EXCL_LINE

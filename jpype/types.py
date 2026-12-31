@@ -32,7 +32,6 @@ Example:
 
 """
 # import package to get minimum types needed to use module.
-import _jpype
 from ._jclass import *
 from ._jobject import *
 from ._jarray import *
@@ -65,11 +64,8 @@ __all__ = [
 # classes can never need (tp_dictoffset == 0, inherited from their non-GC
 # family root, so they can never hold an arbitrary Python reference and so
 # can never participate in a reference cycle).
-JBoolean = _jpype.JBoolean
-JByte = _jpype.JByte
-JChar = _jpype.JChar
-JInt = _jpype.JInt
-JShort = _jpype.JShort
-JLong = _jpype.JLong
-JFloat = _jpype.JFloat
-JDouble = _jpype.JDouble
+#
+# Imported rather than assigned (``JInt = _jpype.JInt``) so that type checkers
+# see classes, not type aliases: ``JInt[5]`` is then an array, not a type
+# application.
+from _jpype import JBoolean, JByte, JChar, JInt, JShort, JLong, JFloat, JDouble

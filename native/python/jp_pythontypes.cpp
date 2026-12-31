@@ -15,6 +15,8 @@
  *****************************************************************************/
 #include "jpype.h"
 #include "pyjp.h"
+#include <chrono>
+#include <thread>
 
 /****************************************************************************
  * Base object
@@ -232,18 +234,24 @@ jchar JPPyString::asCharUTF16(PyObject* pyobj)
 #if defined(PYPY_VERSION)
 	if (PyBytes_Check(pyobj))
 	{
-		int sz = PyBytes_Size(pyobj);
+		Py_ssize_t sz = PyBytes_Size(pyobj);
 		if (sz != 1)
 			JP_RAISE(PyExc_ValueError, "Char must be length 1");
 
-		jchar c = PyBytes_AsString(pyobj)[0];
-		if (PyErr_Occurred())
+		const char *data = PyBytes_AsString(pyobj);
+		if (data == nullptr)
 			JP_RAISE_PYTHON();
-		return c;
+		// Bytes are Latin-1 code points; do not sign-extend through char.
+		return (unsigned char) data[0];
 	}
 	if (PyUnicode_Check(pyobj))
 	{
-		if (PyUnicode_GetLength(pyobj) > 1)
+		Py_ssize_t len = PyUnicode_GetLength(pyobj);
+		// An empty str has always raised IndexError here; keep the type
+		// for callers that catch it.
+		if (len == 0)
+			JP_RAISE(PyExc_IndexError, "Char must be length 1");
+		if (len != 1)
 			JP_RAISE(PyExc_ValueError, "Char must be length 1");
 
 		PyUnicode_READY(pyobj);
@@ -261,13 +269,20 @@ jchar JPPyString::asCharUTF16(PyObject* pyobj)
 		if (sz != 1)
 			JP_RAISE(PyExc_ValueError, "Char must be length 1");
 
-		jchar c = PyBytes_AsString(pyobj)[0];
-		JP_PY_CHECK();
-		return c;
+		const char *data = PyBytes_AsString(pyobj);
+		if (data == nullptr)
+			JP_RAISE_PYTHON();
+		// Bytes are Latin-1 code points; do not sign-extend through char.
+		return (unsigned char) data[0];
 	}
 	if (PyUnicode_Check(pyobj))
 	{
-		if (PyUnicode_GetLength(pyobj) > 1)
+		Py_ssize_t len = PyUnicode_GetLength(pyobj);
+		// An empty str has always raised IndexError here; keep the type
+		// for callers that catch it.
+		if (len == 0)
+			JP_RAISE(PyExc_IndexError, "Char must be length 1");
+		if (len != 1)
 			JP_RAISE(PyExc_ValueError, "Char must be length 1");
 
 		PyUnicode_READY(pyobj);
@@ -301,6 +316,37 @@ JPPyObject JPPyString::fromStringUTF8(const string& str)
 
 	// Python 3 is always unicode
 	JPPyObject bytes = JPPyObject::call(PyBytes_FromStringAndSize(str.c_str(), len));
+	return JPPyObject::call(PyUnicode_FromEncodedObject(bytes.get(), "UTF-8", "strict"));
+}
+
+/** Create a string for a Java name or exception message.
+ *
+ * Java names (legal in class files and in StackTraceElement) and exception
+ * messages may hold unpaired surrogates, which arrive here as 3-byte
+ * sequences that strict UTF-8 rejects.  They are decoded with surrogatepass,
+ * so one bad name cannot make a whole class unusable and converting an
+ * exception cannot fail.  Ordinary string conversion stays strict.
+ */
+JPPyObject JPPyString::fromNameUTF8(const string& str)
+{
+	auto len = static_cast<Py_ssize_t>(str.size());
+	JPPyObject bytes = JPPyObject::call(PyBytes_FromStringAndSize(str.c_str(), len));
+	return JPPyObject::call(PyUnicode_FromEncodedObject(bytes.get(), "UTF-8", "surrogatepass"));
+}
+
+/** Create the name of a Python type for a Java class.
+ *
+ * Python rejects a type name that is not valid UTF-8, so a class whose own
+ * name holds an unpaired surrogate gets it spelled out as a \\udXXXX escape.
+ * The wrapper is found by the Java Class object, not by this name.  Class
+ * hints and the failed-class cache are keyed by this escaped __name__, so a
+ * customizer registered under the real Java name does not match such a class.
+ */
+JPPyObject JPPyString::fromClassNameUTF8(const string& str)
+{
+	JPPyObject name = fromNameUTF8(str);
+	JPPyObject bytes = JPPyObject::call(
+			PyUnicode_AsEncodedString(name.get(), "UTF-8", "backslashreplace"));
 	return JPPyObject::call(PyUnicode_FromEncodedObject(bytes.get(), "UTF-8", "strict"));
 }
 
@@ -413,9 +459,109 @@ void JPPyErr::restore(JPPyObject& exceptionValue)
 	PyErr_Restore(type, value, PyException_GetTraceback(value));
 }
 
+void JPPyThread_parkForever()
+{
+	for (;;)
+		std::this_thread::sleep_for(std::chrono::hours(24));
+}
+
+PyObject *JPPy_CallParked(PyObject *callable, PyObject *args, PyObject *kw)
+{
+	try
+	{
+		return PyObject_Call(callable, args, kw);
+	}
+	JP_PY_CATCH_THREAD_EXIT
+	// Not reached where the handler parks; other C libraries never unwind.
+	return nullptr;
+}
+
+// A thread that Python did not create, such as a thread created by the JVM,
+// has no Python thread state.  PyGILState_Ensure() makes one for it, and the
+// matching PyGILState_Release() deletes it again, so everything stored on the
+// thread (threading.local, context variables, the decimal context, the
+// threading.Thread object) is lost between two callbacks on the same thread,
+// and every callback pays for creating and destroying a thread state.
+//
+// To keep the state we call PyGILState_Ensure() once more, the first time a
+// thread without a state calls in, and never pair that call with a
+// PyGILState_Release().  CPython only deletes a state it created when its
+// counter drops to zero, so the state now lives until the thread exits.  A
+// thread_local object then makes the missing Release call.
+//
+// Whether the public PyGILState API still works at that point depends on the C
+// library.  A C library clears the value of each pthread key just before it
+// runs that key's destructor, in key order, and CPython's key for the state of
+// the current thread was created first.  With glibc the C++ destructors of a
+// thread_local run before any key is processed, so the key is intact and
+// PyGILState_Release() finds the state.  musl has no __cxa_thread_atexit_impl,
+// so libstdc++ runs them from a key of its own, created later than CPython's,
+// and by then CPython's key is already cleared.  PyGILState_Release() would
+// find no state and abort.  The guard therefore remembers the state itself and
+// deletes it directly when the key has been cleared.
+namespace
+{
+	struct KeptState
+	{
+		PyThreadState* state = nullptr;
+
+		~KeptState()
+		{
+			if (state == nullptr)
+				return;
+
+			// The state is deleted by Py_Finalize() when the interpreter
+			// shuts down first, and attaching to it then would use a freed
+			// pointer or terminate the thread.  The check narrows the
+			// window; it cannot close it, because finalization can start
+			// right after it.
+			// GCOVR_EXCL_START
+#if PY_VERSION_HEX >= 0x030d0000
+			if (!Py_IsInitialized() || Py_IsFinalizing())
+#else
+			if (!Py_IsInitialized() || _Py_IsFinalizing())
+#endif
+				return;
+			// GCOVR_EXCL_STOP
+
+			if (PyGILState_GetThisThreadState() == state)
+			{
+				// The key still names the state: attach to it (waiting for
+				// the GIL if needed), drop the count that kept it alive,
+				// and release our own.  The last release deletes the state.
+				PyGILState_STATE held = PyGILState_Ensure();
+				PyGILState_Release(PyGILState_LOCKED);
+				PyGILState_Release(held);
+			}
+			else
+			{
+				// The C library cleared CPython's key first, so the
+				// PyGILState calls cannot find the state.  It is still a
+				// valid, detached state, so take the GIL with it and delete
+				// it directly; the count that kept it alive no longer matters.
+				PyEval_RestoreThread(state);
+				PyThreadState_Clear(state);
+				PyThreadState_DeleteCurrent();
+			}
+		}
+	};
+}
+
 JPPyCallAcquire::JPPyCallAcquire()
 {
-	m_State = (long) PyGILState_Ensure();
+	bool keep = PyGILState_GetThisThreadState() == nullptr;
+	try
+	{
+		m_State = (long) PyGILState_Ensure();
+		if (keep)
+		{
+			// Already holding the GIL, so this only raises the count.
+			PyGILState_Ensure();
+			static thread_local KeptState guard;
+			guard.state = PyGILState_GetThisThreadState();
+		}
+	}
+	JP_PY_CATCH_THREAD_EXIT
 }
 
 JPPyCallAcquire::~JPPyCallAcquire()
@@ -434,13 +580,24 @@ JPPyCallRelease::JPPyCallRelease()
 JPPyCallRelease::~JPPyCallRelease()
 {
 	// Re-acquire the lock
-	PyEval_RestoreThread(m_State1);
+	try
+	{
+		PyEval_RestoreThread(m_State1);
+	}
+	JP_PY_CATCH_THREAD_EXIT
 }
 
 JPPyBuffer::JPPyBuffer(PyObject* obj, int flags)
 {
 	int ret = PyObject_GetBuffer(obj, &m_View, flags);
 	m_Valid = (ret != -1);
+}
+
+void JPPyBuffer::clearRefusal()
+{
+	if (PyErr_Occurred() && !PyErr_ExceptionMatches(PyExc_Exception))
+		JP_RAISE_PYTHON();
+	PyErr_Clear();
 }
 
 JPPyBuffer::~JPPyBuffer()

@@ -1,0 +1,2 @@
+The ``_jpype`` extension module now ships type stubs (the ``_jpype-stubs``
+package) with the argument types its functions and classes accept.

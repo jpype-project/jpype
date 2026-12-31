@@ -1,0 +1,7 @@
+When an operation on a Python object failed inside JPype, for example a
+``__len__`` that raised while converting a sequence to a Java array, JPype
+checked for pending signals before raising the error.  A Python signal
+handler could then run with the error pending, and on Python 3.12 and later
+so could a scheduled garbage collection.  The original error was replaced
+by a JPype error and an "Exception ignored" ``SystemError`` was printed.
+The original error is now raised.

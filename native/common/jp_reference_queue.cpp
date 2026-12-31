@@ -67,7 +67,7 @@ JNIEXPORT void JNICALL Java_org_jpype_ref_JPypeReferenceNative_removeHostReferen
 	// Exceptions are not allowed here
 	try
 	{
-		JPJavaFrame frame = JPJavaFrame::external(env);
+		JPJavaFrame frame = JPJavaFrame::entry(env);
 		JPPyCallAcquire callback;
 		if (cleanup != 0)
 		{

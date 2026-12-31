@@ -103,4 +103,9 @@ public class TypeFactoryNative implements TypeFactory
   public native void destroy(
           long context,
           long[] resources, int sz);
+
+  @Override
+  public native void destroyNow(
+          long context,
+          long[] resources, int sz);
 }

@@ -289,16 +289,21 @@ class AttributeTestCase(common.JPypeTestCase):
                 'PyPy memory model does not pass test')
 
         h = JClass('jpype.attr.Test1')()
-        block_size = 1024 * 1024 * 10
+        # Allocate more than twice the largest heap the JVM can grow to,
+        # so it runs out of memory if an object passed to Java is kept
+        # alive.  Sizing by maxMemory() bounds the loop on every runtime,
+        # including ART, whose freeMemory() is not a fixed heap's.
+        rt = jpype.java.lang.Runtime.getRuntime()
+        heap = rt.maxMemory()
+        if heap == jpype.java.lang.Long.MAX_VALUE:
+            raise common.unittest.SkipTest("the JVM reports no heap limit")
+        chunk = max(1024 * 1024, min(100 * 1024 * 1024, heap // 8))
+        byte_buffer = jpype.JClass('java.nio.ByteBuffer')
 
         def allocate_then_free():
-            byte_buffer = jpype.JClass('java.nio.ByteBuffer')
-            inst = byte_buffer.allocate(1024 * 1024 * 100)
-            # passing the object back to java seems to stop it being collected
-            result = h.callWithSomething(inst)
-        rt = jpype.java.lang.Runtime.getRuntime()
-        free = rt.freeMemory()
-        for x in range(0, 10 * free // block_size):
+            inst = byte_buffer.allocate(chunk)
+            h.callWithSomething(inst)
+        for x in range(2 * heap // chunk + 1):
             allocate_then_free()
 
     def testSyntheticMethod(self):

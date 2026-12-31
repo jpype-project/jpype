@@ -1,0 +1,1 @@
+Wheels for Windows on arm64 (CPython 3.9 to 3.15) are now published to PyPI.

@@ -16,6 +16,7 @@
 #
 # *****************************************************************************
 
+import os
 import pytest
 
 import common
@@ -52,6 +53,36 @@ def _usesSubTest(code):
         return True
     return any(_usesSubTest(c) for c in code.co_consts
                if isinstance(c, type(code)))
+
+
+def jacocoAgent(destfile="build/coverage/jacoco.exec"):
+    """ The -javaagent option that puts a JVM under the JaCoCo coverage agent. """
+    from pathlib import Path
+    root = Path(__file__).parent.resolve()
+    jar = (root / "../../lib/org.jacoco.agent-0.8.5-runtime.jar").resolve()
+    assert jar.exists()
+    destfile = Path(destfile).resolve()
+    # JPypeClassLoader defines some classes (Reflector0) from bytes with no
+    # code source location, which JaCoCo skips unless told otherwise.
+    return (f"-javaagent:{jar}=destfile={destfile},includes=org.jpype.*,"
+            "inclnolocationclasses=true")
+
+
+def pytest_configure(config):
+    if config.getoption("--jacoco"):
+        # For tests that start a JVM in a child process, see
+        # common.childStartJVM().
+        os.environ["JPYPE_TEST_JACOCO"] = jacocoAgent()
+        classpath = config.getoption("--classpath")
+        if classpath:
+            # The child must load the classes the report is made from.
+            from pathlib import Path
+            os.environ["JPYPE_TEST_CLASSPATH"] = str(Path(classpath).resolve())
+    else:
+        # Without --jacoco no child may run under the agent, whatever the
+        # shell the suite was started from exported.
+        os.environ.pop("JPYPE_TEST_JACOCO", None)
+        os.environ.pop("JPYPE_TEST_CLASSPATH", None)
 
 
 def pytest_collection_modifyitems(config, items):
@@ -119,14 +150,7 @@ def _start_jvm(config):
         config.issue_config_time_warning(
             UserWarning("using deprecated convertStrings"), stacklevel=2)
     if jacoco:
-        lib_dir = (root / '../../lib')
-        assert lib_dir.exists()
-        jar = (lib_dir / "org.jacoco.agent-0.8.5-runtime.jar").absolute()
-        assert jar.exists()
-        # JPypeClassLoader defines some classes (Reflector0) from bytes with no
-        # code source location, which JaCoCo skips unless told otherwise.
-        args.append(
-            f"-javaagent:{jar}=destfile=build/coverage/jacoco.exec,includes=org.jpype.*,inclnolocationclasses=true")
+        args.append(jacocoAgent())
         config.issue_config_time_warning(
             UserWarning("using JaCoCo"), stacklevel=2)
 

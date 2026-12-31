@@ -1,0 +1,1 @@
+Fixed ``Cursor.nextset()`` to find result sets that follow JDBC update counts.

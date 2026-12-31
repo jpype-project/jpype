@@ -59,6 +59,11 @@ static int PyJPArray_init(PyObject *self, PyObject *args, PyObject *kwargs)
 	PyObject* v;
 	if (!PyArg_ParseTuple(args, "O", &v))
 		return -1;
+	if (kwargs != nullptr && PyDict_Size(kwargs) > 0)
+	{
+		PyErr_Format(PyExc_TypeError, "%s() takes no keyword arguments", Py_TYPE(self)->tp_name);
+		return -1;
+	}
 
 	// Calling __init__ again would replace the array without releasing it.
 	if (((PyJPArray*) self)->m_Array != nullptr)
@@ -92,11 +97,8 @@ static int PyJPArray_init(PyObject *self, PyObject *args, PyObject *kwargs)
 			JPArray* srcArray = ((PyJPArray*) v)->m_Array;
 			if (srcArray->isSlice())
 			{
-				// Create a new array with the correct length and copy elements
-				jsize sliceLength = srcArray->getLength();
-				JPValue newArray = arrayClass->newArray(frame, sliceLength);
+				JPValue newArray(arrayClass, srcArray->clone(frame, v));
 				std::unique_ptr<JPArray> array(new JPArray(newArray));
-				array->setRange(0, sliceLength, 1, v);
 				PyJPValue_assignJavaSlot(frame, self, newArray);
 				((PyJPArray*) self)->m_Array = array.release();
 				return 0;
