@@ -667,7 +667,8 @@ int PyJPClass_init(PyObject *self, PyObject *args, PyObject *kwargs)
 	Py_ssize_t resolvedOffset = (concreteOffset > 0) ? concreteOffset : -1;
 
 	type->tp_finalize = (destructor) PyJPValue_finalize;
-	((PyJPClass*) self)->m_Doc = nullptr;
+	// m_Doc is left alone: the allocator zeroed it, and __init_subclass__ of a
+	// base may have set __doc__ already.
 	((PyJPClass*) self)->offset = resolvedOffset;
 	((PyJPClass*) self)->tp_concrete = nullptr;
 	((PyJPClass*) self)->tp_abstract = nullptr;
