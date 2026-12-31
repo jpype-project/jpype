@@ -1819,7 +1819,7 @@ JPPyObject PyJPClass_create(JPJavaFrame &frame, JPClass* cls)
 	// Check the cache for speed
 
 	auto *host = (PyObject*) cls->getHost();
-	if (host == nullptr)
+	if (host == nullptr || cls->isHostInterrupted())
 	{
 		frame.newWrapper(cls);
 		host = (PyObject*) cls->getHost();
@@ -1832,12 +1832,71 @@ JPPyObject PyJPClass_create(JPJavaFrame &frame, JPClass* cls)
 	JP_TRACE_OUT;
 }
 
+/**
+ * Mark a class and all classes derived from it as unfinished.
+ *
+ * A derived class can be complete before its parent, for example an inner
+ * class that extends the outer class.  Its next use has to finish the parent.
+ */
+static void PyJPClass_setInterrupted(PyObject *type)
+{
+	JPClass *cls = PyJPClass_GetClass((PyTypeObject*) type);
+	if (cls != nullptr && !cls->isHostFailed())
+		cls->setHostInterrupted(true);
+	JPPyObject derived = JPPyObject::accept(PyJPClass_subclasses(type, nullptr));
+	if (derived.isNull())
+		return; // GCOVR_EXCL_LINE
+	Py_ssize_t n = PyList_Size(derived.get());
+	for (Py_ssize_t i = 0; i < n; ++i)
+		PyJPClass_setInterrupted(PyList_GetItem(derived.get(), i));
+}
+
+/**
+ * Run the post load step: the initializers of the customizers and the inner
+ * classes.
+ */
+static void PyJPClass_post(JPClass* cls)
+{
+	JP_TRACE("call post");
+	auto *self = (PyObject*) cls->getHost();
+	JPPyObject args = JPPyTuple_Pack(self);
+	// While this runs, a lookup returns the class as it is.
+	cls->setHostInterrupted(false);
+	try
+	{
+		JPPyObject rc = JPPyObject::call(PyObject_Call(_JClassPost, args.get(), nullptr));
+	} catch (JPPythonError& ex)
+	{
+		// The wrapper is cached and cannot be withdrawn.  After an interrupt the
+		// next lookup calls the post load step again.  Any other error marks
+		// the class failed for every later lookup.
+		if (PyErr_GivenExceptionMatches(ex.value().get(), PyExc_Exception))
+			cls->setHostFailed();
+		else
+			PyJPClass_setInterrupted(self);
+		throw;
+	} catch (...)
+	{
+		// GCOVR_EXCL_START
+		cls->setHostFailed();
+		throw;
+		// GCOVR_EXCL_STOP
+	}
+}
+
 void PyJPClass_hook(JPJavaFrame &frame, JPClass* cls)
 {
 	JPContext *context = frame.getContext();
 	auto *host = (PyObject*) cls->getHost();
 	if (host != nullptr)
+	{
+		if (!cls->isHostInterrupted())
+			return;
+		// Finish the parents first.
+		PyJPClass_getBases(frame, cls);
+		PyJPClass_post(cls);
 		return;
+	}
 
 
 	JPPyObject members = JPPyObject::call(PyDict_New());
@@ -1876,6 +1935,11 @@ void PyJPClass_hook(JPJavaFrame &frame, JPClass* cls)
 		}
 	}
 
+	// Get the hints before the type exists.  An interrupt in this call would
+	// otherwise leave a type that is never published.
+	JP_TRACE("get hints");
+	JPPyObject hints = JPPyObject::call(PyObject_Call(_JClassHints, args.get(), nullptr));
+
 	// Call the customizer to make any required changes to the tables.
 	JP_TRACE("call pre");
 	JPPyObject rc = JPPyObject::call(PyObject_Call(_JClassPre, args.get(), nullptr));
@@ -1894,7 +1958,6 @@ void PyJPClass_hook(JPJavaFrame &frame, JPClass* cls)
 	// run, other threads find the class, and without its hints they would
 	// skip its user conversions and pick another overload.
 	JP_TRACE("set hints");
-	JPPyObject hints = JPPyObject::call(PyObject_Call(_JClassHints, args.get(), nullptr));
 	cls->setHints(hints.get());
 
 	// Attach the cache  (adds reference, thus wrapper lives to end of JVM)
@@ -1902,16 +1965,5 @@ void PyJPClass_hook(JPJavaFrame &frame, JPClass* cls)
 	cls->setHost((PyObject*) self);
 
 	// Call the post load routine to attach inner classes
-	JP_TRACE("call post");
-	args = JPPyTuple_Pack(self);
-	try
-	{
-		JPPyObject rc2 = JPPyObject::call(PyObject_Call(_JClassPost, args.get(), nullptr));
-	} catch (...)
-	{
-		// The wrapper is cached and cannot be withdrawn, so mark it failed
-		// for every later lookup.
-		cls->setHostFailed();
-		throw;
-	}
+	PyJPClass_post(cls);
 }

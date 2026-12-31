@@ -15,7 +15,10 @@
 #   See NOTICE file for details.
 #
 # *****************************************************************************
-from threading import Lock
+from contextlib import suppress
+from functools import partial
+from operator import methodcaller
+from threading import RLock
 
 import _jpype
 
@@ -95,9 +98,11 @@ def JImplementationFor(clsname, base=False):
     The method ``__jclass_init__(cls)`` will be called with the constructed
     class as the argument.  This call is used to set methods for all classes
     that derive from the specified class.  Use ``jclass._customize()`` to
-    alter the class methods.  If it raises while a class is being created,
-    that class fails permanently: the first error is raised again by every
-    later lookup of the class.
+    alter the class methods.  If it raises an ``Exception`` while a class is
+    being created, that class fails permanently: the first error is raised
+    again by every later lookup of the class.  After any other error, such as
+    ``KeyboardInterrupt``, the next lookup finishes the class.  The method that
+    was interrupted is then called again from its start.
 
     Using the prototype class as a base class is used mainly to support
     classes which must be derived from a Python type by design.  Use
@@ -186,6 +191,29 @@ def _applyCustomizerImpl(members, proto, sticky, inits, setter):
             setter(p, v)
 
 
+class _Initializers:
+    """ (internal) Several initializers combined into one ``__jclass_init__``.
+
+    The single calls are kept, so that a class whose creation is interrupted
+    doesn't repeat those that are done.
+    """
+
+    def __init__(self, prev, inits, sticky):
+        self.parts = _initializerParts(prev) + inits
+        if sticky:
+            self.parts.append(lambda cls: _applyStickyMethods(cls, sticky))
+
+    def __call__(self, cls):
+        for part in self.parts:
+            part(cls)
+
+
+def _initializerParts(init):
+    if isinstance(init, _Initializers):
+        return list(init.parts)
+    return [init] if init else []
+
+
 def _applyAll(cls, method):
     applied = set()
     todo = [cls]
@@ -198,12 +226,17 @@ def _applyAll(cls, method):
         method(c)
 
 
-def _applyCustomizerPost(cls, proto):
-    """ (internal) Customize a class after it has been created """
+def _customizerSteps(cls, proto):
+    """ (internal) List the calls that add a customizer to an existing class """
+    steps = []
     sticky = []
     inits = []
-    _applyCustomizerImpl(cls.__dict__, proto, sticky, inits,
-                         lambda p, v: cls._customize(p, v))
+    members = cls.__dict__.copy()
+
+    def setter(p, v):
+        members[p] = v
+        steps.append(partial(cls._customize, p, v))
+    _applyCustomizerImpl(members, proto, sticky, inits, setter)
 
     # Merge sticky/inits into the existing __jclass_init__. This has to
     # chain the class's *current* __jclass_init__ (whatever a prior
@@ -215,16 +248,15 @@ def _applyCustomizerPost(cls, proto):
     # registration's sticky methods and __jclass_init__ hooks for such
     # classes (jpype-project/jpype#1476).
     if len(sticky) > 0 or len(inits) > 0:
-        prev = cls.__dict__.get('__jclass_init__', None)
+        setter('__jclass_init__', _Initializers(
+            members.get('__jclass_init__', None), inits, sticky))
+    return steps
 
-        def init(cls):
-            if prev:
-                prev(cls)
-            for m in inits:
-                m(cls)
-            if len(sticky) > 0:
-                _applyStickyMethods(cls, sticky)
-        cls._customize('__jclass_init__', init)
+
+def _applyCustomizerPost(cls, proto):
+    """ (internal) Customize a class after it has been created """
+    for step in _customizerSteps(cls, proto):
+        step()
 
     # Apply a customizer to all derived classes
     if '__jclass_init__' in proto.__dict__:
@@ -241,9 +273,26 @@ class JClassHints(_jpype._JClassHints):
     def __init__(self):
         self.bases = []
         self.implementations = []
-        self.instantiated = False
-        self._registration_lock = Lock()
+        # The finished classes of this name (each class loader can have one)
+        self.instantiated = ()
+        self.failed = False
+        # The state of applyInitializer for each class it has not finished
+        self._unfinished = {}
+        self._registration_lock = RLock()
         self._implementation_count = None
+
+    def _locked(self, func):
+        """ (internal) Call func with the registration lock held. """
+        try:
+            with self._registration_lock:
+                return func()
+        except BaseException:
+            # On some Python versions an interrupt can leave the with statement
+            # with the lock still held: 3.14 before the body starts, 3.8 after
+            # it ends.
+            with suppress(RuntimeError):
+                self._registration_lock.release()
+            raise
 
     def registerClassBase(self, base):
         """ (internal) Add an implementation for a class
@@ -251,31 +300,32 @@ class JClassHints(_jpype._JClassHints):
         Use @JImplementationFor(cls, base=True) to access this.
 
         """
-        with self._registration_lock:
+        def register():
             if self._implementation_count is not None:
                 raise TypeError(
                     "Base classes must be added before class is created")
             self.bases.append(base)
+        self._locked(register)
 
     def registerClassImplementation(self, classname, proto):
         """ (internal) Add an implementation for a class
 
         Use @JImplementationFor(cls) to access this.
         """
-        with self._registration_lock:
+        def register():
             self.implementations.append(proto)
-            instantiated = self.instantiated
+            return self.instantiated or self.failed
 
         # Do not hold the lock while looking up the class or calling hooks.
-        if instantiated:
+        if self._locked(register):
             _applyCustomizerPost(_jpype.JClass(classname), proto)
 
     def applyCustomizers(self, name, bases, members):
         """ (internal) Called by JClass and JArray to customize a newly created class."""
-        with self._registration_lock:
-            extra_bases = self.bases.copy()
-            implementations = self.implementations.copy()
-            self._implementation_count = len(implementations)
+        def snapshot():
+            self._implementation_count = len(self.implementations)
+            return self.bases.copy(), self.implementations.copy()
+        extra_bases, implementations = self._locked(snapshot)
 
         for b in extra_bases:
             bases.insert(0, b)
@@ -291,57 +341,66 @@ class JClassHints(_jpype._JClassHints):
                                  lambda p, v: members.__setitem__(p, v))
 
         if len(sticky) > 0 or len(inits) > 0:
-            def init(cls):
-                for m in inits:
-                    m(cls)
-                if len(sticky) > 0:
-                    _applyStickyMethods(cls, sticky)
-            members['__jclass_init__'] = init
+            members['__jclass_init__'] = _Initializers(None, inits, sticky)
 
     def applyInitializer(self, cls):
         """ (internal) Called after the class is created to apply any customizations
         required by inherited parents.
+
+        An interrupt can stop this at any point.  The next call for the same
+        class then goes on where it stopped.
         """
+        def nextImplementation():
+            if count < len(self.implementations):
+                return self.implementations[count]
+            self.instantiated += (cls,)
+            return None
+
+        def fail():
+            self.failed = True
+
         try:
-            if hasattr(cls, '__jclass_init__'):
-                init = []
-                for base in cls.__mro__:
-                    if '__jclass_init__' in base.__dict__:
-                        init.insert(0, base.__dict__['__jclass_init__'])
-                for func in init:
-                    func(cls)
+            state = self._unfinished.get(cls)
+            if state is None:
+                steps = []
+                for base in reversed(cls.__mro__):
+                    init = base.__dict__.get('__jclass_init__', None)
+                    steps.extend(partial(part, cls)
+                                 for part in _initializerParts(init))
+                state = (self._implementation_count, steps, [])
 
             # Apply implementations registered after applyCustomizers took its
             # snapshot. Registrations during these hooks are drained in the next
             # pass, before new ones start applying themselves retroactively.
-            while True:
-                with self._registration_lock:
-                    pending = self.implementations[self._implementation_count:]
-                    if not pending:
-                        self.instantiated = True
-                        return
-                    self._implementation_count += len(pending)
-                for proto in pending:
-                    _applyCustomizerPost(cls, proto)
-        except BaseException:
+            while cls not in self.instantiated:
+                self._unfinished[cls] = state
+                count, steps, done = state
+                # Being one call into C, this leaves no gap between the return
+                # of a step and its entry in done.
+                done.extend(map(methodcaller('__call__'), steps[len(done):]))
+                proto = self._locked(nextImplementation)
+                if proto is None:
+                    break
+                steps = _customizerSteps(cls, proto)
+                if '__jclass_init__' in proto.__dict__:
+                    method = proto.__dict__['__jclass_init__']
+                    _applyAll(cls, lambda c: steps.append(partial(method, c)))
+                state = (count + 1, steps, [])
+            self._unfinished.pop(cls, None)
+        except Exception:
             # The native wrapper marks the class failed and retains its error.
-            with self._registration_lock:
-                self.instantiated = True
+            self._locked(fail)
             raise
-
-
-_class_hints_lock = Lock()
 
 
 def getClassHints(name):
     if isinstance(name, _jpype._JClass):
         name = name.__name__
-    with _class_hints_lock:
-        hints = _jpype._hints.get(name, None)
-        if not hints:
-            hints = JClassHints()
-            _jpype._hints[name] = hints
-        return hints
+    hints = _jpype._hints.get(name, None)
+    if hints is None:
+        # One atomic call: all threads get the hints of the first one.
+        hints = _jpype._hints.setdefault(name, JClassHints())
+    return hints
 
 
 _jpype._hints = {}
