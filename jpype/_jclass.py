@@ -200,6 +200,12 @@ def _jclassPre(name, bases, members):
 _failedClasses: "dict[str, BaseException]" = {}
 
 
+def _jclassHints(name, *args):
+    # Called by the native hook with the class's name; the hints are attached
+    # before the class becomes visible to other threads.
+    return _jcustomizer.getClassHints(name)
+
+
 def _jclassPost(res, *args):
     try:
         _jclassPostImpl(res)
@@ -231,8 +237,9 @@ def _jclassFailed(name):
 
 def _jclassPostImpl(res):
     # Post customizers
+    # The hints were attached by the native hook before the class was
+    # published (see _jclassHints).
     hints = _jcustomizer.getClassHints(res.__name__)
-    res._hints = hints
     hints.applyInitializer(res)
 
     # Attach public inner classes we find
@@ -344,3 +351,4 @@ _jpype._jclassDoc = _jclassDoc
 _jpype._jclassPre = _jclassPre
 _jpype._jclassPost = _jclassPost
 _jpype._jclassFailed = _jclassFailed
+_jpype._jclassHints = _jclassHints

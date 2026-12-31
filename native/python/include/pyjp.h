@@ -273,6 +273,7 @@ extern PyObject *_JDeprecationWarning;
 extern PyObject *_JClassPre;
 extern PyObject *_JClassPost;
 extern PyObject *_JClassFailed;
+extern PyObject *_JClassHints;
 extern PyObject *_JClassDoc;
 extern PyObject *_JMethodDoc;
 extern PyObject *_JMethodAnnotations;
