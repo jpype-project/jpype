@@ -329,6 +329,26 @@ class JavaProxyTestCase(common.JPypeTestCase):
         self.assertEqual(p.hidden(1), 2)
         self.assertEqual(self.JP.take(), "Hidden.hidden/int")
 
+    def testStaticMethodOfOtherInterface(self):
+        # A class does not inherit the static methods of its interfaces, so
+        # one with the same signature does not hide the instance method,
+        # whichever interface comes first.
+        Static = JClass("jpype.proxy.JavaProxies$StaticGet")
+        for order in ((Static, self.Narrow), (self.Narrow, Static),
+                      (Static, self.Wide, self.Narrow)):
+            p = self.JP.create(*order)
+            with self.subTest(order=[i.__name__ for i in order]):
+                self.assertEqual(self.call(lambda: p.get()), "Narrow.get/String")
+                self.assertEqual(self.call(lambda: type(p).get(p)), "Narrow.get/String")
+                self.assertEqual(self.call(lambda: self.Narrow.get(p)), "Narrow.get/String")
+        self.assertEqual(Static.get(), "static")
+
+    def testStaticMethodWithArgument(self):
+        p = self.JP.staticAndHidden()
+        self.JP.take()
+        self.assertEqual(p.hidden(1), 2)
+        self.assertEqual(self.JP.take(), "Hidden.hidden/int")
+
     def testProxyTarget(self):
         # Each method of a proxy class is called through the method it
         # implements, never the proxy class's own (Android's CheckJNI

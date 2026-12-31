@@ -709,26 +709,30 @@ public class TypeManager
    * interfaces declare a method with different (covariant) return types. The
    * return type selects which of them a call reaches, and that method chooses
    * the Method its InvocationHandler receives.
+   *
+   * A static method of an interface is not a member of the proxy class, so it
+   * is never the target.
    */
   static Method proxyTarget(Class<?> cls, Method method)
   {
-    Method target = findPublicMethod(Object.class, method);
+    Method target = findInstanceMethod(Object.class, method);
     if (target != null)
       return target;
     for (Class<?> intf : cls.getInterfaces())
     {
-      target = findPublicMethod(intf, method);
+      target = findInstanceMethod(intf, method);
       if (target != null)
         return target;
     }
     return method;
   }
 
-  private static Method findPublicMethod(Class<?> cls, Method method)
+  private static Method findInstanceMethod(Class<?> cls, Method method)
   {
     for (Method m : cls.getMethods())
     {
-      if (m.getName().equals(method.getName())
+      if (!Modifier.isStatic(m.getModifiers())
+              && m.getName().equals(method.getName())
               && m.getReturnType() == method.getReturnType()
               && Arrays.equals(m.getParameterTypes(), method.getParameterTypes()))
         return m;

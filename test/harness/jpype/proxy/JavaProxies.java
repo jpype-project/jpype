@@ -46,6 +46,20 @@ public class JavaProxies
     String get();
   }
 
+  /** Static methods with the signatures of Narrow.get() and Hidden.hidden(). */
+  public interface StaticGet
+  {
+    static String get()
+    {
+      return "static";
+    }
+
+    static int hidden(int v)
+    {
+      return -1;
+    }
+  }
+
   interface Hidden
   {
     int hidden(int v);
@@ -72,6 +86,11 @@ public class JavaProxies
   public static Object hidden()
   {
     return create(Hidden.class);
+  }
+
+  public static Object staticAndHidden()
+  {
+    return create(StaticGet.class, Hidden.class);
   }
 
   /** What a Java call through Narrow passes to the handler. */
