@@ -1,1 +1,1 @@
-Fixed a race on free-threaded Python in which threads converting the same Python proxy to Java for the first time each created a Java object, so one proxy became several Java objects; it now always has exactly one.
+Fixed a race on free-threaded Python in which threads converting the same Python proxy to Java for the first time each created a Java object; a proxy now never has more than one Java object at a time.  As before, once Java holds no reference to it, the next conversion creates a new one.
