@@ -67,6 +67,28 @@ class ShutdownSignalWarningTest(unittest.TestCase):
         self.assertIn(b"done", result.stdout)
         self.assertNotIn(b"signal handlers were replaced", result.stderr)
 
+    def testShutdownWithoutDestroy(self):
+        # With jpype.config.destroy_jvm = False, shutdownJVM() leaves the JVM
+        # running: it does not destroy it, and must not take the claim that
+        # the JVM is gone.  A second shutdownJVM() and the atexit hook then
+        # shut down again without destroying it either.
+        script = (
+            "import jpype, jpype.config\n"
+            "jpype.config.destroy_jvm = False\n"
+            "jpype.startJVM(convertStrings=False)\n"
+            "jpype.shutdownJVM()\n"
+            "print('started', jpype.isJVMStarted())\n"
+            "jpype.shutdownJVM()\n"
+            "print('done')\n"
+        )
+        result = subprocess.run([sys.executable, "-c", script],
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                timeout=120)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(b"started True", result.stdout, result.stdout + result.stderr)
+        self.assertIn(b"done", result.stdout)
+        self.assertNotIn(b"signal handlers were replaced", result.stderr)
+
     # Starts its own threads; parallel copies only add JVM subprocesses.
     @common.threadUnsafe
     def testConcurrentShutdown(self):
