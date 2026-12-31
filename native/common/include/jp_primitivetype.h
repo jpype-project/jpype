@@ -43,7 +43,7 @@ public:
 	virtual Py_ssize_t getItemSize() = 0;
 	virtual void copyElements(JPJavaFrame &frame,
 			jarray a, jsize start, jsize len,
-			void* memory, int offset) = 0;
+			void* memory, Py_ssize_t offset) = 0;
 
 	virtual PyObject *newMultiArray(JPJavaFrame &frame,
 			JPPyBuffer& view, int subs, int base, jobject dims) = 0;

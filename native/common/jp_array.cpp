@@ -188,6 +188,10 @@ JPArrayView::JPArrayView(JPArray* array, jobject collection)
 		for (int i = 0; i < dims; ++i)
 		{
 			m_Shape[i] = shape2[i];
+			// Rows may be shared, so a small heap can describe more bytes
+			// than a 32 bit process can address.  Lengths are never zero.
+			if (m_Shape[i] > PY_SSIZE_T_MAX / sz)
+				JP_RAISE(PyExc_BufferError, "Java array is too large to view");
 			sz *= m_Shape[i];
 		}
 		accessor.abort();
@@ -205,13 +209,13 @@ JPArrayView::JPArrayView(JPArray* array, jobject collection)
 	m_Owned = true;
 
 	// All remaining elements are primitive arrays to be unpacked
-	int offset = 0;
+	Py_ssize_t offset = 0;
 	Py_ssize_t last = m_Shape[dims - 1];
 	for (Py_ssize_t i = 0; i < len - 2; i++)
 	{
 		auto a1 = (jarray) frame.GetObjectArrayElement((jobjectArray) collection, (jsize) i + 2);
 		componentType->copyElements(frame, a1, 0, (jsize) last, m_Memory, offset);
-		offset += (int) (itemsize * last);
+		offset += itemsize * last;
 		frame.DeleteLocalRef(a1);
 	}
 

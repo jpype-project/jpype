@@ -346,7 +346,7 @@ Py_ssize_t JPBooleanType::getItemSize()
 }
 
 void JPBooleanType::copyElements(JPJavaFrame &frame, jarray a, jsize start, jsize len,
-		void* memory, int offset)
+		void* memory, Py_ssize_t offset)
 {
 	auto* b = (jboolean*) ((char*) memory + offset);
 	frame.GetBooleanArrayRegion((jbooleanArray) a, start, len, b);

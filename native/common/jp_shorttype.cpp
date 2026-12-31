@@ -304,7 +304,7 @@ Py_ssize_t JPShortType::getItemSize()
 }
 
 void JPShortType::copyElements(JPJavaFrame &frame, jarray a, jsize start, jsize len,
-		void* memory, int offset)
+		void* memory, Py_ssize_t offset)
 {
 	auto* b = (jshort*) ((char*) memory + offset);
 	frame.GetShortArrayRegion((jshortArray) a, start, len, b);

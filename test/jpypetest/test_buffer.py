@@ -107,6 +107,17 @@ class BufferTestCase(common.JPypeTestCase):
         self.assertTrue(bytes(ja[::-2]) ==
                         bytes(np.array(data[::-2], dtype=np.int32)))
 
+    @common.unittest.skipUnless(sys.maxsize < 2**32, "needs a 32 bit build")
+    def testViewTooLargeToAddress(self):
+        # Every row is the same array, so a few MiB of Java heap describe
+        # more bytes than this process can address.
+        row = JArray(JByte)(1 << 20)
+        outer = JArray(JByte, 2)(4097)
+        for i in range(len(outer)):
+            outer[i] = row
+        with self.assertRaises(BufferError):
+            memoryview(outer)
+
     def executeConvert(self, jtype, dtype):
         n = 100
         na = np.random.randint(0, 1, size=n).astype(np.bool_)

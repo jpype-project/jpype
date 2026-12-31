@@ -303,7 +303,7 @@ Py_ssize_t JPFloatType::getItemSize()
 }
 
 void JPFloatType::copyElements(JPJavaFrame &frame, jarray a, jsize start, jsize len,
-		void* memory, int offset)
+		void* memory, Py_ssize_t offset)
 {
 	auto* b = (jfloat*) ((char*) memory + offset);
 	frame.GetFloatArrayRegion((jfloatArray) a, start, len, b);
