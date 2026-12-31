@@ -521,17 +521,22 @@ static int PyJPClass_checkCreate(PyObject *bases, PyObject *kwargs)
 		return -1;
 	}
 
-	// Watch for final classes
-	Py_ssize_t len = PyTuple_Size(bases);
-	for (Py_ssize_t i = 0; i < len; ++i)
+	// The fault point keeps its old name, so test_coverage can still skip
+	// the check.
+	JP_BLOCK("PyJPClass_new::verify")
 	{
-		PyObject *item = PyTuple_GetItem(bases, i);
-		JPClass *cls = PyJPClass_getJPClass(item);
-		if (cls != nullptr && cls->isFinal())
+		// Watch for final classes
+		Py_ssize_t len = PyTuple_Size(bases);
+		for (Py_ssize_t i = 0; i < len; ++i)
 		{
-			PyErr_Format(PyExc_TypeError, "Cannot extend final class '%s'",
-					((PyTypeObject*) item)->tp_name);
-			return -1;
+			PyObject *item = PyTuple_GetItem(bases, i);
+			JPClass *cls = PyJPClass_getJPClass(item);
+			if (cls != nullptr && cls->isFinal())
+			{
+				PyErr_Format(PyExc_TypeError, "Cannot extend final class '%s'",
+						((PyTypeObject*) item)->tp_name);
+				return -1;
+			}
 		}
 	}
 	return 0;
