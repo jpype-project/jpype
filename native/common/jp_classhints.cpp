@@ -878,7 +878,10 @@ public:
 	JPMatch::Type matches(JPClass *cls, JPMatch &match)  override
 	{
 		JP_TRACE_IN("JPConversionBoxBoolean::matches");
-		if (!PyBool_Check(match.object))
+		// numpy.bool_ is not a subclass of bool, and left to the number
+		// conversions below it would arrive as a number.
+		if (!PyBool_Check(match.object)
+				&& !PyJP_IsInstanceSingle(match.object, (PyTypeObject*) _numpy_bool_type))
 			return match.type = JPMatch::_none;
 		match.conversion = this;
 		match.closure = JPContext_global->_java_lang_Boolean;

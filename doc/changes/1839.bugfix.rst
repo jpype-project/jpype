@@ -1,0 +1,5 @@
+A ``numpy.bool_`` given where Java takes an ``Object``, such as an element of a
+collection, now arrives as :jobj:`java.lang.Boolean`.  Before, it arrived as a
+number: a ``Double`` of 1.0 or 0.0, or a ``Long`` with a NumPy release which
+gives ``bool_`` an ``__index__`` (before 2.3).  Code which relied on receiving a
+number should pass ``float(x)`` or ``int(x)``.
