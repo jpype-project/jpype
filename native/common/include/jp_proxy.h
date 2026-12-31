@@ -46,6 +46,7 @@ public:
 	JPObjectRef   m_Proxy;
 	JPClassList   m_InterfaceClasses;
 	jweak         m_Ref;
+	JPMutex       m_Lock;  // serializes getProxy(), which creates the Java object once
 } ;
 
 class JPProxyDirect : public JPProxy
