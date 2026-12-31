@@ -17,6 +17,7 @@ package org.jpype.manager;
 
 import java.lang.reflect.Executable;
 import java.lang.reflect.Field;
+import java.lang.reflect.Member;
 
 /**
  * Interface for creating new resources used by JPype.
@@ -80,6 +81,30 @@ public interface TypeFactory
           int modifiers);
 
   /**
+   * Create a class type for a functional interface.
+   *
+   * @param context JPContext object
+   * @param cls
+   * @param superClass
+   * @param interfaces
+   * @param modifiers
+   * @param name
+   * @param method is the name of the method to implement.
+   * @return the pointer to the JPClass.
+   */
+  default long defineFunctionalClass(
+          long context,
+          Class cls,
+          String name,
+          long superClass,
+          long[] interfaces,
+          int modifiers,
+          String method)
+  {
+    return defineObjectClass(context, cls, name, superClass, interfaces, modifiers);
+  }
+
+  /**
    * Define a primitive types.
    *
    * @param context JPContext object
@@ -97,6 +122,20 @@ public interface TypeFactory
 
 //</editor-fold>
 //<editor-fold desc="members" defaultstate="collapsed">
+  /**
+   * Get the JNI id of a member and drop it.
+   * <p>
+   * This makes the JVM run the static initializer of the class if it has not
+   * run, so the methods below run no user code.
+   *
+   * @param context JPContext object
+   * @param member is a field, a method or a constructor.
+   * @param isField is true for a field.
+   */
+  default void prepareMember(long context, Member member, boolean isField)
+  {
+  }
+
   /**
    * Called after a class is constructed to populate the required fields and
    * methods.

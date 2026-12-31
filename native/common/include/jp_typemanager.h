@@ -41,15 +41,40 @@ public:
 	JPClass* findClassForObject(jobject obj);
 	void populateMethod(void* method, jobject obj);
 	void populateMembers(JPClass* cls);
+
+	/**
+	 * Get the name and the binary name of each public inner class in turn.
+	 *
+	 * This runs no class loader.  The members of the class must be filled in.
+	 *
+	 * @return a list of Java strings, or null if there is no inner class.
+	 */
+	jobjectArray getInnerClasses(JPJavaFrame& frame, JPClass* cls);
+
+	/**
+	 * Load an inner class by its binary name.
+	 */
+	jclass findInnerClass(JPJavaFrame& frame, JPClass* outer, const string& name);
     int interfaceParameterCount(JPClass* cls);
 
 private:
+	/**
+	 * Wrap a class without the GIL, which must be held on entry.
+	 *
+	 * This can run a class loader, which may wait for another thread.
+	 */
+	JPClass* findUnknownClass(JPJavaFrame& frame, jmethodID method, jvalue* arg);
+
 	JPObjectRef m_JavaTypeManager;
+	jmethodID m_FindKnownClass;
+	jmethodID m_FindKnownClassForObject;
 	jmethodID m_FindClass;
-	jmethodID m_FindClassByName;
+	jmethodID m_LookupByName;
 	jmethodID m_FindClassForObject;
 	jmethodID m_PopulateMethod;
 	jmethodID m_PopulateMembers;
+	jmethodID m_GetInnerClasses;
+	jmethodID m_FindInnerClass;
     jmethodID m_InterfaceParameterCount;
 } ;
 

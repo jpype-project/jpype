@@ -181,8 +181,6 @@ JNIEXPORT jlong JNICALL Java_org_jpype_manager_TypeFactoryNative_defineObjectCla
 		return (jlong) new JPClass(frame, cls, className, (JPClass*) superClass, interfaces, modifiers);
 	}
 
-	if (JPModifier::isFunctional(modifiers))
-		return (jlong) new JPFunctional(frame, cls, className, (JPClass*) superClass, interfaces, modifiers);
 	if (JPModifier::isBuffer(modifiers))
 		return (jlong) new JPBufferType(frame, cls, className, (JPClass*) superClass, interfaces, modifiers);
 	// Certain classes require special implementations
@@ -293,6 +291,26 @@ JNIEXPORT jlong JNICALL Java_org_jpype_manager_TypeFactoryNative_defineObjectCla
 	JP_JAVA_CATCH(0);  // GCOVR_EXCL_LINE
 }
 
+JNIEXPORT jlong JNICALL Java_org_jpype_manager_TypeFactoryNative_defineFunctionalClass(
+		JNIEnv *env, jobject self, jlong contextPtr,
+		jclass cls,
+		jstring name,
+		jlong superClass,
+		jlongArray interfacePtrs,
+		jint modifiers,
+		jstring method)
+{
+	JPJavaFrame frame = JPJavaFrame::external(env);
+	JP_JAVA_TRY("JPTypeFactory_defineFunctionalClass");
+	string className = frame.toStringUTF8(name);
+	JP_TRACE(className);
+	JPClassList interfaces;
+	convert(frame, interfacePtrs, interfaces);
+	return (jlong) new JPFunctional(frame, cls, className, (JPClass*) superClass, interfaces, modifiers,
+			frame.toStringUTF8(method));
+	JP_JAVA_CATCH(0);  // GCOVR_EXCL_LINE
+}
+
 JNIEXPORT jlong JNICALL Java_org_jpype_manager_TypeFactoryNative_definePrimitive(
 		JNIEnv *env, jobject self, jlong contextPtr,
 		jstring name,
@@ -376,6 +394,20 @@ JNIEXPORT void JNICALL Java_org_jpype_manager_TypeFactoryNative_assignMembers(
 			methodList,
 			fieldList);
 	return;
+	JP_JAVA_CATCH();  // GCOVR_EXCL_LINE
+}
+
+JNIEXPORT void JNICALL Java_org_jpype_manager_TypeFactoryNative_prepareMember(
+		JNIEnv *env, jobject self, jlong contextPtr,
+		jobject member,
+		jboolean isField)
+{
+	JPJavaFrame frame = JPJavaFrame::external(env);
+	JP_JAVA_TRY("JPTypeFactory_prepareMember");
+	if (isField)
+		frame.FromReflectedField(member);
+	else
+		frame.FromReflectedMethod(member);
 	JP_JAVA_CATCH();  // GCOVR_EXCL_LINE
 }
 

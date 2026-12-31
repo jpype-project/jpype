@@ -138,7 +138,9 @@ string JPClass::toString() const
 	if (JPContext_global == nullptr)
 		return m_CanonicalName;  // GCOVR_EXCL_LINE
 	JPJavaFrame frame = JPJavaFrame::outer();
-	return frame.toString(m_Class.get());
+	// A trace may be made without the GIL, which frame.toString() needs.
+	return frame.toStringUTF8((jstring) frame.CallObjectMethodA(
+			(jobject) m_Class.get(), JPContext_global->m_Object_ToStringID, nullptr));
 }
 // GCOVR_EXCL_STOP
 
@@ -148,7 +150,7 @@ string JPClass::getName() const
 	if (JPContext_global == nullptr)
 		return m_CanonicalName;  // GCOVR_EXCL_LINE
 	JPJavaFrame frame = JPJavaFrame::outer();
-	return frame.toString(frame.CallObjectMethodA(
+	return frame.toStringUTF8((jstring) frame.CallObjectMethodA(
 			(jobject) m_Class.get(), JPContext_global->m_Class_GetNameID, nullptr));
 }
 
@@ -407,7 +409,9 @@ JPPyObject JPClass::convertToPythonObject(JPJavaFrame& frame, jvalue value, bool
 		obj = JPPyObject::claim(obj2);
 	}
 
-	// Fill in the Java slot
+	// Fill in the Java slot.  If the JVM was shut down while the GIL was given
+	// up above, cls is deleted.
+	assertJVMRunning(JPContext_global, JP_STACKINFO());
 	PyJPValue_assignJavaSlot(frame, obj.get(), JPValue(cls, value));
 	return obj;
 	JP_TRACE_OUT;

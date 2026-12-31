@@ -1,0 +1,14 @@
+Public inner classes are now built when they are first used, not together with
+the outer class.  An inner class that needs a missing library, or whose
+customizer fails, no longer makes the outer class unusable: the error is raised
+when that inner class is used, also by ``hasattr()`` and by tools that read every
+attribute, such as ``inspect.getmembers()``.  (Without a class file to read, as
+on Android, a missing library still fails the outer class.)  Another thread can
+no longer get a class without its inner classes, except that a member of the
+same name is visible until the customizers of the class have run.  The class
+loader that finds inner classes no longer runs while other threads wait to build
+a wrapper, and the static initializer of a class no longer runs while JPype's
+list of classes is locked.  ``Outer.Inner`` and ``dir(Outer)`` are as before, but
+``vars(Outer)["Inner"]`` is now a descriptor, as it is for fields, a customizer of
+an inner class runs at the first use of that class, and an inner class that was
+not used before ``shutdownJVM()`` raises ``JVMNotRunning`` after it.

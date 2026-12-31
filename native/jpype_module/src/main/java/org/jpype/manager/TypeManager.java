@@ -29,24 +29,35 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.nio.Buffer;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Iterator;
 import java.util.LinkedList;
 import java.util.List;
+import java.util.Set;
 import java.util.TreeSet;
+import java.util.concurrent.ConcurrentHashMap;
 import org.jpype.JPypeContext;
 import org.jpype.JPypeUtilities;
 import org.jpype.proxy.JPypeProxy;
 
 /**
- *
+ * The list of the Java classes that JPype knows, with their C++ resources.
+ * <p>
+ * Reflection on a class can call its class loader, which may be user code that
+ * waits for another thread. So the monitor of this object is never held while
+ * a class is examined. Each step first reads what it needs with no lock and
+ * keeps it, then takes the monitor to check that no other thread was faster,
+ * to define the C++ resources and to store them. The factory methods called
+ * at that point run no other Java code and do not need the GIL.
  */
 public class TypeManager
 {
 
   public long context = 0;
   public boolean isStarted = false;
-  public boolean isShutdown = false;
-  public HashMap<Class, ClassDescriptor> classMap = new HashMap<>();
+  public volatile boolean isShutdown = false;
+  // Read without the monitor, changed only with it.
+  public final ConcurrentHashMap<Class, ClassDescriptor> classMap = new ConcurrentHashMap<>();
   public TypeFactory typeFactory = null;
   public TypeAudit audit = null;
   private ClassDescriptor java_lang_Object;
@@ -65,14 +76,17 @@ public class TypeManager
   }
 
 //<editor-fold desc="interface">
-  public synchronized void init()
+  public void init()
   {
     try
     {
-      if (isStarted)
-        throw new RuntimeException("Cannot be restarted");
-      isStarted = true;
-      isShutdown = false;
+      synchronized (this)
+      {
+        if (isStarted)
+          throw new RuntimeException("Cannot be restarted");
+        isStarted = true;
+        isShutdown = false;
+      }
 
       // Create the required minimum classes
       this.java_lang_Object = createClass(Object.class, true);
@@ -114,48 +128,76 @@ public class TypeManager
   }
 
   /**
+   * Find the wrapper of a class that is already known.
+   * <p>
+   * This runs no class loader and waits for no lock, so it may be called with
+   * the GIL held.
+   *
+   * @param cls
+   * @return the JPClass, or 0 if {@link #findClass} has to be asked.
+   */
+  public long findKnownClass(Class<?> cls)
+  {
+    if (cls == null)
+      return 0;
+    ClassDescriptor desc = this.classMap.get(cls);
+    if (desc == null && isLambda(cls))
+      desc = this.classMap.get(cls.getInterfaces()[0]);
+    // An anonymous class that is named by a member has a wrapper of its own,
+    // but its objects use another one.
+    if (desc == null || desc.isAnonymousClass)
+      return 0;
+    return desc.classPtr;
+  }
+
+  /**
    * Find a wrapper for a class.
    * <p>
-   * Creates one if needed. This a front end used by JPype.
+   * Creates one if needed. This a front end used by JPype. It can run the class
+   * loader of the class, so it must not be called with a lock or the GIL held.
    *
    * @param cls
    * @return the JPClass, or 0 it one cannot be created.
    */
-  public synchronized long findClass(Class<?> cls)
+  public long findClass(Class<?> cls)
   {
-    if (cls == null)
-      return 0;
-    if (this.isShutdown)
-      return 0;
+    long out = findKnownClass(cls);
+    if (out != 0 || cls == null)
+      return out;
 
-    long out;
+    try
+    {
+      if (isLambda(cls))
+      {
+        // If is it lambda, we need a special wrapper
+        // we don't want to create a class each time in that case.
+        // Thus use the parent interface for this class
+        return getClass(cls.getInterfaces()[0]).classPtr;
+      }
+
+      if (cls.isAnonymousClass())
+      {
+        // This one is more of a burden.  It depends what whether is was
+        // anonymous extends or implements.
+        if (cls.getInterfaces().length == 1)
+          return getClass(cls.getInterfaces()[0]).classPtr;
+        return createAnonymous(getClass(cls.getSuperclass()));
+      }
+
+      // Just a regular class
+      return getClass(cls).classPtr;
+    } catch (ShutdownException ex)
+    {
+      return 0;
+    }
+  }
+
+  private static boolean isLambda(Class<?> cls)
+  {
     // Lambda classes are named Outer$$Lambda$N/0x... up to JDK 20 and
     // Outer$$Lambda/0x... from JDK 21, so only match the common "$$Lambda".
-    if (cls.isSynthetic() && cls.getName().contains("$$Lambda")
-            && cls.getInterfaces().length > 0)
-    {
-      // If is it lambda, we need a special wrapper
-      // we don't want to create a class each time in that case.
-      // Thus use the parent interface for this class
-      out = getClass(cls.getInterfaces()[0]).classPtr;
-    } else if (cls.isAnonymousClass())
-    {
-      // This one is more of a burden.  It depends what whether is was
-      // anonymous extends or implements.
-      if (cls.getInterfaces().length == 1)
-        out = getClass(cls.getInterfaces()[0]).classPtr;
-      else
-      {
-        ClassDescriptor parent = getClass(cls.getSuperclass());
-        out = createAnonymous(parent);
-      }
-    } else
-    {
-      // Just a regular class
-      out = getClass(cls).classPtr;
-    }
-
-    return out;
+    return cls.isSynthetic() && cls.getName().contains("$$Lambda")
+            && cls.getInterfaces().length > 0;
   }
 
   /**
@@ -260,43 +302,48 @@ public class TypeManager
     return null;
   }
 
-  public synchronized void populateMethod(long wrapper, Executable method)
+  public void populateMethod(long wrapper, Executable method)
   {
     if (method == null)
       return;
 
-    long returnType = 0;
-    if (method instanceof Method)
-    {
-      returnType = getClass(((Method) method).getReturnType()).classPtr;
-    }
-
-    Class<?>[] params = method.getParameterTypes();
-    int i = 0;
-    long[] paramPtrs;
-    if (!Modifier.isStatic(method.getModifiers()) && !(method instanceof Constructor))
-    {
-      paramPtrs = new long[params.length + 1];
-      paramPtrs[0] = getClass(method.getDeclaringClass()).classPtr;
-      i++;
-    } else
-    {
-      paramPtrs = new long[params.length];
-    }
-
-    // Copy in the parameters
-    for (Class<?> p : params)
-    {
-      paramPtrs[i] = getClass(p).classPtr;
-      i++;
-    }
-
     try
     {
-      typeFactory.populateMethod(context, wrapper, returnType, paramPtrs);
-    } catch (Exception ex)
+      ClassDescriptor returnType = null;
+      if (method instanceof Method)
+        returnType = getClass(((Method) method).getReturnType());
+
+      Class<?>[] params = method.getParameterTypes();
+      int i = 0;
+      ClassDescriptor[] paramTypes;
+      if (!Modifier.isStatic(method.getModifiers()) && !(method instanceof Constructor))
+      {
+        paramTypes = new ClassDescriptor[params.length + 1];
+        paramTypes[0] = getClass(method.getDeclaringClass());
+        i++;
+      } else
+      {
+        paramTypes = new ClassDescriptor[params.length];
+      }
+
+      // Copy in the parameters
+      for (Class<?> p : params)
+      {
+        paramTypes[i] = getClass(p);
+        i++;
+      }
+
+      synchronized (this)
+      {
+        // The shutdown takes the wrapper, so it must not be used after it.
+        checkRunning();
+        typeFactory.populateMethod(context, wrapper,
+                returnType == null ? 0 : returnType.classPtr,
+                getPointers(paramTypes));
+      }
+    } catch (ShutdownException ex)
     {
-      ex.printStackTrace();
+      // The caller finds the JVM stopped.
     }
   }
 
@@ -324,17 +371,33 @@ public class TypeManager
   public long findClassForObject(Object object) throws InterruptedException
   {
     JPypeContext.clearInterrupt(true);
-    if (object == null)
-      return 0;
+    return this.findClass(getWrappedClass(object));
+  }
 
-    Class cls = object.getClass();
+  /**
+   * Get the class for an object if it is already known.
+   *
+   * @param object is the object to interrogate.
+   * @return the C++ portion, or 0 if {@link #findClassForObject} has to be
+   * asked.
+   * @throws java.lang.InterruptedException
+   * @see #findKnownClass
+   */
+  public long findKnownClassForObject(Object object) throws InterruptedException
+  {
+    JPypeContext.clearInterrupt(true);
+    return this.findKnownClass(getWrappedClass(object));
+  }
+
+  private static Class<?> getWrappedClass(Object object)
+  {
+    if (object == null)
+      return null;
+    Class<?> cls = object.getClass();
     if (Proxy.isProxyClass(cls)
             && (Proxy.getInvocationHandler(object) instanceof JPypeProxy))
-    {
-      return this.findClass(JPypeProxy.class);
-    }
-
-    return this.findClass(cls);
+      return JPypeProxy.class;
+    return cls;
   }
 
   /**
@@ -378,6 +441,40 @@ public class TypeManager
 //</editor-fold>
 //<editor-fold desc="classes" defaultstate="defaultstate">
 
+  /**
+   * Thrown to leave the creation of a class or its members when the C++
+   * resources have been given up.
+   */
+  private static class ShutdownException extends RuntimeException
+  {
+    ShutdownException()
+    {
+      super("JPype is shut down", null, false, false);
+    }
+  }
+
+  // Made in advance, as it is thrown with the monitor held and loading its
+  // class can call a class loader.
+  private static final ShutdownException SHUTDOWN = new ShutdownException();
+
+  // Call with the monitor held.
+  private void checkRunning()
+  {
+    if (this.isShutdown)
+      throw SHUTDOWN;
+  }
+
+  // Call with the monitor held, as the shutdown clears the pointers.
+  private static long[] getPointers(ClassDescriptor[] classes)
+  {
+    long[] out = new long[classes.length];
+    for (int i = 0; i < classes.length; ++i)
+      out[i] = classes[i].classPtr;
+    return out;
+  }
+
+  // The parents and the component type of a class are made known before the
+  // class itself.  They never lead back to it, so this ends.
   private ClassDescriptor getClass(Class cls)
   {
     if (cls == null)
@@ -406,10 +503,10 @@ public class TypeManager
     if (cls.isArray())
       return this.createArrayClass(cls);
 
-    return createOrdinaryClass(cls, special, true);
+    return createOrdinaryClass(cls, special);
   }
 
-  private ClassDescriptor createOrdinaryClass(Class<?> cls, boolean special, boolean bases)
+  private ClassDescriptor createOrdinaryClass(Class<?> cls, boolean special)
   {
     // Verify the class will be loadable prior to creating the class.
     // If we fail to do this then the class may end up crashing later when the
@@ -419,32 +516,13 @@ public class TypeManager
 
     // Object classes are more work as we need the super information as well.
     // Make sure all base classes are loaded
-    Class<?> superClass = cls.getSuperclass();
+    ClassDescriptor superClass = this.getClass(cls.getSuperclass());
+
+    // Make sure all interfaces are loaded.
     Class<?>[] interfaces = cls.getInterfaces();
-    ClassDescriptor[] parents = new ClassDescriptor[interfaces.length + 1];
-    long[] interfacesPtr = null;
-    long superClassPtr = 0;
-    superClassPtr = 0;
-    if (superClass != null)
-    {
-      parents[0] = this.getClass(superClass);
-      superClassPtr = parents[0].classPtr;
-    }
-
-    if (bases)
-    {
-      interfacesPtr = new long[interfaces.length];
-
-      // Make sure all interfaces are loaded.
-      for (int i = 0; i < interfaces.length; ++i)
-      {
-        parents[i + 1] = this.getClass(interfaces[i]);
-        interfacesPtr[i] = parents[i + 1].classPtr;
-      }
-    } else
-    {
-      interfacesPtr = new long[0];
-    }
+    ClassDescriptor[] parents = new ClassDescriptor[interfaces.length];
+    for (int i = 0; i < interfaces.length; ++i)
+      parents[i] = this.getClass(interfaces[i]);
 
     // Set up the modifiers
     int modifiers = cls.getModifiers() & 0xffff;
@@ -454,7 +532,7 @@ public class TypeManager
       modifiers |= ModifierCode.THROWABLE.value;
     if (Serializable.class.isAssignableFrom(cls))
       modifiers |= ModifierCode.SERIALIZABLE.value;
-    if (Arrays.asList(cls.getInterfaces()).contains(Comparable.class))
+    if (Arrays.asList(interfaces).contains(Comparable.class))
       modifiers |= ModifierCode.COMPARABLE.value;
     if (Buffer.class.isAssignableFrom(cls))
       modifiers |= ModifierCode.BUFFER.value | ModifierCode.SPECIAL.value;
@@ -465,33 +543,80 @@ public class TypeManager
       modifiers |= ModifierCode.FUNCTIONAL.value | ModifierCode.SPECIAL.value;
 
     // FIXME watch out for anonyous and lambda here.
-    String name = cls.getCanonicalName();
+    String name = getCanonicalName(cls);
     if (name == null)
       name = cls.getName();
 
-    // Create the JPClass
-    long classPtr = typeFactory.defineObjectClass(context, cls, name,
-            superClassPtr,
-            interfacesPtr,
-            modifiers);
+    boolean anonymous = cls.isAnonymousClass();
 
-    // Cache the wrapper.
-    ClassDescriptor out = new ClassDescriptor(cls, classPtr, method);
-    this.classMap.put(cls, out);
-    return out;
+    synchronized (this)
+    {
+      checkRunning();
+      ClassDescriptor out = this.classMap.get(cls);
+      if (out != null)
+        return out;
+
+      // Create the JPClass
+      long superClassPtr = superClass == null ? 0 : superClass.classPtr;
+      long classPtr;
+      if (method != null)
+        classPtr = typeFactory.defineFunctionalClass(context, cls, name,
+                superClassPtr,
+                getPointers(parents),
+                modifiers,
+                method.getName());
+      else
+        classPtr = typeFactory.defineObjectClass(context, cls, name,
+                superClassPtr,
+                getPointers(parents),
+                modifiers);
+
+      // Cache the wrapper.
+      out = new ClassDescriptor(cls, classPtr, method);
+      out.isAnonymousClass = anonymous;
+      this.classMap.put(cls, out);
+      return out;
+    }
+  }
+
+  /**
+   * Get the name of a class as Java code writes it.
+   *
+   * @return the name, or null if it has none.
+   */
+  private static String getCanonicalName(Class<?> cls)
+  {
+    try
+    {
+      return cls.getCanonicalName();
+    } catch (LinkageError ex)
+    {
+      // JDK 11 can load the other inner classes of the outer class here, which
+      // this class does not need.
+      if (cls.isArray())
+        return getCanonicalName(cls.getComponentType()) + "[]";
+      return cls.getName().replace('$', '.');
+    }
   }
 
   private long createAnonymous(ClassDescriptor parent)
   {
-    if (parent.anonymous != 0)
-      return parent.anonymous;
+    long out = parent.anonymous;
+    if (out != 0)
+      return out;
 
-    parent.anonymous = typeFactory.defineObjectClass(context,
-            parent.cls, parent.cls.getCanonicalName() + "$Anonymous",
-            parent.classPtr,
-            null,
-            ModifierCode.ANONYMOUS.value);
-    return parent.anonymous;
+    String name = parent.cls.getCanonicalName() + "$Anonymous";
+    synchronized (this)
+    {
+      checkRunning();
+      if (parent.anonymous == 0)
+        parent.anonymous = typeFactory.defineObjectClass(context,
+                parent.cls, name,
+                parent.classPtr,
+                null,
+                ModifierCode.ANONYMOUS.value);
+      return parent.anonymous;
+    }
   }
 
   ClassDescriptor createArrayClass(Class cls)
@@ -505,16 +630,25 @@ public class TypeManager
     if (!name.endsWith(";"))
       modifiers |= ModifierCode.PRIMITIVE_ARRAY.value;
 
-    long classPtr = typeFactory
-            .defineArrayClass(context, cls,
-                    cls.getCanonicalName(),
-                    this.java_lang_Object.classPtr,
-                    componentTypePtr,
-                    modifiers);
+    String arrayName = getCanonicalName(cls);
+    synchronized (this)
+    {
+      checkRunning();
+      ClassDescriptor out = this.classMap.get(cls);
+      if (out != null)
+        return out;
 
-    ClassDescriptor out = new ClassDescriptor(cls, classPtr, null);
-    this.classMap.put(cls, out);
-    return out;
+      long classPtr = typeFactory
+              .defineArrayClass(context, cls,
+                      arrayName,
+                      this.java_lang_Object.classPtr,
+                      componentTypePtr,
+                      modifiers);
+
+      out = new ClassDescriptor(cls, classPtr, null);
+      this.classMap.put(cls, out);
+      return out;
+    }
   }
 
   /**
@@ -526,26 +660,44 @@ public class TypeManager
    */
   private void createPrimitive(String name, Class cls, Class boxed)
   {
-    long classPtr = typeFactory.definePrimitive(context,
-            name,
-            cls,
-            this.getClass(boxed).classPtr,
-            cls.getModifiers() & 0xffff);
-    this.classMap.put(cls, new ClassDescriptor(cls, classPtr, null));
+    ClassDescriptor boxedClass = this.getClass(boxed);
+    synchronized (this)
+    {
+      checkRunning();
+      long classPtr = typeFactory.definePrimitive(context,
+              name,
+              cls,
+              boxedClass.classPtr,
+              cls.getModifiers() & 0xffff);
+      this.classMap.put(cls, new ClassDescriptor(cls, classPtr, null));
+    }
   }
 
 //</editor-fold>
 //<editor-fold desc="members" defaultstate="collapsed">
-  public synchronized void populateMembers(Class cls)
+  /**
+   * Fill in the members of a class and of all the classes it inherits from.
+   * <p>
+   * Like {@link #findClass}, this can run a class loader.
+   *
+   * @param cls is a class that is known.
+   */
+  public void populateMembers(Class cls)
   {
     ClassDescriptor desc = this.classMap.get(cls);
     if (desc == null)
+    {
+      // After the shutdown the caller finds the JVM stopped.
+      if (this.isShutdown)
+        return;
       throw new RuntimeException("Class not loaded");
-    if (desc.fields != null)
-      return;
+    }
     try
     {
-      createMembers(desc);
+      populateMembers(desc);
+    } catch (ShutdownException ex)
+    {
+      // The caller finds the JVM stopped.
     } catch (Exception ex)
     {
       ex.printStackTrace(System.out);
@@ -553,11 +705,138 @@ public class TypeManager
     }
   }
 
-  private void createMembers(ClassDescriptor desc)
+  private void populateMembers(ClassDescriptor desc)
   {
-    this.createFields(desc);
-    this.createConstructorDispatch(desc);
-    this.createMethodDispatches(desc);
+    if (desc.isPopulated)
+      return;
+
+    // The Python wrapper of a class needs the members of all its parents, and
+    // the overloads of this class refer to the ones it inherits.
+    Class<?> superClass = desc.cls.getSuperclass();
+    if (superClass != null)
+      populateMembers(getClass(superClass));
+    for (Class<?> intf : desc.cls.getInterfaces())
+      populateMembers(getClass(intf));
+
+    // Reflecting on members can fail part way, for example with
+    // NoClassDefFoundError when a signature names a class that can't be
+    // loaded.  Nothing has been defined then, and the next use tries again.
+    MemberList members = readMembers(desc);
+    prepareMembers(members);
+
+    synchronized (this)
+    {
+      checkRunning();
+      if (desc.isPopulated)
+        return;
+      boolean done = false;
+      try
+      {
+        createMembers(desc, members);
+        desc.innerClasses = members.innerClasses;
+        desc.isPopulated = true;
+        done = true;
+      } finally
+      {
+        if (!done)
+          discardMembers(desc);
+      }
+    }
+  }
+
+  /**
+   * What was read from Java about the members of a class.
+   */
+  private static class MemberList
+  {
+
+    List<Field> fields;
+    ClassDescriptor[] fieldTypes;
+    List<MethodResolution> constructors;
+    int declaredMethods;
+    List<DispatchEntry> dispatches = new ArrayList<>();
+    String[] innerClasses;
+  }
+
+  /**
+   * The methods that share a name.
+   */
+  private static class DispatchEntry
+  {
+
+    String name;
+    int modifiers;
+    List<MethodResolution> overloads;
+  }
+
+  private MemberList readMembers(ClassDescriptor desc)
+  {
+    MemberList members = new MemberList();
+    readFields(desc.cls, members);
+    readConstructors(desc.cls, members);
+    readMethods(desc.cls, members);
+    readInnerClasses(desc.cls, members);
+    return members;
+  }
+
+  // Defining a member makes the JVM run the static initializer of its class,
+  // which can run a class loader.  Let that happen before the monitor is taken.
+  private void prepareMembers(MemberList members)
+  {
+    Set<Class<?>> done = new HashSet<>();
+    for (Field field : members.fields)
+      if (done.add(field.getDeclaringClass()))
+        typeFactory.prepareMember(context, field, true);
+    for (MethodResolution ov : members.constructors)
+      if (done.add(ov.target.getDeclaringClass()))
+        typeFactory.prepareMember(context, ov.target, false);
+    for (DispatchEntry entry : members.dispatches)
+      for (MethodResolution ov : entry.overloads)
+        // A method of a parent has been defined, and has no target here.
+        if (ov.target != null && done.add(ov.target.getDeclaringClass()))
+          typeFactory.prepareMember(context, ov.target, false);
+  }
+
+  private void discardMembers(ClassDescriptor desc)
+  {
+    // Defining a member can still fail part way, for example for want of
+    // memory.  Nothing else points at these: assignMembers is the last step
+    // of createMembers, and other classes only borrow this class's overloads
+    // after it populates successfully.  They are freed at the shutdown.
+    long[] head = {desc.constructorDispatch};
+    long[][] lists =
+    {
+      head, desc.constructors, desc.methodDispatch, desc.methods, desc.fields
+    };
+    int n = 0;
+    for (long[] list : lists)
+      if (list != null)
+        n += list.length;
+    long[] resources = new long[n];
+    n = 0;
+    for (long[] list : lists)
+    {
+      if (list == null)
+        continue;
+      System.arraycopy(list, 0, resources, n, list.length);
+      n += list.length;
+    }
+    typeFactory.destroy(context, resources, n);
+    desc.constructorDispatch = 0;
+    desc.constructors = null;
+    desc.methodDispatch = null;
+    desc.methods = null;
+    desc.methodIndex = null;
+    desc.methodCounter = 0;
+    desc.fields = null;
+  }
+
+  // Called with the monitor held.
+  private void createMembers(ClassDescriptor desc, MemberList members)
+  {
+    this.createFields(desc, members);
+    this.createConstructorDispatch(desc, members);
+    this.createMethodDispatches(desc, members);
 
     // Verify integrity
     if (audit != null)
@@ -572,49 +851,132 @@ public class TypeManager
   }
 
 //<editor-fold desc="fields" defaultstate="collapsed">
-  private void createFields(ClassDescriptor desc)
+  private void readFields(Class<?> cls, MemberList members)
   {
     // We only need declared fields as the wrappers for previous classes hold
     // members declared earlier
-    LinkedList<Field> fields = filterPublic(desc.cls.getDeclaredFields());
-
-    long[] fieldPtr = new long[fields.size()];
+    members.fields = filterPublic(cls.getDeclaredFields());
+    members.fieldTypes = new ClassDescriptor[members.fields.size()];
     int i = 0;
-    for (Field field : fields)
+    for (Field field : members.fields)
+      members.fieldTypes[i++] = getClass(field.getType());
+  }
+
+  private void createFields(ClassDescriptor desc, MemberList members)
+  {
+    // Record each field as it is defined so a failure part way can discard it.
+    long[] fieldPtr = new long[members.fields.size()];
+    desc.fields = fieldPtr;
+    int i = 0;
+    for (Field field : members.fields)
     {
-      fieldPtr[i++] = this.typeFactory.defineField(context,
+      fieldPtr[i] = this.typeFactory.defineField(context,
               desc.classPtr,
               field.getName(),
               field,
-              getClass(field.getType()).classPtr,
+              members.fieldTypes[i].classPtr,
               field.getModifiers() & 0xffff);
+      i++;
     }
     desc.fields = fieldPtr;
   }
 //</editor-fold>
+//<editor-fold desc="inner classes" defaultstate="collapsed">
+  private static void readInnerClasses(Class<?> cls, MemberList members)
+  {
+    List<String> names = new ArrayList<>();
+    try
+    {
+      for (Class<?> inner : cls.getDeclaredClasses())
+      {
+        if (!Modifier.isPublic(inner.getModifiers()))
+          continue;
+        names.add(inner.getSimpleName());
+        names.add(inner.getName());
+      }
+    } catch (LinkageError ex)
+    {
+      // Java gives no inner class if one of them can't be loaded.  The names
+      // are in the class file; the error is for the user of that inner class.
+      names = InnerClassReader.read(cls);
+      if (names == null)
+        throw ex;
+    }
+    if (!names.isEmpty())
+      members.innerClasses = names.toArray(new String[0]);
+  }
+
+  /**
+   * Get the public inner classes that a class declares.
+   * <p>
+   * This runs no class loader and waits for no lock.
+   *
+   * @param cls is a class with its members filled in.
+   * @return the name and the binary name of each inner class in turn, or null if
+   * there is none.
+   */
+  public String[] getInnerClasses(Class<?> cls)
+  {
+    ClassDescriptor desc = this.classMap.get(cls);
+    return desc == null ? null : desc.innerClasses;
+  }
+
+  /**
+   * Load an inner class.
+   * <p>
+   * Like {@link #findClass}, this can run a class loader.
+   *
+   * @param outer is the class that declares it.
+   * @param name is the binary name.
+   * @return the inner class, which is not initialized.
+   */
+  public Class<?> findInnerClass(Class<?> outer, String name)
+  {
+    try
+    {
+      // The JVM resolves the name with the same loader.
+      return Class.forName(name, false, outer.getClassLoader());
+    } catch (ClassNotFoundException ex)
+    {
+      // What Java code that uses the class gets.
+      NoClassDefFoundError err = new NoClassDefFoundError(name.replace('.', '/'));
+      err.initCause(ex);
+      throw err;
+    }
+  }
+//</editor-fold>
 //<editor-fold desc="ctor" defaultstate="collapsed">
+
+  private static void readConstructors(Class<?> cls, MemberList members)
+  {
+    // Get the list of declared constructors and sort them by precedence order
+    members.constructors = MethodResolution.sortMethods(
+            filterPublic(cls.getDeclaredConstructors()));
+    for (MethodResolution ov : members.constructors)
+    {
+      ov.name = ov.executable.toString();
+      ov.target = ov.executable;
+      ov.modifiers = (ov.executable.getModifiers() & 0xffff)
+              | ModifierCode.CTOR.value;
+    }
+  }
 
   /**
    * Load the constructors for a class.
    *
    * @param desc
    */
-  public void createConstructorDispatch(ClassDescriptor desc)
+  private void createConstructorDispatch(ClassDescriptor desc, MemberList members)
   {
-    Class cls = desc.cls;
-
-    // Get the list of declared constructors
-    LinkedList<Constructor> constructors
-            = filterPublic(cls.getDeclaredConstructors());
-
-    if (constructors.isEmpty())
+    if (members.constructors.isEmpty())
       return;
 
-    // Sort them by precedence order
-    List<MethodResolution> overloads = MethodResolution.sortMethods(constructors);
-
-    // Convert overload list to a list of overloads pointers
-    desc.constructors = this.createConstructors(desc, overloads);
+    // Convert overload list to a list of overloads pointers.  Record each
+    // constructor as it is defined so a failure part way can discard it.
+    int n = members.constructors.size();
+    desc.constructors = new long[n];
+    for (MethodResolution ov : members.constructors)
+      desc.constructors[--n] = createOverload(desc, ov);
 
     // Create the dispatch for it
     desc.constructorDispatch = typeFactory
@@ -626,59 +988,38 @@ public class TypeManager
   }
 
   /**
-   * Construct a set of constructor overloads for an OverloadResolution.
+   * Define a constructor or a method that this class declares.
    * <p>
-   * These will be added to the shutdown destruction list.
-   *
-   * @param desc
-   * @param overloads
-   * @return
+   * The overloads that it takes precedence over have been defined before.
    */
-  private long[] createConstructors(ClassDescriptor desc,
-          List<MethodResolution> overloads)
+  private long createOverload(ClassDescriptor desc, MethodResolution ov)
   {
-    int n = overloads.size();
-    long[] overloadPtrs = new long[overloads.size()];
-    for (MethodResolution ov : overloads)
+    // Determine what takes precedence
+    int i = 0;
+    long[] precedencePtrs = new long[ov.children.size()];
+    for (MethodResolution ch : ov.children)
     {
-      Constructor constructor = (Constructor) ov.executable;
-
-      int i = 0;
-      long[] precedencePtrs = new long[ov.children.size()];
-      for (MethodResolution ch : ov.children)
-      {
-        precedencePtrs[i++] = ch.ptr;
-      }
-
-      int modifiers = constructor.getModifiers() & 0xffff;
-      modifiers |= ModifierCode.CTOR.value;
-      ov.ptr = typeFactory.defineMethod(context,
-              desc.classPtr,
-              constructor.toString(),
-              constructor,
-              precedencePtrs,
-              modifiers);
-      overloadPtrs[--n] = ov.ptr;
+      precedencePtrs[i++] = ch.ptr;
     }
-    return overloadPtrs;
+
+    ov.ptr = typeFactory.defineMethod(context,
+            desc.classPtr,
+            ov.name,
+            ov.target,
+            precedencePtrs,
+            ov.modifiers);
+    return ov.ptr;
   }
 
 //</editor-fold>
 //<editor-fold desc="methods" defaultstate="collapsed">
-  /**
-   * Load the methods for a class.
-   *
-   * @param desc
-   */
-  public void createMethodDispatches(ClassDescriptor desc)
+  private void readMethods(Class<?> cls, MemberList members)
   {
-    Class<?> cls = desc.cls;
-
     // Get the list of all public, non-overrided methods we will process
     LinkedList<Method> methods = filterOverridden(cls, cls.getMethods());
 
-    // Get the list of public declared methods
-    LinkedList<Method> declaredMethods = filterOverridden(cls, cls.getDeclaredMethods());
+    // Get the number of public declared methods
+    members.declaredMethods = filterOverridden(cls, cls.getDeclaredMethods()).size();
 
     // We only need one dispatch per name
     // Use all methods (including inherited) not just declared methods (issue #844)
@@ -688,15 +1029,32 @@ public class TypeManager
       resolve.add(method.getName());
     }
 
-    // Reserve memory for our lookup table
-    desc.methods = new long[declaredMethods.size()];
-    desc.methodIndex = new Method[declaredMethods.size()];
-    desc.methodDispatch = new long[resolve.size()];
-
-    int i = 0;
     for (String name : resolve)
     {
-      desc.methodDispatch[i++] = this.createMethodDispatch(desc, name, methods);
+      members.dispatches.add(this.readMethodDispatch(cls, name, methods));
+    }
+  }
+
+  /**
+   * Load the methods for a class.
+   *
+   * @param desc
+   */
+  private void createMethodDispatches(ClassDescriptor desc, MemberList members)
+  {
+    // Reserve memory for our lookup table
+    desc.methods = new long[members.declaredMethods];
+    desc.methodIndex = new Method[members.declaredMethods];
+    desc.methodDispatch = new long[members.dispatches.size()];
+
+    int i = 0;
+    for (DispatchEntry entry : members.dispatches)
+    {
+      desc.methodDispatch[i++] = typeFactory.defineMethodDispatch(context,
+              desc.classPtr,
+              entry.name,
+              this.createMethods(desc, entry.overloads),
+              entry.modifiers);
     }
   }
 
@@ -736,8 +1094,8 @@ public class TypeManager
     return null;
   }
 
-  private long createMethodDispatch(
-          ClassDescriptor desc,
+  private DispatchEntry readMethodDispatch(
+          Class<?> cls,
           String key,
           LinkedList<Method> candidates)
   {
@@ -761,17 +1119,48 @@ public class TypeManager
         modifiers |= ModifierCode.BEAN_MUTATOR.value;
     }
 
-    // Convert overload list to a list of overloads pointers
-    List<MethodResolution> overloads = MethodResolution.sortMethods(methods);
-    long[] overloadPtrs = this.createMethods(desc, overloads);
+    DispatchEntry entry = new DispatchEntry();
+    entry.name = key;
+    entry.modifiers = modifiers;
+    entry.overloads = MethodResolution.sortMethods(methods);
+    for (MethodResolution ov : entry.overloads)
+      readMethod(cls, ov);
+    return entry;
+  }
 
-    long methodContainer = typeFactory.defineMethodDispatch(context,
-            desc.classPtr,
-            key,
-            overloadPtrs,
-            modifiers);
+  private void readMethod(Class<?> cls, MethodResolution ov)
+  {
+    Method method = (Method) ov.executable;
 
-    return methodContainer;
+    // The class that declares the method defines the overload.
+    Class<?> decl = method.getDeclaringClass();
+    if (decl != cls)
+    {
+      ov.declaring = getClass(decl);
+      populateMembers(ov.declaring);
+      return;
+    }
+
+    int modifiers = method.getModifiers() & 0xffff;
+    if (isBeanMutator(method))
+      modifiers |= ModifierCode.BEAN_MUTATOR.value;
+    if (isBeanAccessor(method))
+      modifiers |= ModifierCode.BEAN_ACCESSOR.value;
+    // A method generated on a proxy class is called through the id of
+    // the method it implements; ART rejects JNI calls through the ids of
+    // proxy methods.
+    Method target = method;
+    if (Proxy.isProxyClass(cls))
+    {
+      target = proxyTarget(cls, method);
+      modifiers |= ModifierCode.PROXY.value;
+    }
+    if (isCallerSensitive(target))
+      modifiers |= ModifierCode.CALLER_SENSITIVE.value;
+
+    ov.name = method.toString();
+    ov.target = target;
+    ov.modifiers = modifiers;
   }
 
   /**
@@ -795,11 +1184,9 @@ public class TypeManager
       Method method = (Method) ov.executable;
 
       // We may already have built a methodoverload for this
-      Class<?> decl = method.getDeclaringClass();
-      if (method.getDeclaringClass() != desc.cls)
+      if (ov.declaring != null)
       {
-        this.populateMembers(decl);
-        ov.ptr = this.classMap.get(decl).getMethod(method);
+        ov.ptr = ov.declaring.getMethod(method);
         if (ov.ptr == 0)
         {
           if (audit != null)
@@ -810,38 +1197,7 @@ public class TypeManager
         continue;
       }
 
-      // Determine what takes precedence
-      int i = 0;
-      long[] precedencePtrs = new long[ov.children.size()];
-      for (MethodResolution ch : ov.children)
-      {
-        precedencePtrs[i++] = ch.ptr;
-      }
-
-      int modifiers = method.getModifiers() & 0xffff;
-      if (isBeanMutator(method))
-        modifiers |= ModifierCode.BEAN_MUTATOR.value;
-      if (isBeanAccessor(method))
-        modifiers |= ModifierCode.BEAN_ACCESSOR.value;
-      // A method generated on a proxy class is called through the id of
-      // the method it implements; ART rejects JNI calls through the ids of
-      // proxy methods.
-      Method target = method;
-      if (Proxy.isProxyClass(desc.cls))
-      {
-        target = proxyTarget(desc.cls, method);
-        modifiers |= ModifierCode.PROXY.value;
-      }
-      if (isCallerSensitive(target))
-        modifiers |= ModifierCode.CALLER_SENSITIVE.value;
-
-      ov.ptr = typeFactory.defineMethod(context,
-              desc.classPtr,
-              method.toString(),
-              target,
-              precedencePtrs,
-              modifiers);
-      overloadPtrs[--n] = ov.ptr;
+      overloadPtrs[--n] = createOverload(desc, ov);
       desc.methods[desc.methodCounter] = ov.ptr;
       desc.methodIndex[desc.methodCounter] = method;
       desc.methodCounter++;

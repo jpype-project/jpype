@@ -154,3 +154,121 @@ class JavaCoverageTestCase(common.JPypeTestCase):
 
         # See if we leaked any entities
         self.assertEqual(len(factory.entities), 0)
+
+    def _recordingFactory(self):
+        # A TypeFactory that records what was defined and destroyed, and fails
+        # to define a field once there are fieldLimit of them.
+        TypeFactory = JClass("org.jpype.manager.TypeFactory")
+
+        @JImplements(TypeFactory)
+        class TF(object):
+            def __init__(self):
+                self.id = 0
+                self.fields = 0
+                self.fieldLimit = None
+                self.destroyed = []
+                self.populated = set()
+                self.manager = None
+
+            def define(self):
+                self.id += 1
+                return self.id
+
+            @JOverride
+            def newWrapper(self, context, cls):
+                pass
+
+            @JOverride
+            def defineArrayClass(self, context, cls, name, superClass, componentPtr, modifiers):
+                return self.define()
+
+            @JOverride
+            def defineObjectClass(self, context, cls, name, superClass, interfaces, modifiers):
+                return self.define()
+
+            @JOverride
+            def definePrimitive(self, context, name, cls, boxedPtr, modifiers):
+                return self.define()
+
+            @JOverride
+            def assignMembers(self, context, cls, ctorMethod, methodList, fieldList):
+                return
+
+            @JOverride
+            def defineField(self, context, cls, name, field, fieldType, modifiers):
+                # What a thread sees that looks at the class at this moment.
+                desc = self.manager.classMap.get(field.getDeclaringClass())
+                self.populated.add(bool(desc.isPopulated))
+                self.fields += 1
+                if self.fieldLimit is not None and self.fields > self.fieldLimit:
+                    raise java.lang.IllegalStateException("field limit")
+                return self.define()
+
+            @JOverride
+            def defineMethod(self, context, cls, name, method, overloadList, modifiers):
+                return self.define()
+
+            @JOverride
+            def populateMethod(self, context, method, returnType, argumentTypes):
+                return
+
+            @JOverride
+            def defineMethodDispatch(self, context, cls, name, overloadList, modifiers):
+                return self.define()
+
+            @JOverride
+            def destroy(self, context, resources, sz):
+                # a handle of 0 means none
+                self.destroyed.extend(r for r in resources[:sz] if r != 0)
+
+        factory = TF()
+        factory.manager = JClass("org.jpype.manager.TypeManager")(62621463, factory)
+        factory.manager.init()
+        return factory
+
+    def testFailedDefineIsRepeated(self):
+        # A failure while the members are defined discards them.  The original
+        # error must reach the caller, and the next use must try again.
+        factory = self._recordingFactory()
+        manager = factory.manager
+        Types = JClass("java.sql.Types")
+        manager.findClass(Types)
+        # The parents have been filled in, and stay so.
+        manager.populateMembers(java.lang.Object)
+        before = factory.id
+        factory.fields = 0
+        factory.fieldLimit = 20
+        with self.assertRaisesRegex(JException, "field limit"):
+            manager.populateMembers(Types)
+        self.assertEqual(factory.destroyed, list(range(before + 1, before + 21)))
+        self.assertFalse(manager.classMap.get(Types).isPopulated)
+        factory.fieldLimit = None
+        factory.fields = 0
+        manager.populateMembers(Types)
+        self.assertEqual(factory.fields, len(Types.class_.getFields()))
+        self.assertTrue(manager.classMap.get(Types).isPopulated)
+        # A thread that looks without a lock must not take a class for complete
+        # while its members are being defined.
+        self.assertEqual(factory.populated, {False})
+        manager.shutdown()
+
+    @common.skipOnAndroid("URLClassLoader can't define JVM bytecode on Android")
+    def testFailedReadDefinesNothing(self):
+        # The methods can't be read, after the fields were.  All of it is read
+        # before the first member is defined.
+        factory = self._recordingFactory()
+        manager = factory.manager
+        loader = JClass("jpype.gil.HeldLoader")()
+        Partial = loader.find("Partial")
+        manager.findClass(Partial)
+        manager.populateMembers(java.lang.Object)
+        before = factory.id
+        loader.missing = True
+        with self.assertRaises(JException):
+            manager.populateMembers(Partial)
+        self.assertEqual(factory.id, before)
+        self.assertEqual(factory.destroyed, [])
+        loader.missing = False
+        manager.populateMembers(Partial)
+        self.assertGreater(factory.id, before)
+        manager.shutdown()

@@ -29,6 +29,7 @@
 #include "jp_method.h"
 #include "jp_methoddispatch.h"
 #include "jp_primitive_accessor.h"
+#include "jp_typemanager.h"
 
 struct PyJPClass
 {
@@ -831,6 +832,10 @@ PyObject *PyJPClass_getattro(PyObject *obj, PyObject *name)
 
 	// Methods
 	if (Py_TYPE(attr.get()) == PyJPMethod_Type)
+		return attr.keep();
+
+	// An inner class; this saves the slower check below
+	if (PyType_Check(attr.get()))
 		return attr.keep();
 
 	// Don't allow properties to be rewritten
@@ -1821,6 +1826,10 @@ JPPyObject PyJPClass_create(JPJavaFrame &frame, JPClass* cls)
 	auto *host = (PyObject*) cls->getHost();
 	if (host == nullptr)
 	{
+		// Wrappers are built one at a time.  Read the members of the class and
+		// its parents before that, as it can run a class loader, which may wait
+		// for a thread that needs a wrapper.
+		cls->ensureMembers(frame);
 		frame.newWrapper(cls);
 		host = (PyObject*) cls->getHost();
 	}
@@ -1830,6 +1839,29 @@ JPPyObject PyJPClass_create(JPJavaFrame &frame, JPClass* cls)
 		PyJPClass_raiseFailed(cls);
 	return JPPyObject::use(host);
 	JP_TRACE_OUT;
+}
+
+/**
+ * Make the attributes for the public inner classes that a class declares.
+ */
+static JPPyObject PyJPClass_getInnerClasses(JPJavaFrame &frame, JPClass* cls)
+{
+	JPPyObject out = JPPyObject::call(PyDict_New());
+	jobjectArray names = frame.getContext()->getTypeManager()->getInnerClasses(frame, cls);
+	if (names == nullptr)
+		return out;
+	jsize count = frame.GetArrayLength(names);
+	for (jsize i = 0; i + 1 < count; i += 2)
+	{
+		// Generated classes can have hundreds of inner classes.
+		JPJavaFrame frame2 = JPJavaFrame::inner();
+		JPPyObject name(JPPyString::fromStringUTF8(
+				frame2.toStringUTF8((jstring) frame2.GetObjectArrayElement(names, i))));
+		string binaryName = frame2.toStringUTF8((jstring) frame2.GetObjectArrayElement(names, i + 1));
+		PyDict_SetItem(out.get(), name.get(), PyJPInnerClass_create(cls, binaryName).get());
+		JP_PY_CHECK();
+	}
+	return out;
 }
 
 void PyJPClass_hook(JPJavaFrame &frame, JPClass* cls)
@@ -1880,6 +1912,13 @@ void PyJPClass_hook(JPJavaFrame &frame, JPClass* cls)
 	JP_TRACE("call pre");
 	JPPyObject rc = JPPyObject::call(PyObject_Call(_JClassPre, args.get(), nullptr));
 
+	// Add the inner classes, before other threads can find the class.  An inner
+	// class hides a member of the same name, but not before the initializers of
+	// the customizers have seen that member.
+	JPPyObject inner = PyJPClass_getInnerClasses(frame, cls);
+	PyDict_Merge(PyTuple_GetItem(rc.get(), 2), inner.get(), 0);
+	JP_PY_CHECK();
+
 	JP_TRACE("type new");
 	// Create the type using the meta class magic
 	JPPyObject vself = JPPyObject::call(PyJPClass_Type->tp_call((PyObject*) PyJPClass_Type, rc.get(), PyJPClassMagic));
@@ -1901,12 +1940,27 @@ void PyJPClass_hook(JPJavaFrame &frame, JPClass* cls)
 	JP_TRACE("set host");
 	cls->setHost((PyObject*) self);
 
-	// Call the post load routine to attach inner classes
+	// Call the post load routine to run the initializers of the customizers
 	JP_TRACE("call post");
 	args = JPPyTuple_Pack(self);
 	try
 	{
 		JPPyObject rc2 = JPPyObject::call(PyObject_Call(_JClassPost, args.get(), nullptr));
+
+		// Hide the members that have the name of an inner class.
+		PyObject *name, *value;
+		Py_ssize_t pos = 0;
+		while (PyDict_Next(inner.get(), &pos, &name, &value))
+		{
+			PyObject *current = nullptr;
+			PyDict_GetItemRef(((PyTypeObject*) self)->tp_dict, name, &current);
+			JP_PY_CHECK();
+			Py_XDECREF(current);
+			if (current == value)
+				continue;
+			PyType_Type.tp_setattro((PyObject*) self, name, value);
+			JP_PY_CHECK();
+		}
 	} catch (...)
 	{
 		// The wrapper is cached and cannot be withdrawn, so mark it failed
@@ -1914,4 +1968,5 @@ void PyJPClass_hook(JPJavaFrame &frame, JPClass* cls)
 		cls->setHostFailed();
 		throw;
 	}
+	cls->setHostReady();
 }

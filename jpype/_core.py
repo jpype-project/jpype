@@ -81,8 +81,8 @@ _JEDI_ACCESS_MODULES = ("jedi.inference.compiled.access",
 def _register_jedi():
     # Activate jedi tab completion.  jedi reads a descriptor of a live object
     # only if its type is in ALLOWED_DESCRIPTOR_ACCESS.  Without JPype's
-    # method and field types there, completion stops after the first
-    # attribute whenever jedi runs without unsafe executions (jedi 0.19
+    # method, field and inner class types there, completion stops after the
+    # first attribute whenever jedi runs without unsafe executions (jedi 0.19
     # with allow_unsafe_interpreter_executions = False).  Adding to jedi's
     # global tuple is a read-modify-write, so it runs under a lock and only
     # adds what is missing; jedi's own caches are not thread-safe, so
@@ -101,7 +101,8 @@ def _register_jedi():
         if current is None:
             return  # if jedi moves things again, we just move on
         current = tuple(current)
-        missing = tuple(t for t in (_jpype._JMethod, _jpype._JField)
+        missing = tuple(t for t in (_jpype._JMethod, _jpype._JField,
+                                  _jpype._JInnerClass)
                         if t not in current)
         if missing:
             access.ALLOWED_DESCRIPTOR_ACCESS = current + missing

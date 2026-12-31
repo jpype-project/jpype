@@ -226,9 +226,16 @@ static PyObject *PyJPPackage_getattro(PyObject *self, PyObject *attr)
 		PyErr_Format(PyExc_AttributeError, "'%U' is unknown object type in Java package", attr);
 		return nullptr;
 	}
-	// Cache the item for now
-	PyDict_SetItem(dict, attr, out.get()); // no steal
-	return out.keep();
+	// Cache the item for now.  If another thread stored one first, use that.
+#if PY_VERSION_HEX >= 0x030d0000
+	PyObject *stored = nullptr;
+	PyDict_SetDefaultRef(dict, attr, out.get(), &stored);
+#else
+	// Borrowed, but the GIL is held until it is ours.
+	PyObject *stored = PyDict_SetDefault(dict, attr, out.get());
+	Py_XINCREF(stored);
+#endif
+	return stored;
 	JP_PY_CATCH(nullptr);  // GCOVR_EXCL_LINE
 }
 

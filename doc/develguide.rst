@@ -355,6 +355,17 @@ static and member fields to wrap as one type.
 
 This class is stored directly in the class wrappers.
 
+``_JInnerClass`` class
+~~~~~~~~~~~~~~~~~~~~~~
+
+This class is a descriptor with a ``__get__`` method.  It stands for a public
+inner class in the dictionary of the outer class.  The wrapper of the inner
+class is built when the attribute is first read.  The descriptor keeps the
+wrapper once its customizers have run; if they or the class loader fail, the
+error is raised and the next use tries again.
+
+This class is stored directly in the class wrappers.
+
 ``_JArray`` class
 ~~~~~~~~~~~~~~~~~~~
 

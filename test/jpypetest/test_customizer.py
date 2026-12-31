@@ -25,6 +25,7 @@ from concurrent.futures import ThreadPoolExecutor
 from threading import Event
 from unittest.mock import patch
 import pathlib
+import traceback
 import subrun
 import unittest
 try:
@@ -541,20 +542,72 @@ class CustomizerFailedInitTestCase(unittest.TestCase):
         self.assertIn("__jclass_init__", self._names(first))
         self.assertEqual(len({self._frames(err) for err in later}), 1)
 
-    def testFailedInnerInitializerFailsTheOuterClass(self):
-        # The outer class attaches its inner classes, so it fails with the
-        # same error rather than being built without one of them.
+    def testFailedInnerInitializerSparesTheOuterClass(self):
+        # Only the use of the inner class fails, each time.
         @jpype.JImplementationFor("jpype.customizer.FailedInit.Parent.Child")
         class _Child:
             def __jclass_init__(cls):
                 raise ValueError("child failed")
 
-        with self.assertRaisesRegex(ValueError, "child failed") as first:
-            JClass("jpype.customizer.FailedInit$Parent")
-        with self.assertRaisesRegex(ValueError, "child failed"):
-            JClass("jpype.customizer.FailedInit$Parent")
+        Parent = JClass("jpype.customizer.FailedInit$Parent")
+        self.assertIn("Child", dir(Parent))
+        for _ in range(2):
+            with self.assertRaisesRegex(ValueError, "child failed"):
+                Parent.Child
         with self.assertRaisesRegex(ValueError, "child failed"):
             JClass("jpype.customizer.FailedInit$Parent$Child")
+
+    def testFailedInnerInitializerAfterEarlyUse(self):
+        # The initializer reaches the unfinished class through the outer one,
+        # which must not keep it.
+        seen = []
+
+        @jpype.JImplementationFor("jpype.customizer.FailedInit.Parent.Child")
+        class _Child:
+            def __jclass_init__(cls):
+                seen.append(Parent.Child is cls)
+                raise ValueError("child failed")
+
+        Parent = JClass("jpype.customizer.FailedInit$Parent")
+        self.assertEqual(seen, [])
+        for _ in range(2):
+            with self.assertRaisesRegex(ValueError, "child failed"):
+                Parent.Child
+        self.assertEqual(seen, [True])
+
+    def testFailedInitializerOfThrownException(self):
+        # Java throws an exception whose class fails to initialize: the
+        # customizer's error is raised, with the Java exception as context.
+        @jpype.JImplementationFor("jpype.customizer.FailedThrow.Failing")
+        class _Failing:
+            def __jclass_init__(cls):
+                # "from None" must not hide the Java exception.
+                raise ValueError("customizer failed") from None
+
+        fixture = JClass("jpype.customizer.FailedThrow")
+        # The first throw builds the wrapper, the second finds it failed.
+        for _ in range(2):
+            try:
+                try:
+                    raise KeyError("being handled")
+                except KeyError:
+                    fixture.throwIt()
+            except ValueError as ex:
+                self.assertEqual(str(ex), "customizer failed")
+                self.assertIn("__jclass_init__", self._names(ex))
+                java = ex.__context__
+                self.assertIn("jpype.customizer.FailedThrow$Failing: thrown by Java",
+                              str(java))
+                self.assertIsInstance(java.__context__, KeyError)
+                self.assertIn("jpype.customizer.FailedThrow",
+                              "".join(traceback.format_exception(
+                                  type(ex), ex, ex.__traceback__)))
+            else:
+                self.fail("nothing was raised")
+        # A plain lookup raises the customizer's error alone.
+        with self.assertRaisesRegex(ValueError, "customizer failed") as lookup:
+            JClass("jpype.customizer.FailedThrow$Failing")
+        self.assertNotIn("thrown by Java", str(lookup.exception.__context__))
 
     def testFailedInitializerNotCopyable(self):
         # An error that can't be copied is raised as a RuntimeError chained

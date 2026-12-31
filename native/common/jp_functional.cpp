@@ -22,10 +22,10 @@ JPFunctional::JPFunctional(JPJavaFrame& frame, jclass clss,
 		const string& name,
 		JPClass* super,
 		JPClassList& interfaces,
-		jint modifiers)
-: JPClass(frame, clss, name, super, interfaces, modifiers)
+		jint modifiers,
+		const string& method)
+: JPClass(frame, clss, name, super, interfaces, modifiers), m_Method(method)
 {
-	m_Method = frame.getFunctional(clss);
 }
 
 JPFunctional::~JPFunctional()

@@ -40,6 +40,12 @@ public class MethodResolution
   long ptr = 0;
   boolean covered = false;
   Executable executable;
+  // What TypeManager reads about the executable before it defines the overload:
+  // the class that declares it if that is a parent, otherwise the rest.
+  ClassDescriptor declaring;
+  String name;
+  Executable target;
+  int modifiers;
   List<MethodResolution> children = new ArrayList<>();
 
   MethodResolution(Executable method)

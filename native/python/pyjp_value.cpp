@@ -223,6 +223,10 @@ PyObject *PyJPValue_getattro(PyObject *obj, PyObject *name)
 	if (Py_TYPE(attr.get()) == (PyTypeObject*) PyJPMethod_Type)
 		return attr.keep();
 
+	// An inner class; this saves the slower check below
+	if (PyType_Check(attr.get()))
+		return attr.keep();
+
 	// Don't allow properties to be rewritten
 	if (!PyObject_IsInstance(attr.get(), (PyObject*) & PyProperty_Type))
 		return attr.keep();

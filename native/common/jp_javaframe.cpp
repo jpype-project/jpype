@@ -1104,7 +1104,11 @@ public:
 
 string JPJavaFrame::toString(jobject o)
 {
-	auto str = (jstring) CallObjectMethodA(o, getContext()->m_Object_ToStringID, nullptr);
+	jstring str;
+	{
+		JPPyCallRelease call;
+		str = (jstring) CallObjectMethodA(o, getContext()->m_Object_ToStringID, nullptr);
+	}
 	if (str == nullptr)
 		return "null";
 	return toStringUTF8(str);
@@ -1173,6 +1177,8 @@ string JPJavaFrame::describeThrowable(jthrowable th)
 string JPJavaFrame::describeMessage(jthrowable th)
 {
 	// getMessage() is user code too, and the default toString() calls it.
+	// Nothing below uses Python.
+	JPPyCallRelease call;
 	JPContext* context = getContext();
 	if (context->m_Throwable_GetMessageID != nullptr)
 	{
@@ -1216,8 +1222,9 @@ jobject JPJavaFrame::toCharArray(jstring jstr)
 	return CallObjectMethodA(jstr, getContext()->m_String_ToCharArrayID, nullptr);
 }
 
-bool JPJavaFrame::equals(jobject o1, jobject o2 )
+bool JPJavaFrame::equals(jobject o1, jobject o2)
 {
+	JPPyCallRelease call;
 	jvalue args;
 	args.l = o2;
 	return CallBooleanMethodA(o1, getContext()->m_Object_EqualsID, &args) != 0;
@@ -1225,6 +1232,7 @@ bool JPJavaFrame::equals(jobject o1, jobject o2 )
 
 jint JPJavaFrame::hashCode(jobject o)
 {
+	JPPyCallRelease call;
 	return CallIntMethodA(o, getContext()->m_Object_HashCodeID, nullptr);
 }
 
@@ -1282,16 +1290,6 @@ jobject JPJavaFrame::callMethod(jobject method, jobject obj, jobject args)
 	JP_TRACE_OUT;
 }
 
-string JPJavaFrame::getFunctional(jclass c)
-{
-	JPContext* context = getContext();
-	jvalue v;
-	v.l = (jobject) c;
-	return toStringUTF8((jstring) CallStaticObjectMethodA(
-			context->m_ContextClass.get(),
-			context->m_Context_GetFunctionalID, &v));
-}
-
 JPClass *JPJavaFrame::findClass(jclass obj)
 {
 	return getContext()->getTypeManager()->findClass(obj);
@@ -1309,6 +1307,7 @@ JPClass *JPJavaFrame::findClassForObject(jobject obj)
 
 jint JPJavaFrame::compareTo(jobject obj, jobject obj2)
 {
+	JPPyCallRelease call;
 	jvalue v;
 	v.l = obj2;
 	jint ret = m_Env->CallIntMethodA(obj, getContext()->m_CompareToID, &v);
@@ -1322,7 +1321,15 @@ jint JPJavaFrame::compareTo(jobject obj, jobject obj2)
 
 jthrowable JPJavaFrame::getCause(jthrowable th)
 {
-	return (jthrowable) CallObjectMethodA((jobject) th, getContext()->m_Throwable_GetCauseID, nullptr);
+	// A user may have overridden it, and Throwable's own is synchronized.
+	jthrowable cause;
+	{
+		JPPyCallRelease call;
+		cause = (jthrowable) CallObjectMethodA((jobject) th, getContext()->m_Throwable_GetCauseID, nullptr);
+	}
+	// The JVM may have been shut down meanwhile, which deletes the classes.
+	assertJVMRunning(getContext(), JP_STACKINFO());
+	return cause;
 }
 
 jstring JPJavaFrame::getMessage(jthrowable th)
@@ -1352,8 +1359,17 @@ jobject JPJavaFrame::getPackageObject(jobject pkg, const string& str)
 {
 	jvalue v;
 	v.l = fromStringUTF8(str);
-	JAVA_RETURN(jobject, "JPJavaFrame::getPackageObject",
-			CallObjectMethodA(pkg, getContext()->m_Package_GetObjectID, &v));
+	// The caller borrowed pkg from the module, which another thread can change.
+	pkg = NewLocalRef(pkg);
+	jobject obj;
+	{
+		// This runs the static initializer of a class.
+		JPPyCallRelease call;
+		obj = CallObjectMethodA(pkg, getContext()->m_Package_GetObjectID, &v);
+	}
+	// The JVM may have been shut down meanwhile, which deletes the classes.
+	assertJVMRunning(getContext(), JP_STACKINFO());
+	return obj;
 }
 
 jarray JPJavaFrame::getPackageContents(jobject pkg)
@@ -1366,11 +1382,19 @@ jarray JPJavaFrame::getPackageContents(jobject pkg)
 void JPJavaFrame::newWrapper(JPClass* cls)
 {
 	JPContext* context = getContext();
-	JPPyCallRelease call;
 	jvalue jv;
 	jv.j = (jlong) cls;
-	CallVoidMethodA(context->getJavaContext(),
-			context->m_Context_NewWrapperID, &jv);
+	try
+	{
+		JPPyCallRelease call;
+		CallVoidMethodA(context->getJavaContext(),
+				context->m_Context_NewWrapperID, &jv);
+	} catch (JPJavaError&)
+	{
+		// During the shutdown the error arrives as a plain Java exception.
+		assertJVMRunning(context, JP_STACKINFO());
+		throw;
+	}
 }
 
 void JPJavaFrame::registerRef(jobject obj, PyObject* hostRef)

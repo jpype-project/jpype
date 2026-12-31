@@ -17,6 +17,7 @@ package org.jpype.manager;
 
 import java.lang.reflect.Executable;
 import java.lang.reflect.Field;
+import java.lang.reflect.Member;
 
 /**
  * This is the interface for creating C++ object in JPype.
@@ -51,12 +52,25 @@ public class TypeFactoryNative implements TypeFactory
           int modifiers);
 
   @Override
+  public native long defineFunctionalClass(
+          long context,
+          Class cls,
+          String name,
+          long superClass,
+          long[] interfaces,
+          int modifiers,
+          String method);
+
+  @Override
   public native long definePrimitive(
           long context,
           String name,
           Class cls,
           long boxedPtr,
           int modifiers);
+
+  @Override
+  public native void prepareMember(long context, Member member, boolean isField);
 
   @Override
   public native void assignMembers(
