@@ -26,11 +26,16 @@ __all__ = ["JProxy", "JImplements"]
 
 def _checkInterfaceOverrides(interfaces, overrides):
     # Verify all methods are overridden
+    utilities = _jpype.JClass("org.jpype.JPypeUtilities")
     for interface in interfaces:
         for method in interface.class_.getMethods():
             if method.getModifiers() & 1024 == 0:
                 continue
             if not str(method.getName()) in overrides:
+                # As in Java, equals, hashCode and toString are inherited even
+                # when the interface declares them (java.util.Comparator does).
+                if utilities.isObjectMethodOverride(method):
+                    continue
                 raise NotImplementedError("Interface '%s' requires method '%s' to be implemented." % (
                     interface.class_.getName(), method.getName()))
 
@@ -103,7 +108,8 @@ def JImplements(*interfaces, deferred=False, **kwargs):
 
     This annotation is placed on an ordinary Python class.  The annotation
     requires a list of interfaces.  It must implement all of the java
-    methods for each of the interfaces.  Each implemented method
+    methods for each of the interfaces, except those that every Java object
+    has (``equals``, ``hashCode`` and ``toString``).  Each implemented method
     should have a @JOverride annotation.  The JVM must be running in
     order to validate the class.
 

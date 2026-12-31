@@ -451,6 +451,67 @@ class ProxyTestCase(common.JPypeTestCase):
         arr = JArray(JString)(["a", "b"])
         java.util.Arrays.sort(arr, ValidComparator())
 
+    def testComparatorWithoutEquals(self):
+        # Comparator declares equals(Object), which every object has.
+        for deferred in (False, True):
+            with self.subTest(deferred=deferred):
+                @JImplements("java.util.Comparator", deferred=deferred)
+                class Reverse(object):
+                    @JOverride
+                    def compare(self, o1, o2):
+                        return int(o2) - int(o1)
+                items = java.util.ArrayList()
+                for i in (2, 3, 1):
+                    items.add(JInt(i))
+                java.util.Collections.sort(items, Reverse())
+                self.assertEqual([int(i) for i in items], [3, 2, 1])
+
+    def testObjectMethodsOptional(self):
+        ObjectMethods = JClass("jpype.proxy.ObjectMethods")
+
+        @JImplements("jpype.proxy.ObjectMethods$Redeclared")
+        class Plain(object):
+            @JOverride
+            def value(self):
+                return 1
+
+            def __str__(self):
+                return "plain"
+        self.assertEqual(ObjectMethods.describe(Plain(), Plain()),
+                         "1 true false true plain")
+
+        @JImplements("jpype.proxy.ObjectMethods$Redeclared")
+        class Override(object):
+            @JOverride
+            def value(self):
+                return 2
+
+            @JOverride
+            def equals(self, other):
+                return True
+
+            @JOverride
+            def toString(self):
+                return "override"
+        self.assertEqual(ObjectMethods.describe(Override(), Plain()),
+                         "2 true true true override")
+
+    def testObjectMethodNamesRequired(self):
+        # Only the public methods of Object are inherited: neither an
+        # overload of one nor a public clone() is.
+        for intf, name in (("Overloaded", "equals"), ("PublicClone", "clone")):
+            with self.subTest(intf=intf):
+                with self.assertRaisesRegex(NotImplementedError,
+                                            "requires method '%s'" % name):
+                    @JImplements("jpype.proxy.ObjectMethods$" + intf)
+                    class Missing(object):
+                        pass
+        # The other methods of an interface are still checked.
+        with self.assertRaisesRegex(NotImplementedError, "requires method 'compare'"):
+            @JImplements("java.util.Comparator")
+            class NoCompare(object):
+                pass
+
     def testRaisePython(self):
         @JImplements("java.util.Comparator")
         class RaiseException(object):

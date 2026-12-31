@@ -5156,6 +5156,9 @@ to the decorator is the interface to implement.  Then mark each
 method corresponding to a Java method in the interface with ``@JOverride``.
 When the proxy class is declared, the methods will be checked against the Java
 interface.  Any missing method will result in JPype raising an exception.
+The methods ``equals``, ``hashCode`` and ``toString`` are optional, even when the
+interface declares them as ``java.util.Comparator`` does.  Without them, Java gets
+the result of ``==``, ``hash()`` and ``str()`` on the Python object.
 
 High-level proxies have one other important behavior.  When a proxy created
 using the high-level API returns from Java it unpacks back to the original
