@@ -138,6 +138,11 @@ template <class type_t> PyObject *convertMultiArray(
 	else
 		step = view.strides[u];
 
+	// A suboffset on the last axis means every element is reached through its
+	// own pointer, so stepping by the stride from the first element reads the
+	// wrong memory.  Such an element has to be located on its own.
+	const bool indirect = view.suboffsets != nullptr && view.suboffsets[u] >= 0;
+
 	// Align with the first element in the array
 	char *src = buffer.getBufferPtr(indices);
 
@@ -176,6 +181,8 @@ template <class type_t> PyObject *convertMultiArray(
 			dest = (type_t*) mem;
 			src = buffer.getBufferPtr(indices);
 		}
+		if (indirect)
+			src = buffer.getBufferPtr(indices);
 		pack(dest, converter(src));
 		src += step;
 		dest++;
