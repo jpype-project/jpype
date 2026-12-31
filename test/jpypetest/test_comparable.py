@@ -116,3 +116,42 @@ class ComparableTestCase(common.JPypeTestCase):
             self.assertTrue(1 > O1)
         with self.assertRaises(TypeError):
             self.assertTrue(O1 > O2)
+
+    def testComparableExceptionCause(self):
+        C1 = jpype.JClass("java.time.temporal.ChronoUnit")
+        C2 = jpype.JClass("java.util.concurrent.TimeUnit")
+        O1 = C1.SECONDS
+        O2 = C2.SECONDS
+        ClassCastException = jpype.JClass("java.lang.ClassCastException")
+        for fn in (
+            lambda: O1 < O2,
+            lambda: O1 <= O2,
+            lambda: O1 > O2,
+            lambda: O1 >= O2,
+        ):
+            with self.assertRaises(TypeError) as ctx:
+                fn()
+            self.assertEqual(str(ctx.exception), "Unable to compare")
+            self.assertIsInstance(ctx.exception.__cause__, ClassCastException)
+
+        IllegalStateException = jpype.JClass("java.lang.IllegalStateException")
+
+        @jpype.JImplements("java.lang.Comparable")
+        class ThrowingComparable:
+            @jpype.JOverride
+            def compareTo(self, other):
+                raise IllegalStateException("my own message")
+
+        a = jpype.JObject(ThrowingComparable(), "java.lang.Comparable")
+        b = jpype.JObject(ThrowingComparable(), "java.lang.Comparable")
+        for fn in (
+            lambda: a < b,
+            lambda: a <= b,
+            lambda: a > b,
+            lambda: a >= b,
+        ):
+            with self.assertRaises(TypeError) as ctx:
+                fn()
+            self.assertEqual(str(ctx.exception), "Unable to compare")
+            self.assertIsInstance(ctx.exception.__cause__, IllegalStateException)
+            self.assertIn("my own message", str(ctx.exception.__cause__))
