@@ -241,10 +241,10 @@ void JPBooleanType::setArrayRange(JPJavaFrame& frame, jarray a,
 		PyObject* sequence)
 {
 	JP_TRACE_IN("JPBooleanType::setArrayRange");
-	JPPrimitiveArrayAccessor<array_t, type_t*> accessor(frame, a,
-			&JPJavaFrame::GetBooleanArrayElements, &JPJavaFrame::ReleaseBooleanArrayElements);
+	JPPrimitiveArrayRange<array_t, type_t> range(frame, a, start, length, step,
+			&JPJavaFrame::SetBooleanArrayRegion);
 
-	type_t* val = accessor.get();
+	type_t* val = range.get();
 	// First check if assigning sequence supports buffer API
 	if (PyObject_CheckBuffer(sequence))
 	{
@@ -263,15 +263,14 @@ void JPBooleanType::setArrayRange(JPJavaFrame& frame, jarray a,
 			char* memory = (char*) view.buf;
 			if (view.suboffsets && view.suboffsets[0] >= 0)
 				memory = *((char**) memory) + view.suboffsets[0];
-			jsize index = start;
 			jconverter conv = getConverter(view.format, (int) view.itemsize, "z");
-			for (Py_ssize_t i = 0; i < length; ++i, index += step)
+			for (Py_ssize_t i = 0; i < length; ++i)
 			{
 				jvalue r = conv(memory);
-				val[index] = r.z;
+				val[i] = r.z;
 				memory += vstep;
 			}
-			accessor.commit();
+			range.commit();
 			return;
 		} else
 		{
@@ -281,15 +280,14 @@ void JPBooleanType::setArrayRange(JPJavaFrame& frame, jarray a,
 
 	// Use sequence API
 	JPPySequence seq = JPPySequence::use(sequence);
-	jsize index = start;
-	for (Py_ssize_t i = 0; i < length; ++i, index += step)
+	for (Py_ssize_t i = 0; i < length; ++i)
 	{
 		int v = PyObject_IsTrue(seq[i].get());
 		if (v == -1)
 			JP_PY_CHECK();
-		val[index] = v;
+		val[i] = v;
 	}
-	accessor.commit();
+	range.commit();
 	JP_TRACE_OUT;
 }
 

@@ -212,10 +212,10 @@ void JPDoubleType::setArrayRange(JPJavaFrame& frame, jarray a,
 		PyObject* sequence)
 {
 	JP_TRACE_IN("JPDoubleType::setArrayRange");
-	JPPrimitiveArrayAccessor<array_t, type_t*> accessor(frame, a,
-			&JPJavaFrame::GetDoubleArrayElements, &JPJavaFrame::ReleaseDoubleArrayElements);
+	JPPrimitiveArrayRange<array_t, type_t> range(frame, a, start, length, step,
+			&JPJavaFrame::SetDoubleArrayRegion);
 
-	type_t* val = accessor.get();
+	type_t* val = range.get();
 	// First check if assigning sequence supports buffer API
 	if (PyObject_CheckBuffer(sequence))
 	{
@@ -234,15 +234,14 @@ void JPDoubleType::setArrayRange(JPJavaFrame& frame, jarray a,
 			char* memory = (char*) view.buf;
 			if (view.suboffsets && view.suboffsets[0] >= 0)
 				memory = *((char**) memory) + view.suboffsets[0];
-			jsize index = start;
 			jconverter conv = getConverter(view.format, (int) view.itemsize, "d");
-			for (Py_ssize_t i = 0; i < length; ++i, index += step)
+			for (Py_ssize_t i = 0; i < length; ++i)
 			{
 				jvalue r = conv(memory);
-				val[index] = r.d;
+				val[i] = r.d;
 				memory += vstep;
 			}
-			accessor.commit();
+			range.commit();
 			return;
 		} else
 		{
@@ -252,15 +251,14 @@ void JPDoubleType::setArrayRange(JPJavaFrame& frame, jarray a,
 
 	// Use sequence API
 	JPPySequence seq = JPPySequence::use(sequence);
-	jsize index = start;
-	for (Py_ssize_t i = 0; i < length; ++i, index += step)
+	for (Py_ssize_t i = 0; i < length; ++i)
 	{
 		type_t v = (type_t) PyFloat_AsDouble(seq[i].get());
 		if (v == -1)
 			JP_PY_CHECK();
-		val[index] = v;
+		val[i] = v;
 	}
-	accessor.commit();
+	range.commit();
 	JP_TRACE_OUT;
 }
 
