@@ -1,0 +1,1 @@
+Fixed crashes on free-threaded Python when a Java class attribute or a package attribute is replaced while another thread uses it, and threads creating the same package at once now get one package object.  ``JPackage(name)`` no longer resets ``__doc__``, ``__loader__`` and ``__spec__`` of the cached package.
