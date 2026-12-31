@@ -757,7 +757,7 @@ For type conversion, a C++ class wrapper provides four methods.
   This method must consult the supplied Python object to determine the type
   and then make a determination of whether a conversion is possible.
   It reports ``none_`` if there is no possible conversion, ``explicit_`` if the
-  conversion is only acceptable if forced such as returning from a proxy,
+  conversion is only acceptable if forced, such as by a cast,
   ``implicit_`` if the conversion is possible and acceptable as part of an
   method call, or ``exact_`` if this type converts without ambiguity. It is excepted
   to check for something that is already a Java resource of the correct type
