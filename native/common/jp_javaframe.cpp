@@ -251,6 +251,14 @@ jobject JPJavaFrame::NewObjectA(jclass a0, jmethodID a1, jvalue* a2)
 
 jobject JPJavaFrame::NewDirectByteBuffer(void* address, jlong capacity)
 {
+	// A capacity beyond a Java int is not refused everywhere: HotSpot before
+	// JDK 21 truncates it, and Android's runtime aborts the process.
+	if (capacity > INT32_MAX)
+	{
+		ThrowNew(FindClass("java/lang/IllegalArgumentException"),
+				"Buffer is larger than Integer.MAX_VALUE bytes");
+		check();
+	}
 	JAVA_RETURN_OBJ(jobject, "JPJavaFrame::NewDirectByteBuffer",
 			m_Env->NewDirectByteBuffer(address, capacity));
 }

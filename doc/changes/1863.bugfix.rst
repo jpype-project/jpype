@@ -1,0 +1,4 @@
+``jpype.nio.convertToDirectBuffer()`` always raises
+``java.lang.IllegalArgumentException`` for a buffer of 2 GiB or more. Before,
+Java versions older than 21 could return a buffer of the wrong size (10 bytes
+for one of 4 GiB + 10), and Android aborted the process.
