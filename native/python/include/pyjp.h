@@ -428,6 +428,7 @@ JPPyObject PyJPBuffer_create(JPJavaFrame &frame, PyTypeObject *type, const JPVal
 JPPyObject PyJPClass_create(JPJavaFrame &frame, JPClass* cls);
 JPPyObject PyJPNumber_create(JPJavaFrame &frame, JPPyObject& wrapper, const JPValue& value);
 JPPyObject PyJPField_create(JPField* m);
+JPPyObject PyJPInnerClass_create(JPClass* outer, const string& name);
 JPPyObject PyJPMethod_create(JPMethodDispatch *m, PyObject *instance);
 
 JPClass*   PyJPClass_getJPClass(PyObject* obj);

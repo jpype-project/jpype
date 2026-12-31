@@ -186,16 +186,6 @@ def _jclassPostImpl(res):
     hints = _jcustomizer.getClassHints(res.__name__)
     hints.applyInitializer(res)
 
-    # Attach public inner classes we find
-    #   Due to bootstrapping, we must wait until java.lang.Class is defined
-    #   before we can access the class structures.
-    if _jpype._java_lang_Class:
-        for cls in res.class_.getDeclaredClasses():
-            if cls.getModifiers() & 1 == 0:
-                continue
-            wrapper = _jpype.JClass(cls)
-            res._customize(str(cls.getSimpleName()), wrapper)
-
 
 def _jclassDoc(cls):
     """Generator for JClass.__doc__ property

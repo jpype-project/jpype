@@ -16,8 +16,7 @@
 package jpype.customizer;
 
 /**
- * Overloads with a class whose customizer fails (see FailedInit).  Kept apart
- * from FailedInit, whose inner classes are attached when it is loaded.
+ * Overloads with a class whose customizer fails (see FailedInit).
  */
 public class FailedInitUser
 {

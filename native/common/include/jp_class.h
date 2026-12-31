@@ -41,13 +41,24 @@ public:
 
 	/** Mark the class as permanently failed.
 	 *
-	 * Called when the Python post-load step (customizers, inner classes)
-	 * raised.  The half-built wrapper stays alive, but it is never handed
-	 * out again and the class is skipped by overload resolution.
+	 * Called when the Python post-load step (customizers) raised.  The
+	 * half-built wrapper stays alive, but it is never handed out again and
+	 * the class is skipped by overload resolution.
 	 */
 	void setHostFailed()
 	{
 		m_HostFailed.store(true, std::memory_order_release);
+	}
+
+	/** Mark the class as finished: the Python post-load step is done. */
+	void setHostReady()
+	{
+		m_HostReady.store(true, std::memory_order_release);
+	}
+
+	bool isHostReady() const
+	{
+		return m_HostReady.load(std::memory_order_acquire);
 	}
 
 	bool isHostFailed() const
@@ -235,6 +246,7 @@ protected:
 	JPPyObject           m_Hints;
 	std::atomic<PyObject*> m_HintsReady{nullptr}; // m_Hints once it is published
 	std::atomic<bool>    m_HostFailed{false};
+	std::atomic<bool>    m_HostReady{false};
 } ;
 
 #endif // _JPPOBJECTTYPE_H_

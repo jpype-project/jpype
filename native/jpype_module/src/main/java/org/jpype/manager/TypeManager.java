@@ -29,9 +29,11 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.nio.Buffer;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Iterator;
 import java.util.LinkedList;
 import java.util.List;
+import java.util.Set;
 import java.util.TreeSet;
 import java.util.concurrent.ConcurrentHashMap;
 import org.jpype.JPypeContext;
@@ -541,7 +543,7 @@ public class TypeManager
       modifiers |= ModifierCode.FUNCTIONAL.value | ModifierCode.SPECIAL.value;
 
     // FIXME watch out for anonyous and lambda here.
-    String name = cls.getCanonicalName();
+    String name = getCanonicalName(cls);
     if (name == null)
       name = cls.getName();
 
@@ -577,6 +579,26 @@ public class TypeManager
     }
   }
 
+  /**
+   * Get the name of a class as Java code writes it.
+   *
+   * @return the name, or null if it has none.
+   */
+  private static String getCanonicalName(Class<?> cls)
+  {
+    try
+    {
+      return cls.getCanonicalName();
+    } catch (LinkageError ex)
+    {
+      // JDK 11 can load the other inner classes of the outer class here, which
+      // this class does not need.
+      if (cls.isArray())
+        return getCanonicalName(cls.getComponentType()) + "[]";
+      return cls.getName().replace('$', '.');
+    }
+  }
+
   private long createAnonymous(ClassDescriptor parent)
   {
     long out = parent.anonymous;
@@ -608,7 +630,7 @@ public class TypeManager
     if (!name.endsWith(";"))
       modifiers |= ModifierCode.PRIMITIVE_ARRAY.value;
 
-    String arrayName = cls.getCanonicalName();
+    String arrayName = getCanonicalName(cls);
     synchronized (this)
     {
       checkRunning();
@@ -700,6 +722,7 @@ public class TypeManager
     // NoClassDefFoundError when a signature names a class that can't be
     // loaded.  Nothing has been defined then, and the next use tries again.
     MemberList members = readMembers(desc);
+    prepareMembers(members);
 
     synchronized (this)
     {
@@ -710,6 +733,7 @@ public class TypeManager
       try
       {
         createMembers(desc, members);
+        desc.innerClasses = members.innerClasses;
         desc.isPopulated = true;
         done = true;
       } finally
@@ -731,6 +755,7 @@ public class TypeManager
     List<MethodResolution> constructors;
     int declaredMethods;
     List<DispatchEntry> dispatches = new ArrayList<>();
+    String[] innerClasses;
   }
 
   /**
@@ -750,7 +775,26 @@ public class TypeManager
     readFields(desc.cls, members);
     readConstructors(desc.cls, members);
     readMethods(desc.cls, members);
+    readInnerClasses(desc.cls, members);
     return members;
+  }
+
+  // Defining a member makes the JVM run the static initializer of its class,
+  // which can run a class loader.  Let that happen before the monitor is taken.
+  private void prepareMembers(MemberList members)
+  {
+    Set<Class<?>> done = new HashSet<>();
+    for (Field field : members.fields)
+      if (done.add(field.getDeclaringClass()))
+        typeFactory.prepareMember(context, field, true);
+    for (MethodResolution ov : members.constructors)
+      if (done.add(ov.target.getDeclaringClass()))
+        typeFactory.prepareMember(context, ov.target, false);
+    for (DispatchEntry entry : members.dispatches)
+      for (MethodResolution ov : entry.overloads)
+        // A method of a parent has been defined, and has no target here.
+        if (ov.target != null && done.add(ov.target.getDeclaringClass()))
+          typeFactory.prepareMember(context, ov.target, false);
   }
 
   private void discardMembers(ClassDescriptor desc)
@@ -835,6 +879,70 @@ public class TypeManager
       i++;
     }
     desc.fields = fieldPtr;
+  }
+//</editor-fold>
+//<editor-fold desc="inner classes" defaultstate="collapsed">
+  private static void readInnerClasses(Class<?> cls, MemberList members)
+  {
+    List<String> names = new ArrayList<>();
+    try
+    {
+      for (Class<?> inner : cls.getDeclaredClasses())
+      {
+        if (!Modifier.isPublic(inner.getModifiers()))
+          continue;
+        names.add(inner.getSimpleName());
+        names.add(inner.getName());
+      }
+    } catch (LinkageError ex)
+    {
+      // Java gives no inner class if one of them can't be loaded.  The names
+      // are in the class file; the error is for the user of that inner class.
+      names = InnerClassReader.read(cls);
+      if (names == null)
+        throw ex;
+    }
+    if (!names.isEmpty())
+      members.innerClasses = names.toArray(new String[0]);
+  }
+
+  /**
+   * Get the public inner classes that a class declares.
+   * <p>
+   * This runs no class loader and waits for no lock.
+   *
+   * @param cls is a class with its members filled in.
+   * @return the name and the binary name of each inner class in turn, or null if
+   * there is none.
+   */
+  public String[] getInnerClasses(Class<?> cls)
+  {
+    ClassDescriptor desc = this.classMap.get(cls);
+    return desc == null ? null : desc.innerClasses;
+  }
+
+  /**
+   * Load an inner class.
+   * <p>
+   * Like {@link #findClass}, this can run a class loader.
+   *
+   * @param outer is the class that declares it.
+   * @param name is the binary name.
+   * @return the inner class, which is not initialized.
+   */
+  public Class<?> findInnerClass(Class<?> outer, String name)
+  {
+    try
+    {
+      // The JVM resolves the name with the same loader.
+      return Class.forName(name, false, outer.getClassLoader());
+    } catch (ClassNotFoundException ex)
+    {
+      // What Java code that uses the class gets.
+      NoClassDefFoundError err = new NoClassDefFoundError(name.replace('.', '/'));
+      err.initCause(ex);
+      throw err;
+    }
   }
 //</editor-fold>
 //<editor-fold desc="ctor" defaultstate="collapsed">

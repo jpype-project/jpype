@@ -95,7 +95,8 @@ class JediTestCase(common.JPypeTestCase):
         # This module imports jedi after jpype, so register explicitly.
         jpype._core._register_jedi()
         Point = jpype.JClass("java.awt.Point")
-        names = {"obj": self.obj, "String": self.cls, "p": Point(1, 2)}
+        names = {"obj": self.obj, "String": self.cls, "p": Point(1, 2),
+                 "Map": jpype.JClass("java.util.Map")}
         cases = {
             "obj.con": ["concat", "contains", "contentEquals"],
             "obj.substring(1).con": ["concat", "contains", "contentEquals"],
@@ -103,6 +104,7 @@ class JediTestCase(common.JPypeTestCase):
             "obj.substring.__nam": ["__name__"],
             "p.x.bit_le": ["bit_length"],
             "p.getLocation().getX().is_int": ["is_integer"],
+            "Map.Entry.comparingByK": ["comparingByKey"],
         }
         saved = jedi.settings.allow_unsafe_interpreter_executions
         jedi.settings.allow_unsafe_interpreter_executions = False
@@ -174,7 +176,7 @@ class JediTestCase(common.JPypeTestCase):
                 jpype._core._register_jedi()
                 jpype._core._register_jedi()
             self.assertEqual(fake.ALLOWED_DESCRIPTOR_ACCESS,
-                             (int, _jpype._JMethod, _jpype._JField))
+                             (int, _jpype._JMethod, _jpype._JField, _jpype._JInnerClass))
         with self.subTest("list missing"):
             fake = module()
             with mock.patch.dict(sys.modules, {new: fake, old: None}):

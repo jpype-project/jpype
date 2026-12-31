@@ -2115,6 +2115,10 @@ following differences:
   Bar.Foo in Java, but its real native name is Bar$Foo.
 - Inner classes appear as member of the containing class. Thus to access them
   import the outer class and call them as members.
+- An inner class is built when it is first used. If it needs a library that is
+  missing, that use raises the Java error; the outer class still works. On
+  Android, and for classes generated at run time, JPype can't read the names of
+  the inner classes in that case, and the outer class raises the error.
 - Non-static inner classes cannot be instantiated from Python code.  Instances
   received from Java code can be used without problem.
 
@@ -5556,9 +5560,9 @@ initializer of an interface with default methods, or a custom file system
 provider that runs at that point must not wait for a thread that calls Python.
 
 JPype builds the Python wrappers of Java classes one at a time. A customizer, or
-a class loader that a customizer or the search for inner classes calls, runs
-while other threads wait to build a wrapper, so it must not wait for a thread
-that uses a Java class for the first time.
+a class loader that a customizer calls, runs while other threads wait to build a
+wrapper, so it must not wait for a thread that uses a Java class for the first
+time.
 
 .. _concurrent_processing_threading_python_threads:
 

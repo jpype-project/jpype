@@ -39,6 +39,7 @@ extern void PyJPArray_initType(PyObject* module);
 extern void PyJPBuffer_initType(PyObject* module);
 extern void PyJPClass_initType(PyObject* module);
 extern void PyJPField_initType(PyObject* module);
+extern void PyJPInnerClass_initType(PyObject* module);
 extern void PyJPMethod_initType(PyObject* module);
 extern void PyJPMonitor_initType(PyObject* module);
 extern void PyJPProxy_initType(PyObject* module);
@@ -900,6 +901,7 @@ PyMODINIT_FUNC PyInit__jpype()
 	PyJPArray_initType(module);
 	PyJPBuffer_initType(module);
 	PyJPField_initType(module);
+	PyJPInnerClass_initType(module);
 	PyJPMethod_initType(module);
 	PyJPNumber_initType(module);
 	PyJPMonitor_initType(module);

@@ -542,20 +542,38 @@ class CustomizerFailedInitTestCase(unittest.TestCase):
         self.assertIn("__jclass_init__", self._names(first))
         self.assertEqual(len({self._frames(err) for err in later}), 1)
 
-    def testFailedInnerInitializerFailsTheOuterClass(self):
-        # The outer class attaches its inner classes, so it fails with the
-        # same error rather than being built without one of them.
+    def testFailedInnerInitializerSparesTheOuterClass(self):
+        # Only the use of the inner class fails, each time.
         @jpype.JImplementationFor("jpype.customizer.FailedInit.Parent.Child")
         class _Child:
             def __jclass_init__(cls):
                 raise ValueError("child failed")
 
-        with self.assertRaisesRegex(ValueError, "child failed") as first:
-            JClass("jpype.customizer.FailedInit$Parent")
-        with self.assertRaisesRegex(ValueError, "child failed"):
-            JClass("jpype.customizer.FailedInit$Parent")
+        Parent = JClass("jpype.customizer.FailedInit$Parent")
+        self.assertIn("Child", dir(Parent))
+        for _ in range(2):
+            with self.assertRaisesRegex(ValueError, "child failed"):
+                Parent.Child
         with self.assertRaisesRegex(ValueError, "child failed"):
             JClass("jpype.customizer.FailedInit$Parent$Child")
+
+    def testFailedInnerInitializerAfterEarlyUse(self):
+        # The initializer reaches the unfinished class through the outer one,
+        # which must not keep it.
+        seen = []
+
+        @jpype.JImplementationFor("jpype.customizer.FailedInit.Parent.Child")
+        class _Child:
+            def __jclass_init__(cls):
+                seen.append(Parent.Child is cls)
+                raise ValueError("child failed")
+
+        Parent = JClass("jpype.customizer.FailedInit$Parent")
+        self.assertEqual(seen, [])
+        for _ in range(2):
+            with self.assertRaisesRegex(ValueError, "child failed"):
+                Parent.Child
+        self.assertEqual(seen, [True])
 
     def testFailedInitializerOfThrownException(self):
         # Java throws an exception whose class fails to initialize: the

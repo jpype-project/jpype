@@ -96,6 +96,43 @@ assert jpype.JClass(cls)().field == 3
 print("FINISHED", flush=True)
 '''
 
+MISSING = START + r'''
+cls = loader.find("Broken")
+loader.missing = True
+Broken = jpype.JClass(cls)
+assert Broken.hello() == 0.1
+names = [n for n, v in vars(Broken).items() if type(v).__name__ == "_JInnerClass"]
+assert sorted(names) == ["Bad", "Good"], names
+assert Broken.Good is jpype.JClass(loader.find("Broken$Good"))
+Broken.Good()
+assert jpype.JArray(Broken.Good).__name__.endswith("Broken.Good[]"), jpype.JArray(Broken.Good)
+Partless = jpype.JClass(loader.find("Partless"))
+for obj, name in ((Broken, "Bad"), (Broken, "Bad"), (Broken(), "Bad"), (Partless, "Late")):
+    try:
+        getattr(obj, name)
+    except jpype.JClass("java.lang.NoClassDefFoundError") as err:
+        assert "Late" in str(err), err
+    else:
+        raise AssertionError("no error")
+loader.missing = False
+assert Broken.Bad is jpype.JClass(loader.find("Broken$Bad"))
+assert Broken().Bad is Broken.Bad
+print("FINISHED", flush=True)
+'''
+
+UNREADABLE = START + r'''
+cls = loader.find("Broken")
+loader.missing = loader.hidden = True
+for _ in range(2):
+    try:
+        jpype.JClass(cls)
+    except jpype.JClass("java.lang.NoClassDefFoundError") as err:
+        assert "Late" in str(err), err
+    else:
+        raise AssertionError("no error")
+print("FINISHED", flush=True)
+'''
+
 SHUTDOWN = START + r'''
 Slow = jpype.JClass("jpype.gil.SlowFailure")
 @SETUP@
@@ -153,6 +190,26 @@ class ClassLoaderLockTestCase(unittest.TestCase):
     def testParameters(self):
         self.check("obj = jpype.JClass(loader.find('Argument'))()", "obj.accept(None)", "5")
 
+    # Outer.Bad is not loaded, because its parent was missing.
+    BROKEN = ("cls = loader.find('Broken')\nloader.missing = True\n"
+              "outer = jpype.JClass(cls)\nloader.missing = False")
+
+    def testInnerClassSearch(self):
+        self.check("cls = loader.find('Nested')", "jpype.JClass(cls).Inner.__name__",
+                   "'jpype.gil.HeldLoader.Nested.Inner'")
+
+    def testInnerClassUse(self):
+        self.check("outer = jpype.JClass(loader.find('Nested'))", "outer.Inner.__name__",
+                   "'jpype.gil.HeldLoader.Nested.Inner'")
+
+    def testInnerClassInitializer(self):
+        for name in ("Inner", "Built"):
+            self.check("outer = jpype.JClass(loader.find('Static'))", "outer.%s.__name__" % name,
+                       "'jpype.gil.HeldLoader.Static.%s'" % name)
+
+    def testInnerClassLoad(self):
+        self.check(self.BROKEN, "outer.Bad.__name__", "'jpype.gil.HeldLoader.Broken.Bad'")
+
     def threads(self, setup, call, check=""):
         # Four threads find the class unknown and wait for the loader.
         self.run_script(THREADS.replace("@SETUP@", setup).replace("@CALL@", call)
@@ -171,8 +228,18 @@ class ClassLoaderLockTestCase(unittest.TestCase):
         self.threads("loader.makeAnonymous()", "type(loader.take())",
                      "assert found[0].__name__.endswith('Shape$Anonymous'), found[0]")
 
+    def testSameInnerClassFromThreads(self):
+        self.threads("outer = jpype.JClass(loader.find('Nested'))", "outer.Inner",
+                     "assert found[0] is jpype.JClass(loader.find('Nested$Inner'))")
+
     def testRetryAfterMissingClass(self):
         self.run_script(RETRY)
+
+    def testInnerClassWithMissingParent(self):
+        self.run_script(MISSING)
+
+    def testInnerClassWithMissingParentAndNoClassFile(self):
+        self.run_script(UNREADABLE)
 
     def shutdown(self, setup, call):
         self.run_script(SHUTDOWN.replace("@SETUP@", setup).replace("@CALL@", call))
@@ -182,6 +249,12 @@ class ClassLoaderLockTestCase(unittest.TestCase):
 
     def testShutdownInMembers(self):
         self.shutdown("cls = loader.find('Hidden')", "jpype.JClass(cls)")
+
+    def testShutdownInInnerClassSearch(self):
+        self.shutdown("cls = loader.find('Broken')", "jpype.JClass(cls)")
+
+    def testShutdownInInnerClassLoad(self):
+        self.shutdown(self.BROKEN, "outer.Bad")
 
     def testShutdownInParameters(self):
         self.shutdown("obj = jpype.JClass(loader.find('Argument'))()", "obj.accept(None)")

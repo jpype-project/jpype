@@ -397,6 +397,20 @@ JNIEXPORT void JNICALL Java_org_jpype_manager_TypeFactoryNative_assignMembers(
 	JP_JAVA_CATCH();  // GCOVR_EXCL_LINE
 }
 
+JNIEXPORT void JNICALL Java_org_jpype_manager_TypeFactoryNative_prepareMember(
+		JNIEnv *env, jobject self, jlong contextPtr,
+		jobject member,
+		jboolean isField)
+{
+	JPJavaFrame frame = JPJavaFrame::external(env);
+	JP_JAVA_TRY("JPTypeFactory_prepareMember");
+	if (isField)
+		frame.FromReflectedField(member);
+	else
+		frame.FromReflectedMethod(member);
+	JP_JAVA_CATCH();  // GCOVR_EXCL_LINE
+}
+
 JNIEXPORT jlong JNICALL Java_org_jpype_manager_TypeFactoryNative_defineField(
 		JNIEnv *env, jobject self, jlong contextPtr,
 		jlong cls,

@@ -146,6 +146,7 @@ mockModule.isStarted = mock.Mock(return_value=False)
 mockModule._JArray = TypeMock("_JArray")
 mockModule._JClass = _JClass
 mockModule._JField = TypeMock("_JField")
+mockModule._JInnerClass = TypeMock("_JInnerClass")
 mockModule._JMethod = TypeMock("_JMethod")
 mockModule._JObject = TypeMock("_JObject")
 mockModule._JProxy = TypeMock("_JProxy")

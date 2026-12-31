@@ -15,6 +15,7 @@
 **************************************************************************** */
 package jpype.gil;
 
+import java.io.InputStream;
 import java.net.URL;
 import java.net.URLClassLoader;
 import java.util.List;
@@ -36,6 +37,8 @@ public class HeldLoader extends URLClassLoader
   public volatile boolean slow;
   // Late can't be found.
   public volatile boolean missing;
+  // No class file can be read as a resource, as on Android.
+  public volatile boolean hidden;
 
   public HeldLoader()
   {
@@ -53,6 +56,12 @@ public class HeldLoader extends URLClassLoader
     if (missing && name.endsWith("$Late"))
       throw new ClassNotFoundException(name);
     return super.findClass(name);
+  }
+
+  @Override
+  public InputStream getResourceAsStream(String name)
+  {
+    return hidden ? null : super.getResourceAsStream(name);
   }
 
   // Load one of the classes below, but not the classes it names.  The outer
@@ -218,6 +227,80 @@ public class HeldLoader extends URLClassLoader
       return new Shape()
       {
       };
+    }
+  }
+
+  // Inner is loaded when the inner classes are looked up, and Late when the
+  // members of Inner are read.
+  public static class Nested
+  {
+
+    public static class Inner
+    {
+
+      private Late field;
+    }
+  }
+
+  // Late is loaded when the inner classes are looked up.  The constants and
+  // the private member are there for the reading of the class file.
+  public static class Broken
+  {
+
+    public static final long LONG = 1L << 40;
+    public static final double DOUBLE = 0.1;
+
+    public static class Good
+    {
+    }
+
+    public static class Bad extends Late
+    {
+    }
+
+    private static class Secret extends Late
+    {
+    }
+
+    public static double hello()
+    {
+      Supplier<Object> other = Secret::new;
+      return other == null ? LONG : DOUBLE;
+    }
+  }
+
+  // Late is loaded when Inner or Built is initialized.
+  public static class Static
+  {
+
+    public static class Inner
+    {
+
+      public static final Object value = make();
+
+      private static Object make()
+      {
+        return new Late();
+      }
+    }
+
+    // Only a constructor is public.
+    public static class Built
+    {
+
+      static
+      {
+        new Late();
+      }
+    }
+  }
+
+  // An inner class that can be missing itself.
+  public static class Partless
+  {
+
+    public static class Late
+    {
     }
   }
 

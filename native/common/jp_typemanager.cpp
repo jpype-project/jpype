@@ -27,6 +27,8 @@ JPTypeManager::JPTypeManager(JPJavaFrame& frame)
 	m_FindClassForObject = frame.GetMethodID(cls, "findClassForObject", "(Ljava/lang/Object;)J");
 	m_PopulateMethod = frame.GetMethodID(cls, "populateMethod", "(JLjava/lang/reflect/Executable;)V");
 	m_PopulateMembers = frame.GetMethodID(cls, "populateMembers", "(Ljava/lang/Class;)V");
+	m_GetInnerClasses = frame.GetMethodID(cls, "getInnerClasses", "(Ljava/lang/Class;)[Ljava/lang/String;");
+	m_FindInnerClass = frame.GetMethodID(cls, "findInnerClass", "(Ljava/lang/Class;Ljava/lang/String;)Ljava/lang/Class;");
     m_InterfaceParameterCount = frame.GetMethodID(cls, "interfaceParameterCount", "(Ljava/lang/Class;)I");
 
 	// The object instance will be loaded later
@@ -130,6 +132,31 @@ void JPTypeManager::populateMembers(JPClass* cls)
 	}
 	// Nothing is filled in once the JVM is shut down.
 	assertJVMRunning(JPContext_global, JP_STACKINFO());
+	JP_TRACE_OUT;
+}
+
+jobjectArray JPTypeManager::getInnerClasses(JPJavaFrame& frame, JPClass* cls)
+{
+	JP_TRACE_IN("JPTypeManager::getInnerClasses");
+	jvalue val[1];
+	val[0].l = (jobject) cls->getJavaClass();
+	return (jobjectArray) frame.CallObjectMethodA(m_JavaTypeManager.get(), m_GetInnerClasses, val);
+	JP_TRACE_OUT;
+}
+
+jclass JPTypeManager::findInnerClass(JPJavaFrame& frame, JPClass* outer, const string& name)
+{
+	JP_TRACE_IN("JPTypeManager::findInnerClass");
+	jvalue val[2];
+	val[0].l = (jobject) outer->getJavaClass();
+	val[1].l = (jobject) frame.fromStringUTF8(name);
+	jclass out;
+	{
+		// This can run a class loader, see findUnknownClass().
+		JPPyCallRelease call;
+		out = (jclass) frame.CallObjectMethodA(m_JavaTypeManager.get(), m_FindInnerClass, val);
+	}
+	return out;
 	JP_TRACE_OUT;
 }
 

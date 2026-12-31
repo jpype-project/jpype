@@ -54,6 +54,7 @@ set(JPYPE_NATIVE_SRC
         python/pyjp_class.cpp
         python/pyjp_classhints.cpp
         python/pyjp_field.cpp
+        python/pyjp_innerclass.cpp
         python/pyjp_method.cpp
         python/pyjp_module.cpp
         python/pyjp_monitor.cpp

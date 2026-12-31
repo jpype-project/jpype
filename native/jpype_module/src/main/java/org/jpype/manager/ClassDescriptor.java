@@ -46,6 +46,11 @@ public class ClassDescriptor
   public long[] methods;
   public int methodCounter = 0;
   public long[] fields;
+  /**
+   * The name and the binary name of each public inner class, or null if there
+   * is none.
+   */
+  String[] innerClasses;
   public volatile long anonymous;
   /**
    * Set once the members have been given to the JPClass.
