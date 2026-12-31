@@ -326,7 +326,6 @@ PyObject* PyJPClass_FromSpecWithBases(PyType_Spec *spec, PyObject *bases, Py_ssi
 	// its own yet), so no special allocator is needed here any more.
 	type->tp_alloc = type->tp_base->tp_alloc;
 	type->tp_free = PyJPValue_free;
-	type->tp_finalize = (destructor) PyJPValue_finalize;
 	for (PyType_Slot* slot = spec->slots; slot->slot; slot++)
 	{
 		switch (slot->slot)
@@ -483,7 +482,8 @@ PyObject* PyJPClass_FromSpecWithBases(PyType_Spec *spec, PyObject *bases, Py_ssi
 		Py_DECREF(type);
 		JP_RAISE_PYTHON();
 	}
-	type->tp_finalize = (destructor) PyJPValue_finalize;
+	// Set for every type: a base outside of JPype may come with its own.
+	type->tp_free = PyJPValue_free;
 	((PyJPClass*) type)->offset = offset;
 	((PyJPClass*) type)->tp_concrete = nullptr;
 	((PyJPClass*) type)->tp_abstract = nullptr;
@@ -656,7 +656,10 @@ int PyJPClass_init(PyObject *self, PyObject *args, PyObject *kwargs)
 	}
 	Py_ssize_t resolvedOffset = (concreteOffset > 0) ? concreteOffset : -1;
 
-	type->tp_finalize = (destructor) PyJPValue_finalize;
+	// type.__new__ gives every new type the plain tp_free of Python, which
+	// would lose the Java reference.  A tp_finalize is left as it is: it runs
+	// the __del__ of a customizer.
+	type->tp_free = PyJPValue_free;
 	((PyJPClass*) self)->m_Doc = nullptr;
 	((PyJPClass*) self)->offset = resolvedOffset;
 	((PyJPClass*) self)->tp_concrete = nullptr;
@@ -673,14 +676,7 @@ int PyJPClass_init(PyObject *self, PyObject *args, PyObject *kwargs)
 	// Sanity checks.  Not testable
 	if (type == nullptr)
 		return -1;
-	if (type->tp_finalize != nullptr && type->tp_finalize != (destructor) PyJPValue_finalize)
-	{
-		PyErr_SetString(PyExc_TypeError, "finalizer conflict");
-		return -1;
-	}
 
-	// This sanity check is trigger if the user attempts to build their own
-	// type wrapper with a __del__ method defined.	It is hard to trigger.
 	// No family forces its own allocator any more (see PyJPClass_init above),
 	// so the only correct value is whatever ordinary CPython inheritance
 	// already gave this type from its base.
@@ -1610,7 +1606,7 @@ static PyType_Slot classSlots[] = {
 	// now a compile-time-fixed trailing field (see PyJPClass_getOffset's
 	// PyJPClass_Type special case), so classSpec.basicsize already accounts
 	// for it and the ordinary inherited (PyType_Type) allocator is correct.
-	{ Py_tp_finalize, (void*) PyJPValue_finalize},
+	{ Py_tp_free, (void*) PyJPValue_free},
 	{ Py_tp_init, (void*) PyJPClass_init},
 	{ Py_tp_dealloc, (void*) PyJPClass_dealloc},
 	{ Py_tp_traverse, (void*) PyJPClass_traverse},

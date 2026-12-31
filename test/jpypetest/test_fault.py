@@ -434,8 +434,8 @@ class FaultTestCase(common.JPypeTestCase):
         JInt(1)
 
     @common.requireInstrumentation
-    def testJPValue_finalize(self):
-        _jpype.fault("PyJPValue_finalize")
+    def testJPValue_release(self):
+        _jpype.fault("PyJPValue_release")
         a = JInt(1)
         # codeql[py/unnecessary-delete]
         del a

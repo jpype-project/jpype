@@ -380,7 +380,6 @@ PyObject*     PyJPClass_GetOrSetNullBoxed(PyTypeObject* type, PyObject* obj);
 
 // Class methods to add to the spec tables
 void       PyJPValue_free(void* obj);
-void       PyJPValue_finalize(void* obj);
 int        PyJPValue_traverse(PyObject *self, visitproc visit, void *arg);
 int        PyJPValue_clear(PyObject *self);
 

@@ -1,0 +1,6 @@
+A ``__del__`` can use the Java objects that it reaches while the JVM runs. When
+the cycle collector freed the objects, a Java object could already be released:
+its ``str()`` was "null" and method calls failed. The ``__del__`` that a
+customizer gives to a Java class now runs, and the Java object is released after
+it. Java objects have no ``__del__`` of their own any more, so
+``super().__del__()`` in a customizer raises ``AttributeError``; remove that call.

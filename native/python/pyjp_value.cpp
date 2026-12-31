@@ -26,8 +26,6 @@ extern "C"
 
 bool PyJPValue_hasJavaSlot(PyTypeObject* type)
 {
-	if (type == nullptr || type->tp_finalize != (destructor) PyJPValue_finalize)
-		return false;  // GCOVR_EXCL_LINE
 	// offset is a hard invariant on every fully-created type, abstract or
 	// concrete alike (see PyJPClass_getOffset) -- no companion chase needed.
 	return PyJPClass_getOffset(type) > 0;
@@ -79,23 +77,12 @@ JPClass* PyJPValue_getJPClass(PyObject* self)
 	return PyJPClass_GetClass(type);
 }
 
-void PyJPValue_free(void* obj)
+/**
+ * Release the Java reference that an object owns, if any.
+ */
+static void PyJPValue_release(void* obj)
 {
-	JP_PY_TRY("PyJPValue_free", obj);
-	// Normally finalize is not run on simple classes.
-	PyTypeObject *type = Py_TYPE(obj);
-	if (type->tp_finalize != nullptr)
-		type->tp_finalize((PyObject*) obj);
-	if (type->tp_flags & Py_TPFLAGS_HAVE_GC)
-		PyObject_GC_Del(obj);
-	else
-		PyObject_Free(obj);  // GCOVR_EXCL_LINE
-	JP_PY_CATCH_NONE();
-}
-
-void PyJPValue_finalize(void* obj)
-{
-	JP_PY_TRY("PyJPValue_finalize", obj);
+	JP_PY_TRY("PyJPValue_release", obj);
 	JP_TRACE("type", Py_TYPE(obj)->tp_name);
 	auto* self = (PyObject*) obj;
 	PyTypeObject *type = Py_TYPE(self);
@@ -145,6 +132,23 @@ void PyJPValue_finalize(void* obj)
 		}
 	}
 	JP_PY_CATCH_NONE();
+}
+
+/**
+ * Free an object that has a Java slot.
+ *
+ * The Java reference is released here and not in tp_finalize. The cycle
+ * collector finalizes every object of a garbage cycle, in no useful order,
+ * before it frees any of them, and a __del__ may use or bring back any object
+ * that it reaches. tp_free runs once, when nothing can reach the object.
+ */
+void PyJPValue_free(void* obj)
+{
+	PyJPValue_release(obj);
+	if (Py_TYPE(obj)->tp_flags & Py_TPFLAGS_HAVE_GC)
+		PyObject_GC_Del(obj);
+	else
+		PyObject_Free(obj);  // GCOVR_EXCL_LINE
 }
 
 /** This is the way to convert an object into a python string. */
