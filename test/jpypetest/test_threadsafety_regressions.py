@@ -230,6 +230,298 @@ print("SLOTS OK", len(methods), flush=True)
         _run(script, "SLOTS OK", timeout=300)
 
 
+class ConversionRegistrationRaceTest(unittest.TestCase):
+
+    def testRegisterConversionsWhileResolving(self):
+        """Registering a JConversion while other threads resolve overloads.
+
+        The per-class conversion list was a plain std::list that was appended
+        to while method calls iterated it.
+        """
+        script = r'''
+import sys
+import threading
+import jpype
+
+jpype.startJVM(classpath=[sys.argv[1]])
+name = "jpype.classhints.Custom"
+harness = jpype.JClass("jpype.classhints.ClassHintsTest")
+
+def to_custom(cls, value):
+    return jpype.JObject(None, cls)
+
+class Seed:
+    pass
+
+jpype.JConversion(name, exact=Seed)(to_custom)
+# Resolve the overload once first: concurrent first resolutions of a method
+# are a separate race, not the one this test is about.
+harness.call(Seed())
+writers_done = threading.Event()
+registered = []
+errors = []
+barrier = threading.Barrier(8, timeout=10)
+
+def writer(n):
+    try:
+        barrier.wait()
+        for i in range(500):
+            tp = type("T%d_%d" % (n, i), (), {})
+            jpype.JConversion(name, exact=tp)(to_custom)
+            registered.append(tp)
+    except BaseException as ex:
+        errors.append(ex)
+
+def reader():
+    try:
+        barrier.wait()
+        while not writers_done.is_set():
+            harness.call(Seed())
+    except BaseException as ex:
+        errors.append(ex)
+
+writers = [threading.Thread(target=writer, args=(n,)) for n in range(4)]
+readers = [threading.Thread(target=reader) for _ in range(4)]
+for t in writers + readers:
+    t.start()
+for t in writers:
+    t.join(60)
+writers_done.set()
+for t in readers:
+    t.join(60)
+assert all(not t.is_alive() for t in writers + readers), "hang"
+assert not errors, errors
+assert len(registered) == 2000
+for tp in registered:
+    harness.call(tp())   # every registration must have been kept
+print("CONVERSIONS OK", flush=True)
+'''
+        _run(script, "CONVERSIONS OK", timeout=120)
+
+
+class ConversionInfoRaceTest(unittest.TestCase):
+
+    def testConversionInfoIsNeverOlderThanTheCall(self):
+        """``_conversionInfo()`` lists every conversion registered before it.
+
+        The conversion lists used to be cached as attributes on the shared
+        hints object, guarded by a version counter.  Concurrent builders could
+        overwrite newer lists with older ones, so a reader got lists missing
+        conversions registered before its call.  The lists are now built per
+        call and shared with nobody.
+        """
+        script = r'''
+import sys
+import threading
+import jpype
+
+jpype.startJVM(classpath=[sys.argv[1]])
+name = "jpype.classhints.Custom"
+Custom = jpype.JClass(name)
+
+def to_custom(cls, value):
+    return jpype.JObject(None, cls)
+
+writers_count, readers_count, per_writer = 4, 8, 300
+registered = []
+stale = []
+errors = []
+done = threading.Event()
+barrier = threading.Barrier(writers_count + readers_count, timeout=30)
+
+def writer(n):
+    try:
+        barrier.wait()
+        for i in range(per_writer):
+            tp = type("T%d_%d" % (n, i), (), {})
+            jpype.JConversion(name, exact=tp)(to_custom)
+            registered.append(tp)   # only after the registration returned
+    except BaseException as ex:
+        errors.append(ex)
+
+def reader():
+    try:
+        barrier.wait()
+        while not done.is_set():
+            before = registered[:len(registered)]
+            implicit = Custom._conversionInfo().implicit
+            if before and before[-1] not in implicit:
+                stale.append(len(before))
+    except BaseException as ex:
+        errors.append(ex)
+
+writers = [threading.Thread(target=writer, args=(n,)) for n in range(writers_count)]
+readers = [threading.Thread(target=reader) for _ in range(readers_count)]
+for t in writers + readers:
+    t.start()
+for t in writers:
+    t.join(60)
+done.set()
+for t in readers:
+    t.join(60)
+assert all(not t.is_alive() for t in writers + readers), "hang"
+assert not errors, errors
+assert not stale, "%d reads returned conversion info older than the call" % len(stale)
+implicit = Custom._conversionInfo().implicit
+assert all(tp in implicit for tp in registered), "final info is missing conversions"
+print("CONVERSION INFO OK", flush=True)
+'''
+        _run(script, "CONVERSION INFO OK", timeout=120)
+
+
+class HintsPublicationRaceTest(unittest.TestCase):
+
+    def testConversionOnClassBeingBuilt(self):
+        """A conversion lookup on a class another thread is still building.
+
+        The class wrapper is published before its post load step assigns the
+        hints, so a second thread could find the class while its hints were
+        still missing, and the conversion lookup dereferenced them.  Without
+        the GIL this crashed in JPHintsConversion::matches.  Loads about 500
+        fresh classes on eight threads at once.
+        """
+        script = r'''
+import threading
+import jpype
+
+jpype.startJVM()
+names = []
+for pkg in ("java.util", "java.util.concurrent", "java.time", "java.text",
+            "java.nio.file", "java.net", "java.io", "java.security"):
+    names += [pkg + "." + n for n in dir(jpype.JPackage(pkg)) if n[:1].isupper()]
+errors = []
+barrier = threading.Barrier(8, timeout=30)
+
+def worker():
+    try:
+        barrier.wait()
+        for name in names:
+            try:
+                cls = jpype.JClass(name)
+            except Exception:
+                continue   # not every listed name is a loadable class
+            cls._canConvertToJava(1)
+    except BaseException as ex:
+        errors.append(ex)
+
+threads = [threading.Thread(target=worker) for _ in range(8)]
+for t in threads:
+    t.start()
+for t in threads:
+    t.join(120)
+assert all(not t.is_alive() for t in threads), "hang"
+assert not errors, errors
+print("HINTS OK", flush=True)
+'''
+        _run(script, "HINTS OK", timeout=180)
+
+    def testConversionVisibleOnClassBeingBuilt(self):
+        """A class must not be visible to other threads before its hints.
+
+        The wrapper used to be published before the post load step assigned
+        the hints, so another thread could look the class up, find no hints
+        and skip its user conversions: a call then picked another overload
+        or raised TypeError.  This also happened with the GIL.  Registers a
+        conversion for about 500 classes before they are loaded, then has
+        eight threads load them at once and check the conversion applies
+        wherever it applies once the class is complete.
+        """
+        script = r'''
+import threading
+import jpype
+
+jpype.startJVM()
+names = []
+for pkg in ("java.util", "java.util.concurrent", "java.time", "java.text",
+            "java.nio.file", "java.net", "java.io", "java.security"):
+    names += [pkg + "." + n for n in dir(jpype.JPackage(pkg)) if n[:1].isupper()]
+
+class Token(str):
+    pass
+
+for name in names:
+    jpype.JConversion(name, instanceof=Token)(lambda jcls, obj: None)
+
+token = Token("x")
+errors, missed = [], []
+barrier = threading.Barrier(8, timeout=30)
+
+def worker():
+    try:
+        barrier.wait()
+        for name in names:
+            try:
+                cls = jpype.JClass(name)
+            except Exception:
+                continue   # not every listed name is a loadable class
+            if cls._canConvertToJava(token) != "implicit":
+                missed.append(name)
+    except BaseException as ex:
+        errors.append(ex)
+
+threads = [threading.Thread(target=worker) for _ in range(8)]
+for t in threads:
+    t.start()
+for t in threads:
+    t.join(120)
+assert all(not t.is_alive() for t in threads), "hang"
+assert not errors, errors
+# Some classes refuse str on purpose (collections exclude it); count only
+# lookups that missed a conversion the finished class does apply.
+raced = [n for n in missed
+         if jpype.JClass(n)._canConvertToJava(token) == "implicit"]
+assert not raced, "conversion missing on %d lookups, e.g. %s" % (
+    len(raced), sorted(set(raced))[:5])
+print("VISIBLE OK", flush=True)
+'''
+        _run(script, "VISIBLE OK", timeout=180)
+
+
+# One fresh interpreter per boxed type, so each first cast of None is raced on
+# its own and a failure names the type.
+@pytest.mark.parametrize("name", ["Boolean", "Byte", "Short", "Integer", "Long", "Character"])
+def test_first_null_cast_keeps_one_singleton(name):
+    """Concurrent first casts of None to a boxed type share one singleton.
+
+    Null-ness of the reconstructing boxed types is recognised by identity
+    with a cached singleton.  Racing first casts used to replace it, so an
+    instance handed out earlier was no longer that singleton and no longer
+    compared equal to None.
+    """
+    script = r'''
+import threading
+import jpype
+
+jpype.startJVM()
+threads_count = 8
+cls = jpype.JClass("java.lang.@NAME@")
+barrier = threading.Barrier(threads_count, timeout=30)
+results = [None] * threads_count
+errors = []
+
+def work(t):
+    try:
+        barrier.wait()
+        results[t] = jpype.JObject(None, cls)   # first cast of None
+    except BaseException as ex:
+        errors.append(ex)
+        barrier.abort()
+
+threads = [threading.Thread(target=work, args=(t,)) for t in range(threads_count)]
+for t in threads:
+    t.start()
+for t in threads:
+    t.join(60)
+assert all(not t.is_alive() for t in threads), "hang"
+assert not errors, errors
+first = jpype.JObject(None, cls)
+assert all(v is first for v in results), "several null singletons"
+assert all(v == None for v in results), "a null value is not null"   # noqa: E711
+print("BOXED OK", flush=True)
+'''
+    _run(script.replace("@NAME@", name), "BOXED OK", timeout=120)
+
+
 class ClasspathStartupRaceTest(unittest.TestCase):
 
     def testAddClassPathDuringStartIsNotLost(self):
@@ -417,48 +709,3 @@ assert os.WIFEXITED(status) and os.WEXITSTATUS(status) == 0, status
 print("FORK OK", flush=True)
 '''
     _run(script, "FORK OK", timeout=60)
-
-
-# One fresh interpreter per boxed type, so each first cast of None is raced on
-# its own and a failure names the type.
-@pytest.mark.parametrize("name", ["Boolean", "Byte", "Short", "Integer", "Long", "Character"])
-def test_first_null_cast_keeps_one_singleton(name):
-    """Concurrent first casts of None to a boxed type share one singleton.
-
-    Null-ness of the reconstructing boxed types is recognised by identity
-    with a cached singleton.  Racing first casts used to replace it, so an
-    instance handed out earlier was no longer that singleton and no longer
-    compared equal to None.
-    """
-    script = r'''
-import threading
-import jpype
-
-jpype.startJVM()
-threads_count = 8
-cls = jpype.JClass("java.lang.@NAME@")
-barrier = threading.Barrier(threads_count, timeout=30)
-results = [None] * threads_count
-errors = []
-
-def work(t):
-    try:
-        barrier.wait()
-        results[t] = jpype.JObject(None, cls)   # first cast of None
-    except BaseException as ex:
-        errors.append(ex)
-        barrier.abort()
-
-threads = [threading.Thread(target=work, args=(t,)) for t in range(threads_count)]
-for t in threads:
-    t.start()
-for t in threads:
-    t.join(60)
-assert all(not t.is_alive() for t in threads), "hang"
-assert not errors, errors
-first = jpype.JObject(None, cls)
-assert all(v is first for v in results), "several null singletons"
-assert all(v == None for v in results), "a null value is not null"   # noqa: E711
-print("BOXED OK", flush=True)
-'''
-    _run(script.replace("@NAME@", name), "BOXED OK", timeout=120)

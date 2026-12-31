@@ -1020,12 +1020,25 @@ static PyObject *PyJPClass_hints(PyJPClass *self, PyObject *closure)
 		return nullptr;
 	JPPyObject hints = JPPyObject::use(cls->getHints());
 	if (hints.get() == nullptr)
-		Py_RETURN_NONE; // GCOVR_EXCL_LINE only triggered if JClassPost failed
+		Py_RETURN_NONE; // not published yet, or the class failed to initialize
+	return hints.keep();
+	JP_PY_CATCH(nullptr);
+}
 
-	if (PyObject_HasAttrString((PyObject*) self, "returns") == 1)
-		return hints.keep();
-
-	// Copy in info.
+// Describe which Python types the conversion rules of this class accept and
+// return, sorted into six lists, as a types.SimpleNamespace.  It is built on
+// every call and shared with nobody, so concurrent callers and concurrent
+// JConversion registrations need no coordination.  Only introspection uses
+// it.  (The _hints getter used to store these lists on the shared hints
+// object, which raced with registrations and other readers.)
+static PyObject *PyJPClass_conversionInfo(PyJPClass *self, PyObject *)
+{
+	JP_PY_TRY("PyJPClass_conversionInfo");
+	self = PyJPClass_real((PyObject*) self);
+	PyJPModule_getContext();
+	JPClass *cls = PyJPClass_getJPClass(self);
+	if (cls == nullptr)
+		return nullptr;
 	JPConversionInfo info;
 	JPPyObject ret = JPPyObject::call(PyList_New(0));
 	JPPyObject implicit = JPPyObject::call(PyList_New(0));
@@ -1039,14 +1052,16 @@ static PyObject *PyJPClass_hints(PyJPClass *self, PyObject *closure)
 	info.exact = exact.get();
 	info.expl = expl.get();
 	info.none = none.get();
-	self->m_Class->getConversionInfo(info);
-	PyObject_SetAttrString(hints.get(), "returns", ret.get());
-	PyObject_SetAttrString(hints.get(), "implicit", implicit.get());
-	PyObject_SetAttrString(hints.get(), "exact", exact.get());
-	PyObject_SetAttrString(hints.get(), "explicit", expl.get());
-	PyObject_SetAttrString(hints.get(), "none", none.get());
-	PyObject_SetAttrString(hints.get(), "attributes", attribs.get());
-	return hints.keep();
+	cls->getConversionInfo(info);
+
+	JPPyObject kwargs = JPPyObject::call(Py_BuildValue("{sOsOsOsOsOsO}",
+			"returns", ret.get(), "implicit", implicit.get(),
+			"exact", exact.get(), "explicit", expl.get(),
+			"none", none.get(), "attributes", attribs.get()));
+	JPPyObject types = JPPyObject::call(PyImport_ImportModule("types"));
+	JPPyObject ns = JPPyObject::call(PyObject_GetAttrString(types.get(), "SimpleNamespace"));
+	JPPyObject args = JPPyObject::call(PyTuple_New(0));
+	return PyObject_Call(ns.get(), args.get(), kwargs.get());
 	JP_PY_CATCH(nullptr);
 }
 
@@ -1059,13 +1074,13 @@ static int PyJPClass_setHints(PyObject *self, PyObject *value, PyObject *closure
 	JPClass *cls = PyJPClass_getJPClass((PyJPClass*) self, PyExc_AttributeError);
 	if (cls == nullptr)
 		return -1;
-	PyObject *hints = cls->getHints();
-	if (hints != nullptr)
+	// Check and set in one step: two concurrent setters must not both succeed,
+	// the second would drop the hints the first one published.
+	if (!cls->setHints(value))
 	{
 		PyErr_SetString(PyExc_AttributeError, "_hints can't be set");
 		return -1;
 	}
-	cls->setHints(value);
 	return 0;
 	JP_PY_CATCH(-1);
 }
@@ -1476,6 +1491,7 @@ static PyMethodDef classMethods[] = {
 	{"_convertToJava", (PyCFunction) PyJPClass_convertToJava, METH_O, ""},
 	{"_cast", (PyCFunction) PyJPClass_cast, METH_O, ""},
 	{"_canCast", (PyCFunction) PyJPClass_canCast, METH_O, ""},
+	{"_conversionInfo", (PyCFunction) PyJPClass_conversionInfo, METH_NOARGS, ""},
 	{"__getitem__", (PyCFunction) PyJPClass_array, METH_O | METH_COEXIST, ""},
 	{"_customize", (PyCFunction) PyJPClass_customize, METH_VARARGS, ""},
 	{nullptr},
@@ -1871,6 +1887,13 @@ void PyJPClass_hook(JPJavaFrame &frame, JPClass* cls)
 	self->m_Class = cls;
 	PyJPValue_assignJavaSlot(frame, (PyObject*) self, JPValue(context->_java_lang_Class,
 			(jobject) self->m_Class->getJavaClass()));
+
+	// Attach the hints before the wrapper is published.  Once setHost() has
+	// run, other threads find the class, and without its hints they would
+	// skip its user conversions and pick another overload.
+	JP_TRACE("set hints");
+	JPPyObject hints = JPPyObject::call(PyObject_Call(_JClassHints, args.get(), nullptr));
+	cls->setHints(hints.get());
 
 	// Attach the cache  (adds reference, thus wrapper lives to end of JVM)
 	JP_TRACE("set host");
