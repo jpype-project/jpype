@@ -206,7 +206,6 @@ class JStringTestCase(common.JPypeTestCase):
         s2 = JString(bytes([65, 66, 67]))
         self.assertEqual(s2, "ABC")
 
-    @common.skipOnAndroid("toStringUTF8 bypasses the transcoder on Android")
     def testLoneSurrogateDoesNotSwallowNextChar(self):
         # A lone high surrogate used to merge with whatever 3-byte character
         # followed it, silently dropping that character.  Every unpaired
@@ -228,8 +227,38 @@ class JStringTestCase(common.JPypeTestCase):
                 cm.exception.object.decode('utf-8', 'surrogatepass'),
                 expected, msg=ascii(chars))
 
-    @common.skipOnAndroid("toStringUTF8 bypasses the transcoder on Android")
     def testValidSurrogatePairStillDecodes(self):
         String = JClass("java.lang.String")
         s = String(JArray(JChar)(['A', chr(0xd83d), chr(0xde00), chr(0x20ac)]))
         self.assertEqual(str(s), 'A\U0001f600' + chr(0x20ac))
+
+    # Java's own UTF-8 writes a NUL as two bytes, and what is above the BMP as
+    # two surrogates (Android as four bytes).
+    MIXED_TEXTS = ["\0", "a\0b", "\0\0a\0", "\xe9\0\u20ac",
+                   "\U0001f600", "a\U0001f600\0\U0010ffff\u20ac", "\U00010000\0"]
+
+    def _chars(self, text):
+        data = text.encode("utf-16-be")
+        return [data[i] * 256 + data[i + 1] for i in range(0, len(data), 2)]
+
+    def testNulAndSupplementaryToJava(self):
+        String = JClass("java.lang.String")
+        for text in self.MIXED_TEXTS:
+            for value in (text, text.encode("utf-8")):
+                for s in (JString(value), String.valueOf(JObject(value, String))):
+                    self.assertEqual([ord(c) for c in s.toCharArray()],
+                                     self._chars(text), ascii(value))
+
+    def testNulAndSupplementaryFromJava(self):
+        String = JClass("java.lang.String")
+        for text in self.MIXED_TEXTS:
+            s = String(JArray(JChar)([chr(c) for c in self._chars(text)]))
+            self.assertEqual(str(s), text, ascii(text))
+            self.assertEqual(len(str(s)), len(text), ascii(text))
+            self.assertEqual(JString(text), s, ascii(text))
+
+    def testNulInExceptionMessage(self):
+        for text in self.MIXED_TEXTS:
+            ex = JClass("java.lang.IllegalStateException")(text)
+            self.assertEqual(str(ex.getMessage()), text, ascii(text))
+            self.assertIn(text, str(ex), ascii(text))

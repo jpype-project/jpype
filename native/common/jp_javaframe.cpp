@@ -1122,11 +1122,7 @@ static bool rawStringUTF8(JNIEnv* env, jstring str, string& out)
 		return false;
 	}
 	jsize length = env->GetStringUTFLength(str);
-#ifdef ANDROID
-	out = string(cstr, length);
-#else
 	out = transcribe(cstr, length, JPEncodingJavaUTF8(), JPEncodingUTF8());
-#endif
 	env->ReleaseStringUTFChars(str, cstr);
 	return true;
 }
@@ -1194,21 +1190,13 @@ string JPJavaFrame::describeMessage(jthrowable th)
 string JPJavaFrame::toStringUTF8(jstring str)
 {
 	JPStringAccessor contents(*this, str);
-#ifdef ANDROID
-	return string(contents.cstr, contents.length);
-#else
 	return transcribe(contents.cstr, contents.length, JPEncodingJavaUTF8(), JPEncodingUTF8());
-#endif
 }
 
 jstring JPJavaFrame::fromStringUTF8(const string& str)
 {
-#ifdef ANDROID
-	return (jstring) NewStringUTF(str.c_str());
-#else
 	string mstr = transcribe(str.c_str(), str.size(), JPEncodingUTF8(), JPEncodingJavaUTF8());
 	return (jstring) NewStringUTF(mstr.c_str());
-#endif
 }
 
 jobject JPJavaFrame::toCharArray(jstring jstr)

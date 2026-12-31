@@ -318,6 +318,9 @@ void JPEncodingJavaUTF8::encode(std::ostream& out, unsigned int c) const
 // java encoder it will be valid.  However, a user could
 // manually encode a string with an invalid coding.
 //
+// Android writes the extended code points as the 4 byte code of plain
+// UTF-8, against the JNI specification, so that is read as well.
+//
 
 // Decode a 3 byte code (lead 1110xxxx, then two 10xxxxxx continuations).
 static bool decode3(unsigned int c0, unsigned int c1, unsigned int c2, unsigned int& cp)
@@ -350,6 +353,15 @@ unsigned int JPEncodingJavaUTF8::fetch(std::istream& in) const
 
 	unsigned int c2 = in.get();
 	if (in.eof()) return -1;
+
+	if ((c0 & 0xf8) == 0xf0)
+	{
+		unsigned int c3 = in.get();
+		if (in.eof()) return -1;
+		if ((c1 & 0xc0) != 0x80 || (c2 & 0xc0) != 0x80 || (c3 & 0xc0) != 0x80)
+			return -1; // bad 4 byte format
+		return ((c0 & 0x7) << 18) + ((c1 & 0x3f) << 12) + ((c2 & 0x3f) << 6) + (c3 & 0x3f);
+	}
 
 	if (decode3(c0, c1, c2, out))
 	{
