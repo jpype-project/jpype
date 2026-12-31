@@ -16,6 +16,9 @@
 #ifndef JP_PRIMITIVE_ACCESSOR_H
 #define JP_PRIMITIVE_ACCESSOR_H
 #include <Python.h>
+#include <algorithm>
+#include <memory>
+#include <new>
 #include "jp_exception.h"
 #include "jp_javaframe.h"
 #include "jp_match.h"
@@ -81,6 +84,70 @@ public:
 		array_t a = _array;
 		_array = 0;
 		((&_frame)->*_release)(a, _elem, JNI_ABORT);
+	}
+
+} ;
+
+/**
+ * Holds the new values for part of a primitive array until all of them have
+ * been converted, then writes those elements and no others.
+ *
+ * Get<Type>ArrayElements with a commit writes the whole array back, which
+ * undoes what other threads wrote to the rest of it in the meantime.
+ */
+template <typename array_t, typename type_t>
+class JPPrimitiveArrayRange
+{
+	using setFnc = void (JPJavaFrame::*)(array_t, jsize, jsize, type_t*);
+
+	JPJavaFrame& _frame;
+	array_t _array;
+	jsize _start;
+	jsize _length;
+	jsize _step;
+	setFnc _set;
+	std::unique_ptr<type_t[]> _values;
+
+public:
+
+	JPPrimitiveArrayRange(JPJavaFrame& frame, jarray array,
+			jsize start, jsize length, jsize step, setFnc set)
+	: _frame(frame), _array((array_t) array),
+	_start(start), _length(length), _step(step), _set(set),
+	_values(new (std::nothrow) type_t[length])
+	{
+		// GCOVR_EXCL_START
+		if (_values == nullptr)
+		{
+			PyErr_NoMemory();
+			JP_RAISE_PYTHON();
+		}
+		// GCOVR_EXCL_STOP
+	}
+
+	/** The values to assign, in the order of the sequence. */
+	type_t* get()
+	{
+		return _values.get();
+	}
+
+	void commit()
+	{
+		if (_step == 1)
+		{
+			(_frame.*_set)(_array, _start, _length, _values.get());
+			return;
+		}
+		if (_step == -1)
+		{
+			// The same range, last element first
+			std::reverse(_values.get(), _values.get() + _length);
+			(_frame.*_set)(_array, _start - _length + 1, _length, _values.get());
+			return;
+		}
+		// JNI has no call for a range with any other step.
+		for (jsize i = 0; i < _length; ++i)
+			(_frame.*_set)(_array, _start + i * _step, 1, &_values[i]);
 	}
 
 } ;

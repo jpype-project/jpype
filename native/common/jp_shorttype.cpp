@@ -191,10 +191,10 @@ void JPShortType::setArrayRange(JPJavaFrame& frame, jarray a,
 		PyObject* sequence)
 {
 	JP_TRACE_IN("JPShortType::setArrayRange");
-	JPPrimitiveArrayAccessor<array_t, type_t*> accessor(frame, a,
-			&JPJavaFrame::GetShortArrayElements, &JPJavaFrame::ReleaseShortArrayElements);
+	JPPrimitiveArrayRange<array_t, type_t> range(frame, a, start, length, step,
+			&JPJavaFrame::SetShortArrayRegion);
 
-	type_t* val = accessor.get();
+	type_t* val = range.get();
 	// First check if assigning sequence supports buffer API
 	if (PyObject_CheckBuffer(sequence))
 	{
@@ -213,15 +213,14 @@ void JPShortType::setArrayRange(JPJavaFrame& frame, jarray a,
 			char* memory = (char*) view.buf;
 			if (view.suboffsets && view.suboffsets[0] >= 0)
 				memory = *((char**) memory) + view.suboffsets[0];
-			jsize index = start;
 			jconverter conv = getConverter(view.format, (int) view.itemsize, "s");
-			for (Py_ssize_t i = 0; i < length; ++i, index += step)
+			for (Py_ssize_t i = 0; i < length; ++i)
 			{
 				jvalue r = conv(memory);
-				val[index] = r.s;
+				val[i] = r.s;
 				memory += vstep;
 			}
-			accessor.commit();
+			range.commit();
 			return;
 		} else
 		{
@@ -231,8 +230,7 @@ void JPShortType::setArrayRange(JPJavaFrame& frame, jarray a,
 
 	// Use sequence API
 	JPPySequence seq = JPPySequence::use(sequence);
-	jsize index = start;
-	for (Py_ssize_t i = 0; i < length; ++i, index += step)
+	for (Py_ssize_t i = 0; i < length; ++i)
 	{
 		// Keep the item alive while it is used: seq[i] is a new reference.
 		JPPyObject owner = seq[i];
@@ -245,9 +243,9 @@ void JPShortType::setArrayRange(JPJavaFrame& frame, jarray a,
 		jlong v = PyLong_AsLongLong(item);
 		if (v == -1)
 			JP_PY_CHECK();
-		val[index] = (type_t) assertRange(v);
+		val[i] = (type_t) assertRange(v);
 	}
-	accessor.commit();
+	range.commit();
 	JP_TRACE_OUT;
 }
 

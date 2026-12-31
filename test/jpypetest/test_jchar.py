@@ -83,11 +83,11 @@ class JChar2TestCase(common.JPypeTestCase):
         # Special case, only BufferError is allowed from getBuffer
         with self.assertRaises(BufferError):
             memoryview(ja[0:3])
-        _jpype.fault("JPJavaFrame::ReleaseCharArrayElements")
+        _jpype.fault("JPJavaFrame::SetCharArrayRegion")
         with self.assertRaisesRegex(SystemError, "fault"):
             ja[0:3] = bytes([1, 2, 3])
         # Not sure why this one changed.
-        _jpype.fault("JPJavaFrame::ReleaseCharArrayElements")
+        _jpype.fault("JPJavaFrame::SetCharArrayRegion")
         with self.assertRaisesRegex(SystemError, "fault"):
             jpype.JObject(ja[::2], jpype.JObject)
         _jpype.fault("JPJavaFrame::ReleaseCharArrayElements")
