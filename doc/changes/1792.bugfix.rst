@@ -1,0 +1,1 @@
+Fixed a race on free-threaded Python in which threads converting the same Python proxy to Java for the first time each created a Java object, so one proxy became several Java objects; it now always has exactly one.
