@@ -29,20 +29,34 @@
 #elif defined(__linux__)
 #include <sys/syscall.h>
 #include <unistd.h>
-
 #endif
+
+// NumPy before 2.3 gives numpy.bool_ an __index__, so the integer conversions
+// take it as implicit.  It is not an integer, so a proxy may not return it for
+// one without a stated conversion, whatever the NumPy version.
+static bool isNumPyBoolForInteger(JPClass* cls, PyObject* value)
+{
+	if (!PyJP_IsInstanceSingle(value, (PyTypeObject*) _numpy_bool_type))
+		return false;
+	JPContext *context = JPContext_global;
+	return cls == context->_byte || cls == context->_java_lang_Byte
+			|| cls == context->_short || cls == context->_java_lang_Short
+			|| cls == context->_int || cls == context->_java_lang_Integer
+			|| cls == context->_long || cls == context->_java_lang_Long;
+}
 
 // A proxy return value must convert implicitly to the declared Java return
 // type; an explicit conversion (a narrowing such as float to int) is refused,
 // the same as for a method argument.
-static void requireImplicitReturn(JPMatch::Type type)
+static void requireImplicitReturn(JPClass* cls, JPMatch& match)
 {
-	if (type == JPMatch::_explicit)
+	JPMatch::Type type = cls->findJavaConversion(match);
+	if (type == JPMatch::_explicit
+			|| (type > JPMatch::_explicit && isNumPyBoolForInteger(cls, match.object)))
 		JP_RAISE(PyExc_TypeError, "Return value requires an explicit conversion to the required type.");
 	if (type < JPMatch::_implicit)
 		JP_RAISE(PyExc_TypeError, "Return value is not compatible with required type.");
 }
-
 
 JPPyObject getArgs(jlongArray parameterTypePtrs,
 		jobjectArray args, PyObject* self, int addSelf)
@@ -230,7 +244,7 @@ extern "C" JNIEXPORT jobject JNICALL Java_org_jpype_proxy_JPypeProxy_hostInvoke(
 			if (returnClass->isPrimitive())
 			{
 				JP_TRACE("Box return");
-				requireImplicitReturn(returnClass->findJavaConversion(returnMatch));
+				requireImplicitReturn(returnClass, returnMatch);
 				jvalue res = returnMatch.convert();
 				auto *boxed =  dynamic_cast<JPBoxedType *>( (dynamic_cast<JPPrimitiveType*>( returnClass))->getBoxedClass(frame));
 				jvalue res2;
@@ -239,7 +253,7 @@ extern "C" JNIEXPORT jobject JNICALL Java_org_jpype_proxy_JPypeProxy_hostInvoke(
 			}
 
 			JP_TRACE("Check return conversion");
-			requireImplicitReturn(returnClass->findJavaConversion(returnMatch));
+			requireImplicitReturn(returnClass, returnMatch);
 
 			JP_TRACE("Convert return to", returnClass->getCanonicalName());
 			jvalue res = returnMatch.convert();
