@@ -1,0 +1,8 @@
+An exception of an anonymous Java class, such as
+``new RuntimeException("x") {}``, is now a Python exception of the class it
+extends.  Before, ``repr()`` of it ended the process, ``args`` was
+:obj:`None`, ``isinstance(e, jpype.JException)`` was false, and raising it from
+a proxy gave Java a different exception.  An anonymous exception that also
+implements an interface, as Kotlin allows, crashed Python when thrown; it is now
+a Python exception too and still works as that interface.  Anonymous classes of
+local classes are no longer all named ``null$Anonymous``.

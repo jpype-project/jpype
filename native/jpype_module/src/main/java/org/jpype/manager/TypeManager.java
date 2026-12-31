@@ -138,7 +138,8 @@ public class TypeManager
       // we don't want to create a class each time in that case.
       // Thus use the parent interface for this class
       out = getClass(cls.getInterfaces()[0]).classPtr;
-    } else if (cls.isAnonymousClass())
+    } else if (cls.isAnonymousClass()
+            && !(Throwable.class.isAssignableFrom(cls) && cls.getInterfaces().length > 0))
     {
       // This one is more of a burden.  It depends what whether is was
       // anonymous extends or implements.
@@ -151,7 +152,9 @@ public class TypeManager
       }
     } else
     {
-      // Just a regular class
+      // Just a regular class, or an anonymous exception with an interface.
+      // That one needs both: the interface's wrapper is not a Python
+      // exception, and the parent's does not have the interface.
       out = getClass(cls).classPtr;
     }
 
@@ -486,11 +489,21 @@ public class TypeManager
     if (parent.anonymous != 0)
       return parent.anonymous;
 
+    int modifiers = ModifierCode.ANONYMOUS.value;
+    // Without this flag instances are built without their exception state.
+    if (Throwable.class.isAssignableFrom(parent.cls))
+      modifiers |= ModifierCode.THROWABLE.value;
+
+    // Local classes have no canonical name.
+    String name = parent.cls.getCanonicalName();
+    if (name == null)
+      name = parent.cls.getName();
+
     parent.anonymous = typeFactory.defineObjectClass(context,
-            parent.cls, parent.cls.getCanonicalName() + "$Anonymous",
+            parent.cls, name + "$Anonymous",
             parent.classPtr,
             null,
-            ModifierCode.ANONYMOUS.value);
+            modifiers);
     return parent.anonymous;
   }
 
