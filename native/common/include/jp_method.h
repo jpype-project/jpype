@@ -110,6 +110,15 @@ public:
 	string matchReport(JPPyObjectVector& args);
 	bool checkMoreSpecificThan(JPMethod* other) const;
 
+	/** Get the type that this method takes a Python argument as.
+	 *
+	 * @param match is a successful match of this method.
+	 * @param i is the index of the argument, counting the instance.
+	 * @return the parameter type, or the element type for an argument that is
+	 * packed into a variable arity array.
+	 */
+	JPClass* getParameterType(const JPMethodMatch& match, size_t i) const;
+
 	jobject getJava()
 	{
 		return m_Method.get();

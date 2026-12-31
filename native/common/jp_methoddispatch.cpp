@@ -16,6 +16,8 @@
 #include <algorithm>
 #include <utility>
 #include "jpype.h"
+#include "pyjp.h"
+#include "jp_boxedtype.h"
 #include "jp_method.h"
 #include "jp_methoddispatch.h"
 
@@ -42,7 +44,7 @@ const string& JPMethodDispatch::getName() const
 }
 
 bool JPMethodDispatch::findOverload(JPJavaFrame& frame, JPMethodMatch &bestMatch, JPPyObjectVector& arg,
-		bool callInstance, bool raise)
+		bool callInstance, bool raise, bool keepPrecision)
 {
 	JP_TRACE_IN("JPMethodDispatch::findOverload");
 	JP_TRACE("Checking overload", m_Name);
@@ -84,6 +86,7 @@ bool JPMethodDispatch::findOverload(JPJavaFrame& frame, JPMethodMatch &bestMatch
 	// We need two copies of the match.  One to hold the best match we have
 	// found, and one to hold the test of the next overload.
 	JPMethodMatch match = bestMatch;
+	bool skipped = false;
 
 	// Check each overload in order (the TypeManager orders them by priority
 	// according to Java overload rules).
@@ -101,6 +104,11 @@ bool JPMethodDispatch::findOverload(JPJavaFrame& frame, JPMethodMatch &bestMatch
 		}
 		if (match.m_Type < JPMatch::_implicit)
 			continue;
+		if (keepPrecision && hasDoubleVersion(frame, match, arg, callInstance))
+		{
+			skipped = true;
+			continue;
+		}
 
 		// If this is the first match then make it the best.
 		if (bestMatch.m_Overload == nullptr)
@@ -150,6 +158,15 @@ bool JPMethodDispatch::findOverload(JPJavaFrame& frame, JPMethodMatch &bestMatch
 			// Keep trace of ambiguous overloads for the error report.
 			ambiguous.push_back(current);
 		}
+	}
+
+	// An overload that was skipped may have hidden the ones that are now
+	// ambiguous.  Decide with it, so that precision alone fails no call.
+	if (skipped && !ambiguous.empty())
+	{
+		bestMatch.m_Overload = nullptr;
+		bestMatch.m_Type = JPMatch::_none;
+		return findOverload(frame, bestMatch, arg, callInstance, raise, false);
 	}
 
 	// If we have an ambiguous overload report an error.
@@ -227,6 +244,95 @@ bool JPMethodDispatch::findOverload(JPJavaFrame& frame, JPMethodMatch &bestMatch
 	JP_TRACE("Best match", bestMatch.m_Overload->toString());
 	return true;
 	JP_TRACE_OUT;
+}
+
+// Check if a number can hold more than a Java float does.  This looks only at
+// the type, because the overload chosen is cached by the argument types.
+static bool exceedsFloat(JPMatch& match)
+{
+	// A Java value goes to a float only where Java allows it.
+	PyObject* obj = match.object;
+	if (match.getJPClass() != nullptr)
+		return false;
+	if (PyFloat_Check(obj))
+		return true;
+	auto* nptype = (PyObject*) PyJP_GetNumPyBaseType(Py_TYPE(obj));
+	if (nptype != nullptr && (nptype == _numpy_float32_type
+			|| nptype == _numpy_float16_type || nptype == _numpy_bool_type))
+		return false;
+	return PyNumber_Check(obj) && !PyIndex_Check(obj);
+}
+
+bool JPMethodDispatch::hasDoubleVersion(JPJavaFrame& frame, JPMethodMatch& match,
+		JPPyObjectVector& arg, bool callInstance)
+{
+	JP_TRACE_IN("JPMethodDispatch::hasDoubleVersion");
+	JPContext* context = frame.getContext();
+	JPMethod* method = match.m_Overload;
+	auto isFloat = [context](JPClass* type)
+	{
+		return type == context->_float || type == context->_java_lang_Float;
+	};
+	auto isDouble = [context](JPClass* type)
+	{
+		return type == context->_double || type == context->_java_lang_Double;
+	};
+
+	// Find the arguments that would lose precision.  The instance is not one.
+	size_t start = match.m_Skip;
+	std::vector<bool> narrowed(arg.size());
+	bool any = false;
+	for (size_t i = start; i < arg.size(); ++i)
+	{
+		// A numpy array is a number or a sequence, which its type does not
+		// tell.  An overload cached for one may fail for the other.
+		if (PySequence_Check(arg[i]) && PyNumber_Check(arg[i]))
+			return false;
+		if (isFloat(method->getParameterType(match, i)) && exceedsFloat(match[i]))
+			any = narrowed[i] = true;
+	}
+	if (!any)
+		return false;
+
+	JPMethodMatch other = match;
+	for (auto & current : m_Overloads)
+	{
+		if (current == method)
+			continue;
+
+		// Look at the parameter types first, as matching costs more.
+		current->ensureTypeCache();
+		const JPClassList& types = current->m_ParameterTypes;
+		size_t offset = callInstance && current->isStatic() ? 1 : 0;
+		size_t fixed = types.size() - (current->isVarArgs() ? 1 : 0);
+		bool found = true;
+		for (size_t i = start; found && i < arg.size(); ++i)
+			found = !narrowed[i] || (i - offset < fixed ? isDouble(types[i - offset]) : current->isVarArgs());
+		if (!found)
+			continue;
+
+		current->matches(frame, other, callInstance, arg);
+		if (other.m_Type < JPMatch::_implicit)
+			continue;
+
+		// The other arguments must not lose anything in exchange.
+		bool widens = method->checkMoreSpecificThan(current);
+		for (size_t i = start; found && i < arg.size(); ++i)
+		{
+			JPClass* from = method->getParameterType(match, i);
+			JPClass* to = current->getParameterType(other, i);
+			if (narrowed[i])
+				found = isDouble(to);
+			else if ((isFloat(from) || isDouble(from)) && (isFloat(to) || isDouble(to)))
+				found = !isFloat(to) || !exceedsFloat(match[i]);
+			else
+				found = widens || from == to;
+		}
+		if (found)
+			return true;
+	}
+	return false;
+	JP_TRACE_OUT; // GCOVR_EXCL_LINE
 }
 
 JPPyObject JPMethodDispatch::invoke(JPJavaFrame& frame, JPPyObjectVector& args, bool instance)
