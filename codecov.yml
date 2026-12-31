@@ -1,5 +1,9 @@
 codecov:
   require_ci_to_pass: yes
+  notify:
+    # The coverage job uploads once per JDK (11 and 25); report only when
+    # both have arrived, not on the first.
+    after_n_builds: 2
 
 coverage:
   precision: 2
