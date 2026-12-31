@@ -172,6 +172,15 @@ def _getOption(args, var, sep=None, keep=False):
     return []
 
 
+def _expandWildcard(entry: str) -> typing.List[str]:
+    """ Return the jar files for a class path entry that ends with ``*`` """
+    import glob
+    folder = entry[:len(entry) - len(os.path.basename(entry))]
+    # The name of an existing folder is not a pattern, even with a "[" in it.
+    pattern = glob.escape(folder) if os.path.isdir(folder) else folder
+    return glob.glob(pattern + entry[len(folder):] + '.jar')
+
+
 def _expandClassPath(
     classpath: typing.Union[typing.Sequence[_PathOrStr],
                             _PathOrStr, None] = None
@@ -200,11 +209,18 @@ def _expandClassPath(
             # https://docs.python.org/3/howto/unicode.html#unicode-filenames.
             raise TypeError("Classpath elements must be strings or Path-like")
 
-        if pth.endswith('*'):
-            import glob
-            out.extend(glob.glob(pth + '.jar'))
-        else:
+        # Java splits the class path at each separator, so one string can
+        # hold several entries, each with its own wildcard.
+        entries = pth.split(_classpath._SEP)
+        if not any(entry.endswith('*') for entry in entries):
             out.append(pth)
+            continue
+        for entry in entries:
+            if entry.endswith('*'):
+                out.extend(_expandWildcard(entry))
+            else:
+                # Java reads an empty entry as the current directory.
+                out.append(entry or os.curdir)
     return out
 
 
@@ -360,6 +376,8 @@ def startJVM(
         Typically one of (``libjvm.so``, ``jvm.dll``, ...)
         Using None will apply the default jvmpath.
       classpath (str, PathLike, [str, PathLike]): Set the classpath for the JVM.
+        A string can hold several entries separated by ``os.pathsep``.  An
+        entry ``folder/*`` stands for all jar files in the folder.
         This will override any classpath supplied in the arguments
         list. A value of None will give no classpath to JVM.
       ignoreUnrecognized (bool): Option to ignore
