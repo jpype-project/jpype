@@ -5203,6 +5203,11 @@ have conflicting methods.  To implement more than one interface, use a
 list as the argument to the JImplements decorator.  Each interface must be
 implemented completely.
 
+As in Java, there must be one class loader which finds all of the interfaces.
+Interfaces from the class path and those of Java itself can be combined in any
+order.  Two interfaces that were loaded by separate class loaders, neither of
+which finds the other, cannot be implemented by one proxy.
+
 .. _calling_python_code_from_java_deferred_realization:
 
 Deferred realization

@@ -16,7 +16,9 @@
 #
 # *****************************************************************************
 import contextlib
+from pathlib import Path
 import sys
+import tempfile
 
 from jpype import *
 import _jpype
@@ -397,6 +399,81 @@ class ProxyTestCase(common.JPypeTestCase):
         self.assertSequenceEqual(bytes, [1, 2, 3, 4])
         self.assertEqual(start, 12)
         self.assertEqual(length, 13)
+
+    # Interfaces of Java's platform class loader, which does not find the
+    # classes of the class path
+    PLATFORM = ["java.sql.Driver", "java.sql.Wrapper", "java.sql.Connection",
+                "java.sql.Statement", "java.sql.ResultSet", "java.sql.Array",
+                "java.sql.Blob", "java.sql.Clob", "java.sql.Ref", "java.sql.Struct",
+                "javax.sql.DataSource", "javax.sql.RowSet"]
+
+    def _useProxy(self, interfaces):
+        # Straight from the tuple, so in this order
+        proxy = _jpype._JProxy(None, C(), tuple(JClass(i) for i in interfaces))
+        obj = JObject(proxy, JClass(interfaces[0]))
+        for i in interfaces:
+            self.assertTrue(JClass(i).class_.isInstance(obj), interfaces)
+        return obj
+
+    def testClassPathAndPlatformInterface(self):
+        self.assertIsNotNone(JClass("java.sql.Driver").class_.getClassLoader())
+        for platform in self.PLATFORM:
+            for order in (["jpype.proxy.TestInterface2", platform],
+                          [platform, "jpype.proxy.TestInterface2"],
+                          [platform, "jpype.proxy.TestInterface2", "java.lang.Runnable"],
+                          ["java.lang.Runnable", "jpype.proxy.TestInterface2", platform]):
+                self._useProxy(order)
+                JObject(JProxy(order, inst=C()), JClass(order[0]))
+
+    def testNonPublicInterface(self):
+        # This one can only be implemented in its own class loader.
+        hidden = "jpype.exc.ExceptionThrower"
+        self.assertEqual(JClass(hidden).class_.getModifiers() & 1, 0)
+        for order in ([hidden, "java.sql.Driver"], ["java.sql.Driver", hidden],
+                      ["java.lang.Runnable", "java.sql.Driver", hidden]):
+            self._useProxy(order)
+
+    def testPlatformInterfacesOnly(self):
+        self._useProxy(["java.sql.Driver"])
+        self._useProxy(["java.sql.Driver", "java.lang.Runnable"])
+        self._useProxy(["java.lang.Runnable", "java.util.Comparator"])
+
+    def testInterfacesOfChildLoader(self):
+        compiler = JClass("javax.tools.ToolProvider").getSystemJavaCompiler()
+        if compiler is None:
+            self.skipTest("no system Java compiler")
+        with tempfile.TemporaryDirectory() as d:
+            src = Path(d) / "ChildInterface.java"
+            src.write_text("public interface ChildInterface {}")
+            self.assertEqual(compiler.run(None, None, None, JArray(JString)(
+                ["-d", d, str(src)])), 0)
+            url = JClass("java.net.URL")(Path(d).as_uri() + "/")
+            Loader = JClass("java.net.URLClassLoader")
+
+            def load():
+                loader = Loader([url], _jpype.JPypeClassLoader)
+                try:
+                    return JClass("ChildInterface", loader=loader)
+                finally:
+                    loader.close()
+            child, other = load(), load()
+        parent = self.package.TestInterface2
+        for order in ((child, parent), (parent, child)):
+            proxy = _jpype._JProxy(None, C(), order)
+            obj = JObject(proxy, parent)
+            self.assertTrue(child.class_.isInstance(obj))
+        # Java has no class loader that finds both of these
+        with self.assertRaisesRegex(JClass("java.lang.IllegalArgumentException"), "visible"):
+            JObject(_jpype._JProxy(None, C(), (child, parent, other)), parent)
+
+    def testInterfaceOrderIsKept(self):
+        names = ["jpype.proxy.TestInterface1", "java.lang.Runnable",
+                 "jpype.proxy.TestInterface2", "java.util.Comparator",
+                 "java.util.concurrent.Callable", "jpype.proxy.TestInterface3"]
+        for order in (names, names[::-1]):
+            proxy = JProxy(order + order[:2], inst=C())
+            obj = JObject(proxy, JClass(order[0]))
+            self.assertEqual([str(i.getName()) for i in obj.getClass().getInterfaces()], order)
 
     def testProxyJObjectCast(self):
         jrun = JClass('java.lang.Runnable')

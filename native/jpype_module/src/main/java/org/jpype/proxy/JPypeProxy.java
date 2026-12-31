@@ -74,16 +74,55 @@ public class JPypeProxy implements InvocationHandler
     proxy.instance = instance;
     proxy.interfaces = interfaces;
     proxy.cleanup = cleanup;
-    // Proxies must point to the correct class loader.  For most cases the
-    // system classloader is find.  But if the class is in a custom classloader
-    // we need to use that one instead
-    for (Class cls : interfaces)
+    proxy.cl = findLoader(interfaces, proxy.cl);
+    return proxy;
+  }
+
+  /**
+   * Find the class loader to define the proxy class in.
+   *
+   * Java requires one that finds every interface. That is the loader of one of
+   * the interfaces where the others belong to its parents, whatever their
+   * order. The loaders of the interfaces go before the system one because a
+   * non-public interface can only be implemented in its own loader.
+   *
+   * @param interfaces are the interfaces of the proxy.
+   * @param system is the loader for interfaces that have none of their own.
+   * @return the class loader. If none finds every interface it is that of the
+   * last interface, and Java reports which one is not visible.
+   */
+  private static ClassLoader findLoader(Class<?>[] interfaces, ClassLoader system)
+  {
+    ClassLoader last = null;
+    for (Class<?> cls : interfaces)
     {
       ClassLoader icl = cls.getClassLoader();
-      if (icl != null && icl != proxy.cl)
-        proxy.cl = icl;
+      if (icl == null || icl == last)
+        continue;
+      if (findsAll(icl, interfaces))
+        return icl;
+      last = icl;
     }
-    return proxy;
+    return last == null || findsAll(system, interfaces) ? system : last;
+  }
+
+  private static boolean findsAll(ClassLoader loader, Class<?>[] interfaces)
+  {
+    for (Class<?> cls : interfaces)
+    {
+      if (cls.getClassLoader() == loader)
+        continue;
+      try
+      {
+        if (Class.forName(cls.getName(), false, loader) != cls)
+          return false;
+      } catch (ClassNotFoundException | LinkageError | RuntimeException ex)
+      {
+        // A user's loader can throw anything for a name it does not know.
+        return false;
+      }
+    }
+    return true;
   }
 
   public Object newInstance()
