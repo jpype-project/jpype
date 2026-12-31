@@ -13,6 +13,7 @@
 
    See NOTICE file for details.
  *****************************************************************************/
+#include <limits>
 #include <utility>
 
 #include <Python.h>
@@ -478,6 +479,16 @@ public:
 	}
 } _charArrayConversion;
 
+// A Java array length is an int.  A longer argument is refused, as a cast
+// would keep only the low 32 bits of its length.
+// (max) is parenthesized because windows.h defines a max macro.
+static jsize toArrayLength(Py_ssize_t size)
+{
+	if (size > (std::numeric_limits<jsize>::max)())
+		JP_RAISE(PyExc_ValueError, "Array size invalid");
+	return (jsize) size;
+}
+
 class JPConversionByteArray : public JPConversion
 {
 public:
@@ -539,8 +550,9 @@ public:
 			buffer = PyByteArray_AS_STRING(match.object); // internal reference
 		}
 
-		jbyteArray byteArray = frame.NewByteArray((jsize) size);
-		frame.SetByteArrayRegion(byteArray, 0, (jsize) size, (jbyte*) buffer);
+		jsize length = toArrayLength(size);
+		jbyteArray byteArray = frame.NewByteArray(length);
+		frame.SetByteArrayRegion(byteArray, 0, length, (jbyte*) buffer);
 		res.l = frame.keep(byteArray);
 		return res;
 	}
@@ -606,7 +618,7 @@ public:
 		JPJavaFrame frame(*match.frame);
 		jvalue res;
 		auto *acls = (JPArrayClass *) match.closure;
-		auto length = (jsize) PySequence_Length(match.object);
+		auto length = toArrayLength(PySequence_Length(match.object));
 		JPClass *ccls = acls->getComponentType();
 		jarray array = ccls->newArrayOf(frame, (jsize) length);
 		ccls->setArrayRange(frame, array, 0, length, 1, match.object);
@@ -668,7 +680,7 @@ public:
 		JPJavaFrame frame(*match.frame);
 		jvalue res;
 		auto *acls = (JPArrayClass *) match.closure;
-		auto length = (jsize) PySequence_Length(match.object);
+		auto length = toArrayLength(PySequence_Length(match.object));
 		JPClass *ccls = acls->getComponentType();
 		jarray array = ccls->newArrayOf(frame, (jsize) length);
 		ccls->setArrayRange(frame, array, 0, length, 1, match.object);

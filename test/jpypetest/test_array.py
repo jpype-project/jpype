@@ -16,6 +16,7 @@
 #
 # *****************************************************************************
 import sys
+import sysconfig
 import struct
 import _jpype
 import jpype
@@ -826,6 +827,62 @@ class ArrayBoundsTestCase(common.JPypeTestCase):
             JArray.of(np.broadcast_to(np.int32(7), (2**32 + 2,)))
         with self.assertRaises(ValueError):
             JArray.of(np.zeros((2**32 + 1, 0), np.int32))
+
+
+class ArrayArgumentLengthTestCase(common.JPypeTestCase):
+    """An argument too long for a Java array is refused, not cut short."""
+
+    def setUp(self):
+        common.JPypeTestCase.setUp(self)
+
+    def assertRefused(self, data):
+        with self.assertRaisesRegex(ValueError, "Array size invalid"):
+            java.io.ByteArrayInputStream(data)
+
+    @common.unittest.skipUnless(sys.platform == "linux" and sys.maxsize > 2**32
+                                and not sysconfig.get_config_var("Py_GIL_DISABLED"),
+                                "needs memory that is reserved but not used")
+    def testBytes(self):
+        # Pages of zeros are not committed until they are touched, except by
+        # the allocator of the free-threaded build.  The bytes
+        # are not held in a variable, as a failure report would print them.
+        try:
+            with self.assertRaisesRegex(ValueError, "Array size invalid"):
+                java.io.ByteArrayInputStream(bytes(2**31 + 10))
+        except MemoryError:
+            self.skipTest("cannot reserve the address space")
+
+    def testBuffer(self):
+        # The length is claimed; the refusal comes before any data is read.
+        if sys.maxsize < 2**32:
+            self.skipTest("needs a 64 bit build")
+
+        import array
+
+        class Long(array.array):
+            def __len__(self):
+                return 2**31 + 10
+
+        self.assertRefused(Long("b", bytes(10)))
+
+    def testSequence(self):
+        if sys.maxsize < 2**32:
+            self.skipTest("needs a 64 bit build")
+
+        # Short while it is matched item by item, long when it is converted.
+        class Grows:
+            length = 1
+
+            def __len__(self):
+                return self.length
+
+            def __getitem__(self, i):
+                if i >= 1:
+                    raise IndexError(i)
+                self.length = 2**31 + 10
+                return 1
+
+        self.assertRefused(Grows())
 
 
 class ArrayFromCtypesTestCase(common.JPypeTestCase):
