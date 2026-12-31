@@ -78,6 +78,18 @@ def threadUnsafe(obj):
     return obj
 
 
+#: Whether this interpreter runs without the GIL (a free-threaded build with
+#: the GIL left off, as PYTHON_GIL=0 does; child interpreters inherit that).
+freeThreaded = getattr(sys, "_is_gil_enabled", lambda: True)() is False
+
+
+def requireFreeThreaded(obj):
+    """Skip a test that can only fail without the GIL, such as a child
+    interpreter hammering one object from several threads to provoke a
+    crash.  With the GIL it can't fail and only costs time."""
+    return unittest.skipUnless(freeThreaded, "needs Python without the GIL")(obj)
+
+
 #: Module-level form of :func:`threadUnsafe` for ``pytestmark = ...``.
 #: Empty when the plugin is unavailable, so old interpreters emit no
 #: unknown-mark warnings.
