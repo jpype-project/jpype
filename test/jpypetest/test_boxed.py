@@ -560,6 +560,29 @@ class BoxedIdentityTestCase(common.JPypeTestCase):
             lst.add(JObject(value, cls))
             self.assertEqual(lst.get(lst.size() - 1), value, cls)
 
+    @common.requireNumpy
+    def testNumpyBoolToObject(self):
+        import numpy as np
+        ArrayList = JClass("java.util.ArrayList")
+        for value in (True, False):
+            v = np.bool_(value)
+            items = ArrayList()
+            items.add(v)
+            values = JClass("java.util.HashMap")()
+            values.put("k", v)
+            source = jpype.JProxy("java.util.function.Supplier", dict={"get": lambda: v})
+            for way, got in (("List.add", items.get(0)),
+                             ("Map.put", values.get("k")),
+                             ("Object[]", JArray(JObject)([v])[0]),
+                             ("Object...", JClass("java.util.Arrays").asList(v).get(0)),
+                             ("list", ArrayList([v]).get(0)),
+                             ("proxy return", JObject(source).get())):
+                self.assertIsInstance(got, JClass("java.lang.Boolean"), way)
+                self.assertEqual(bool(got), value, way)
+            self.assertTrue(ArrayList([value]).contains(v))
+            cast = JClass("java.lang.Object") @ v
+            self.assertEqual(str(cast.getClass().getName()), "java.lang.Boolean")
+
     def testPythonIntToObject(self):
         # Small Python and numpy ints passed as an Object get Java's cached
         # objects, as autoboxing gives.

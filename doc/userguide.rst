@@ -1948,6 +1948,7 @@ Python str       java.lang.String
 Python bool      java.lang.Boolean
 Python int       java.lang.Number
 Python float     java.lang.Number
+NumPy bool\_      java.lang.Boolean
 ================ =======================
 
 In addition it inherits the conversions from ``java.lang.Number``.
