@@ -1278,6 +1278,30 @@ class ArrayTestCase(common.JPypeTestCase):
             with self.subTest(cls=str(obj.getClass().getName())):
                 self.checkUnnamedComponent(obj, type(obj))
 
+    def testArrayOfLocalClass(self):
+        # A local class has no canonical name either, but unlike the others
+        # it is wrapped as itself.
+        obj = JClass("jpype.types.VirtualTest").getObjectLocal()
+        self.assertEqual(type(obj).__name__, str(obj.getClass().getName()))
+        self.checkUnnamedComponent(obj, type(obj))
+
+    def testArrayOfEnumConstantWithBody(self):
+        obj = JClass("jpype.types.VirtualTest").BodyEnum.BODY
+        self.assertNotEqual(obj.getClass(), obj.getDeclaringClass())
+        self.checkUnnamedComponent(obj, type(obj))
+
+    def testArrayOfLambdaClassWrongItem(self):
+        # Both lambdas are wrapped as Function, but only Java knows that
+        # they are different classes.
+        Function = JClass("java.util.function.Function")
+        obj = Function.identity()
+        other = obj.andThen(obj)
+        self.assertNotEqual(obj.getClass(), other.getClass())
+        arr = JClass("java.lang.reflect.Array").newInstance(obj.getClass(), 1)
+        with self.assertRaises(JClass("java.lang.ArrayStoreException")):
+            arr[0] = other
+        self.assertIsNone(arr[0])
+
     @common.requireNumpy
     def testNumpyBool2dArray(self):
         """Regression test for numpy 2.3"""

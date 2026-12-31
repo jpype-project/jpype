@@ -74,6 +74,26 @@ public class VirtualTest
     };
   }
 
+  public static ObjectSupplier getObjectLocal()
+  {
+    class LocalObjectSupplier implements ObjectSupplier
+    {
+      public Object get()
+      {
+        return "local";
+      }
+    }
+    return new LocalObjectSupplier();
+  }
+
+  // A constant with a body is an instance of an anonymous subclass.
+  public enum BodyEnum
+  {
+    BODY
+    {
+    }
+  }
+
 // This one has to wait for us to abandon Java 7
 //  public static ObjectSupplier getLambda()
 //  {
