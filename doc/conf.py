@@ -143,6 +143,7 @@ mock.Mock.__getattr__ = patch
 
 mockModule = mock.MagicMock()
 mockModule.isStarted = mock.Mock(return_value=False)
+mockModule._isStartupDone = mock.Mock(return_value=False)
 mockModule._JArray = TypeMock("_JArray")
 mockModule._JClass = _JClass
 mockModule._JField = TypeMock("_JField")

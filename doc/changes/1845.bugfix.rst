@@ -1,0 +1,8 @@
+Fix :obj:`jpype.isJVMStarted` returning ``True`` to other threads while
+:obj:`jpype.startJVM` was still setting up, so that a thread which waited for it
+and then used Java could crash (free-threaded Python with ``PYTHON_GIL=0``) or
+get errors from half initialized resources.  Using Java from another thread
+during startup without asking remains unsupported.
+A thread that does ``if not isJVMStarted(): startJVM()`` while another one is
+starting the JVM can now get ``OSError: JVM is already started`` until the
+start is finished; start the JVM from one thread.
