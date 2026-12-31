@@ -107,6 +107,12 @@ class JediTestCase(common.JPypeTestCase):
         saved = jedi.settings.allow_unsafe_interpreter_executions
         jedi.settings.allow_unsafe_interpreter_executions = False
         try:
+            # jedi 0.19.2 completes nothing in this mode on Python 3.15, not
+            # even on a str; that is jedi's limit, not JPype's.
+            plain = jedi.Interpreter("s.upp", [{"s": "abc"}]).complete()
+            if [c.name for c in plain] != ["upper"]:
+                raise common.unittest.SkipTest(
+                    "jedi's safe mode does not work on this Python")
             for src, expected in cases.items():
                 with self.subTest(src=src):
                     script = jedi.Interpreter(src, [names])
