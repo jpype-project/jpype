@@ -155,13 +155,18 @@ string JPClass::getName() const
 //</editor-fold>
 //<editor-fold desc="as return type" defaultstate="collapsed">
 
+JPClass* JPClass::getRuntimeClass(JPJavaFrame& frame, jobject obj)
+{
+	if (obj == nullptr || (isFinal() && !isArray() && !JPModifier::isProxy(m_Modifiers)))
+		return this;
+	return frame.findClassForObject(obj);
+}
+
 JPPyObject JPClass::getStaticField(JPJavaFrame& frame, jclass c, jfieldID fid)
 {
 	JP_TRACE_IN("JPClass::getStaticField");
 	jobject r = frame.GetStaticObjectField(c, fid);
-	JPClass* type = this;
-	if (r != nullptr)
-		type = frame.findClassForObject(r);
+	JPClass* type = getRuntimeClass(frame, r);
 	jvalue v;
 	v.l = r;
 	return type->convertToPythonObject(frame, v, false);
@@ -172,9 +177,7 @@ JPPyObject JPClass::getField(JPJavaFrame& frame, jobject c, jfieldID fid)
 {
 	JP_TRACE_IN("JPClass::getField");
 	jobject r = frame.GetObjectField(c, fid);
-	JPClass* type = this;
-	if (r != nullptr)
-		type = frame.findClassForObject(r);
+	JPClass* type = getRuntimeClass(frame, r);
 	jvalue v;
 	v.l = r;
 	return type->convertToPythonObject(frame, v, false);
@@ -190,9 +193,7 @@ JPPyObject JPClass::invokeStatic(JPJavaFrame& frame, jclass claz, jmethodID mth,
 		v.l = frame.CallStaticObjectMethodA(claz, mth, val);
 	}
 
-	JPClass *type = this;
-	if (v.l != nullptr)
-		type = frame.findClassForObject(v.l);
+	JPClass *type = getRuntimeClass(frame, v.l);
 
 	return type->convertToPythonObject(frame, v, false);
 
@@ -216,9 +217,7 @@ JPPyObject JPClass::invoke(JPJavaFrame& frame, jobject obj, jclass clazz, jmetho
 	}
 
 	// Get the return type
-	JPClass *type = this;
-	if (v.l != nullptr)
-		type = frame.findClassForObject(v.l);
+	JPClass *type = getRuntimeClass(frame, v.l);
 
 	return type->convertToPythonObject(frame, v, false);
 
@@ -307,11 +306,9 @@ JPPyObject JPClass::getArrayItem(JPJavaFrame& frame, jarray a, jsize ndx)
 	auto array = (jobjectArray) a;
 
 	jobject obj = frame.GetObjectArrayElement(array, ndx);
-	JPClass *retType = this;
+	JPClass *retType = getRuntimeClass(frame, obj);
 	jvalue v;
 	v.l = obj;
-	if (obj != nullptr)
-		retType = frame.findClassForObject(v.l);
 	return retType->convertToPythonObject(frame, v, false);
 	JP_TRACE_OUT;
 }
@@ -352,7 +349,7 @@ JPPyObject JPClass::convertToPythonObject(JPJavaFrame& frame, jvalue value, bool
 			return JPPyObject::getNone();
 		}
 
-		cls = frame.findClassForObject(value.l);
+		cls = getRuntimeClass(frame, value.l);
 		if (cls != this)
 			return cls->convertToPythonObject(frame, value, true);
 	}
