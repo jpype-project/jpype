@@ -16,6 +16,8 @@
 #
 # *****************************************************************************
 import contextlib
+import decimal
+import fractions
 import sys
 
 from jpype import *
@@ -150,6 +152,11 @@ class ProxyTestCase(common.JPypeTestCase):
 
         runner = MyRun()
         al = JClass('java.util.ArrayList')()
+        # Initialize the proxy machinery (and the classes it needs) before
+        # arming the fault.  A fault during a first-use class initialization
+        # would leave that class permanently failed, so the retry below could
+        # not succeed depending on test order.
+        JClass('java.util.ArrayList')().add(MyRun())
         initial = sys.getrefcount(runner)
 
         # runner has never been passed to Java before, so this is its
@@ -653,6 +660,14 @@ class ProxyTestCase(common.JPypeTestCase):
         def f(x):
             return 2 * x
 
+        def warmup(x):
+            return x
+
+        # Initialize the functional interface before arming the fault: a fault
+        # during first-use class initialization leaves the class permanently
+        # failed, so the normal use after the fault would not be possible.
+        JObject(warmup, "java.util.function.DoubleUnaryOperator")
+
         runtime = java.lang.Runtime.getRuntime()
 
         initial = sys.getrefcount(f)
@@ -848,3 +863,105 @@ class TestProxyDefinitionWithoutJVM(common.JPypeTestCase):
         self.assertEqual(MyImpl.run.__name__, "run")
         self.assertEqual(MyImpl.run.__doc__, "Run docs.")
         self.assertEqual(MyImpl.run.__qualname__.split(".")[-1], "run")
+
+
+class ProxyReturnConversionTestCase(common.JPypeTestCase):
+    """ A proxy return value is converted like a method argument: implicit
+    conversions are accepted, explicit (narrowing) ones are not. """
+
+    def _proxy(self, interface, method, value):
+        # Calling through the Java object makes the return value go through
+        # the Java return-type conversion; the Python object would not.
+        namespace = {method: JOverride(lambda self: value)}
+        return JObject(JImplements(interface)(type("P", (), namespace))())
+
+    def testFloatToIntRejected(self):
+        for value in (1.5, 2.0):
+            proxy = self._proxy("java.util.function.IntSupplier", "getAsInt", value)
+            with self.assertRaises(TypeError, msg=repr(value)):
+                proxy.getAsInt()
+
+    def testFloatToOtherIntegralRejected(self):
+        for interface, method in (("java.util.function.LongSupplier", "getAsLong"),
+                                  ("java.util.function.BooleanSupplier", "getAsBoolean")):
+            proxy = self._proxy(interface, method, 1.5)
+            with self.assertRaises(TypeError, msg=interface):
+                getattr(proxy, method)()
+
+    def testLibraryFloatToIntRejected(self):
+        np = __import__("pytest").importorskip("numpy")
+        proxy = self._proxy("java.util.function.IntSupplier", "getAsInt", np.float64(1.5))
+        with self.assertRaises(TypeError):
+            proxy.getAsInt()
+
+    def testIntegralToIntAccepted(self):
+        for value in (5, True, JInt(7)):
+            proxy = self._proxy("java.util.function.IntSupplier", "getAsInt", value)
+            self.assertEqual(proxy.getAsInt(), int(value))
+
+    def testWideningAccepted(self):
+        # int -> double and float -> double are implicit, as for arguments.
+        for value in (3, 1.5, JInt(2)):
+            proxy = self._proxy("java.util.function.DoubleSupplier", "getAsDouble", value)
+            self.assertEqual(proxy.getAsDouble(), float(value))
+        proxy = self._proxy("java.util.function.LongSupplier", "getAsLong", 2 ** 40)
+        self.assertEqual(proxy.getAsLong(), 2 ** 40)
+
+    def testLambdaFloatToIntRejected(self):
+        # A Python callable passed as a functional interface is a proxy too.
+        # True division gives a float even when the result is whole.
+        half = JObject(lambda x: x / 2, "java.util.function.IntUnaryOperator")
+        with self.assertRaises(TypeError):
+            half.applyAsInt(4)
+        half = JObject(lambda x: x // 2, "java.util.function.IntUnaryOperator")
+        self.assertEqual(half.applyAsInt(4), 2)
+
+    def testReferenceReturnsAccepted(self):
+        proxy = self._proxy("java.util.function.Supplier", "get", "text")
+        self.assertEqual(proxy.get(), "text")
+        proxy = self._proxy("java.util.function.Supplier", "get", None)
+        self.assertIsNone(proxy.get())
+
+    def testNumpyBoolToIntegralRejected(self):
+        # NumPy before 2.3 gives bool_ an __index__, but it is not an integer.
+        np = __import__("pytest").importorskip("numpy")
+        for interface, method in (("java.util.function.IntSupplier", "getAsInt"),
+                                  ("java.util.function.LongSupplier", "getAsLong"),
+                                  ("jpype.types.VirtualTest$ShortSupplier", "get"),
+                                  ("jpype.types.VirtualTest$ByteSupplier", "get")):
+            proxy = self._proxy(interface, method, np.bool_(True))
+            with self.assertRaisesRegex(TypeError, "explicit conversion", msg=interface):
+                getattr(proxy, method)()
+        proxy = self._proxy("java.util.function.BooleanSupplier", "getAsBoolean", np.bool_(True))
+        self.assertTrue(proxy.getAsBoolean())
+
+    def _assertBoxedReturnRejected(self, value):
+        for name in ("Integer", "Long", "Short", "Byte"):
+            proxy = self._proxy("jpype.proxy.ReturnTypes$%sSupplier" % name, "get", value)
+            with self.assertRaisesRegex(TypeError, "explicit conversion", msg=(name, value)):
+                proxy.get()
+
+    def testBoxedReturnNumberRejected(self):
+        self._assertBoxedReturnRejected(decimal.Decimal("1.5"))
+        self._assertBoxedReturnRejected(fractions.Fraction(3, 2))
+
+    def testBoxedReturnNumpyRejected(self):
+        np = __import__("pytest").importorskip("numpy")
+        self._assertBoxedReturnRejected(np.float32(1.5))
+        self._assertBoxedReturnRejected(np.bool_(True))
+
+    def testBoxedReturnIntAccepted(self):
+        for name in ("Integer", "Long", "Short", "Byte"):
+            proxy = self._proxy("jpype.proxy.ReturnTypes$%sSupplier" % name, "get", 5)
+            self.assertEqual(proxy.get(), 5)
+
+    def testArrayReturn(self):
+        np = __import__("pytest").importorskip("numpy")
+        interface = "jpype.proxy.ReturnTypes$IntArraySupplier"
+        for value in ([1.5, 2.5], np.array([1.5, 2.5])):
+            proxy = self._proxy(interface, "get", value)
+            with self.assertRaises(TypeError, msg=repr(value)):
+                proxy.get()
+        for value in ([1, 2], np.array([1, 2])):
+            proxy = self._proxy(interface, "get", value)
+            self.assertEqual(list(proxy.get()), [1, 2])

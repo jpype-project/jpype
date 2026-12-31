@@ -32,10 +32,11 @@ VALUES = [random.randint(-2**31, 2**31 - 1) for i in range(10)]
 
 
 class JIntTestCase(common.JPypeTestCase):
+    fixture = common.perThread(lambda: JClass("jpype.common.Fixture")())
+
     def setUp(self):
         common.JPypeTestCase.setUp(self)
         self.cls = JClass("jpype.common.Fixture")
-        self.fixture = self.cls()
 
     @common.requireInstrumentation
     def testJPNumberLong_int(self):
@@ -171,8 +172,11 @@ class JIntTestCase(common.JPypeTestCase):
         class q(object):
             @jpype.JOverride
             def getAsInt(self):
-                return 4.5  # this will hit explicit conversion
-        self.assertEqual(JObject(q()).getAsInt(), 4)
+                return 4.5
+        # A proxy return value must convert implicitly, as a method argument
+        # does; narrowing a float is an explicit conversion and is refused.
+        with self.assertRaises(TypeError):
+            JObject(q()).getAsInt()
 
     def testFromLong(self):
         self.assertEqual(JInt(12345), 12345)
@@ -217,11 +221,12 @@ class JIntTestCase(common.JPypeTestCase):
         self.fixture.int_field = q
         self.assertEqual(self.fixture.int_field, q)
         self.assertEqual(self.fixture.getInt(), q)
-        #  Check static field
-        self.cls.static_int_field = q
-        self.assertEqual(self.fixture.static_int_field, q)
-        self.assertEqual(self.fixture.getStaticInt(), q)
-        self.assertEqual(self.cls.getStaticInt(), q)
+        #  Check static field (one value per JVM, so serialize)
+        with common.staticFixtureLock:
+            self.cls.static_int_field = q
+            self.assertEqual(self.fixture.static_int_field, q)
+            self.assertEqual(self.fixture.getStaticInt(), q)
+            self.assertEqual(self.cls.getStaticInt(), q)
         #  Check call
         self.assertEqual(self.fixture.callInt(q), q)
         self.assertEqual(self.cls.callStaticInt(q), q)

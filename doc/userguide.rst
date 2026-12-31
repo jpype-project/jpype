@@ -2326,15 +2326,26 @@ JPype defines different levels of "match" between Python objects and Java
 types. These levels are:
 
 - **none**, There is no way to convert.
-- **explicit (E)**, JPype can convert the desired type, but only
-  explicitly via casting.  Explicit conversions are only execute automatically
-  in the case of a return from a proxy.
+- **explicit (E)**, JPype can convert the desired type, but only when the
+  intent is stated, by calling the constructor of the Java type or by casting
+  to it with ``@``.  An explicit conversion is never applied automatically.
 - **implicit (I)**, JPype will convert as needed.
 - **exact (X)**, Like implicit, but when deciding with method overload
   to use, one where all the parameters match "exact" will take precedence
   over "implicit" matches.
 
 See the previous section on `Java Conversions`_ for details.
+
+A value returned from a Python proxy, including a function passed as a Java
+functional interface, must convert implicitly to the declared Java return type,
+as a method argument does.  To narrow a return value, use the constructor or
+the cast of the *declared* return type: for a method declared to return
+``int`` that is ``JInt(x)`` or ``JInt @ x``.  A returned ``JInt`` is not
+accepted where ``byte``, ``short`` or ``boolean`` is declared.  A
+``numpy.bool_`` is not an integer either: returning one for a ``byte``,
+``short``, ``int`` or ``long`` result, primitive or boxed, raises
+``TypeError``, although NumPy releases before 2.3 let it pass as a method
+argument.
 
 There are special conversion rules for ``java.lang.Object`` and ``java.lang.Number``.
 (`Object Class`_ and `Number Class`_)
@@ -2344,7 +2355,7 @@ Python\\Java    byte      short       int       long       float     double     
 ============== ========== ========= =========== ========= ========== ========== =========== ========= ========== =========== ========= ================== =================
     int         I [1]_     I [1]_       X          I        I [3]_     I [3]_     X [8]_                                                       I [11]_
    long         I [1]_     I [1]_     I [1]_       X        I [3]_     I [3]_                                                                  I [11]_
-   float                                                    I [1]_       X                                                                     I [11]_
+   float           E          E         E           E       I [1]_       X          E                                                          I [11]_
  sequence
 dictionary
   string                                                                                     I [2]_       X                                    I
@@ -2584,9 +2595,26 @@ initializes the JVM with the specified options. The key arguments are:
 - **``convertStrings``**: A boolean flag controlling whether Java strings are
   automatically converted to Python strings.
 - **``ignoreUnrecognized``**: A flag that suppresses errors for unrecognized
-  JVM options.
+  JVM options.  JPype sets it for you when you pass ``--enable-native-access``
+  and it cannot tell that the JDK is 21 or later (see below), so on JDK 11 and
+  17 to 20 any other unrecognized option in that call is then ignored too, even
+  with ``ignoreUnrecognized=False``.
 - **Additional JVM options**: Any valid JVM arguments (e.g., ``-Xmx`` for
   memory allocation).
+
+
+Native access
+~~~~~~~~~~~~~
+On JDK 21 and later JPype adds ``--enable-native-access=ALL-UNNAMED`` itself,
+unless you pass your own ``--enable-native-access`` option.  You may pass the
+option on any JDK.  Before JDK 21 JPype cannot recognize the JDK version, so
+when you pass the option it also tells the JVM to ignore options it does not
+recognize, as if ``ignoreUnrecognized=True`` had been given.  JDK 17 to 20
+apply the option; JDK 11 starts and ignores it.  The side effect is that any
+other unrecognized option in the same ``startJVM()`` call, such as a misspelt
+``-X`` option, is silently ignored instead of raising ``Unable to start JVM``,
+even with ``ignoreUnrecognized=False``.  On JDK 21 and later a bad option still
+stops the JVM from starting.
 
 
 Example: Starting the JVM

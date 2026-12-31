@@ -119,10 +119,17 @@ jobs:
           name: documentation
           path: build/html
 
+  # Coverage runs on the oldest and the newest LTS JDK.  Code that only runs
+  # on one of them (a branch for JDK 21+, a JNI path only older JDKs take)
+  # is otherwise reported as uncovered.  Codecov merges the two uploads.
   coverage:
-    name: Coverage
+    name: Coverage (JDK ${{ matrix.java }})
     needs: deps
     runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        java: ["11", "25"]
     permissions:
       contents: read
       id-token: write  # Codecov upload (OIDC)
@@ -134,7 +141,7 @@ jobs:
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
-          java-version: "11"
+          java-version: ${{ matrix.java }}
       - uses: ./.github/actions/test-jars
       - name: Install requirements
         run: uv pip install gcovr pytest-cov -r test-requirements.txt numpy
@@ -179,7 +186,7 @@ jobs:
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v7
         with:
-          name: Test Results (coverage)
+          name: Test Results (coverage, JDK ${{ matrix.java }})
           path: test_coverage.xml
           if-no-files-found: ignore
 

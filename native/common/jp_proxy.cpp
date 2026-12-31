@@ -31,6 +31,33 @@
 #include <unistd.h>
 #endif
 
+// NumPy before 2.3 gives numpy.bool_ an __index__, so the integer conversions
+// take it as implicit.  It is not an integer, so a proxy may not return it for
+// one without a stated conversion, whatever the NumPy version.
+static bool isNumPyBoolForInteger(JPClass* cls, PyObject* value)
+{
+	if (!PyJP_IsInstanceSingle(value, (PyTypeObject*) _numpy_bool_type))
+		return false;
+	JPContext *context = JPContext_global;
+	return cls == context->_byte || cls == context->_java_lang_Byte
+			|| cls == context->_short || cls == context->_java_lang_Short
+			|| cls == context->_int || cls == context->_java_lang_Integer
+			|| cls == context->_long || cls == context->_java_lang_Long;
+}
+
+// A proxy return value must convert implicitly to the declared Java return
+// type; an explicit conversion (a narrowing such as float to int) is refused,
+// the same as for a method argument.
+static void requireImplicitReturn(JPClass* cls, JPMatch& match)
+{
+	JPMatch::Type type = cls->findJavaConversion(match);
+	if (type == JPMatch::_explicit
+			|| (type > JPMatch::_explicit && isNumPyBoolForInteger(cls, match.object)))
+		JP_RAISE(PyExc_TypeError, "Return value requires an explicit conversion to the required type.");
+	if (type < JPMatch::_implicit)
+		JP_RAISE(PyExc_TypeError, "Return value is not compatible with required type.");
+}
+
 JPPyObject getArgs(jlongArray parameterTypePtrs,
 		jobjectArray args, PyObject* self, int addSelf)
 {
@@ -210,11 +237,14 @@ extern "C" JNIEXPORT jobject JNICALL Java_org_jpype_proxy_JPypeProxy_hostInvoke(
 
 			// We must box here.
 			JPMatch returnMatch(&frame, returnValue.get());
+			// The return value is held to the same standard as a method
+			// argument: an implicit conversion is accepted, but an explicit
+			// one (such as narrowing 1.5 to an int) is not, as that would
+			// silently change the value.
 			if (returnClass->isPrimitive())
 			{
 				JP_TRACE("Box return");
-				if (returnClass->findJavaConversion(returnMatch) == JPMatch::_none)
-					JP_RAISE(PyExc_TypeError, "Return value is not compatible with required type.");
+				requireImplicitReturn(returnClass, returnMatch);
 				jvalue res = returnMatch.convert();
 				auto *boxed =  dynamic_cast<JPBoxedType *>( (dynamic_cast<JPPrimitiveType*>( returnClass))->getBoxedClass(frame));
 				jvalue res2;
@@ -222,11 +252,8 @@ extern "C" JNIEXPORT jobject JNICALL Java_org_jpype_proxy_JPypeProxy_hostInvoke(
 				return frame.keep(res2.l);
 			}
 
-			if (returnClass->findJavaConversion(returnMatch) == JPMatch::_none)
-			{
-				JP_TRACE("Cannot convert");
-				JP_RAISE(PyExc_TypeError, "Return value is not compatible with required type.");
-			}
+			JP_TRACE("Check return conversion");
+			requireImplicitReturn(returnClass, returnMatch);
 
 			JP_TRACE("Convert return to", returnClass->getCanonicalName());
 			jvalue res = returnMatch.convert();
@@ -308,6 +335,17 @@ jvalue JPProxy::getProxy()
 
 	if (instance == nullptr)
 	{
+		// The previous instance was collected.  A cleared weak global
+		// reference still holds its JNI handle until it is deleted, so
+		// release it before it is replaced.  Cleared first so that a failure
+		// below cannot leave a deleted handle for the destructor.
+		if (m_Ref != nullptr)
+		{
+			jweak old = m_Ref;
+			m_Ref = nullptr;
+			frame.DeleteWeakGlobalRef(old);
+		}
+
 		// Use the proxy to make an instance
 		JP_TRACE("Create handler");
 		// The matching decref lives in releaseProxyPython, which only
