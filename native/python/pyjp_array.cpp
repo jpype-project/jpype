@@ -18,6 +18,7 @@
 #include <memory>
 #include "jpype.h"
 #include "pyjp.h"
+#include <exception>
 #include "jp_array.h"
 #include "jp_arrayclass.h"
 
@@ -46,6 +47,36 @@ static PyObject *PyJPArray_new(PyTypeObject *type, PyObject *args, PyObject *kwa
 	JP_PY_CATCH(nullptr);
 }
 
+// Attach the array to a new object.  Only the first __init__ of an object may
+// do so: two threads initializing the same object must not both find it empty
+// and replace an array that is already in use.  The check and both
+// assignments happen together, in the object's critical section.
+static void PyJPArray_adopt(JPJavaFrame &frame, PyObject *self,
+		std::unique_ptr<JPArray> &array, const JPValue &value)
+{
+	auto *arr = (PyJPArray*) self;
+	bool taken = false;
+	std::exception_ptr error;
+	Py_BEGIN_CRITICAL_SECTION(self);
+	try
+	{
+		if (arr->m_Array == nullptr)
+		{
+			PyJPValue_assignJavaSlot(frame, self, value);
+			arr->m_Array = array.release();
+			taken = true;
+		}
+	} catch (...)
+	{
+		error = std::current_exception();
+	}
+	Py_END_CRITICAL_SECTION();
+	if (error)
+		std::rethrow_exception(error);
+	if (!taken)
+		JP_RAISE(PyExc_TypeError, "Java array is already initialized");
+}
+
 static int PyJPArray_init(PyObject *self, PyObject *args, PyObject *kwargs)
 {
 	JP_PY_TRY("PyJPArray_init");
@@ -61,6 +92,7 @@ static int PyJPArray_init(PyObject *self, PyObject *args, PyObject *kwargs)
 		return -1;
 
 	// Calling __init__ again would replace the array without releasing it.
+	// This refuses it early; PyJPArray_adopt decides when two threads race.
 	if (((PyJPArray*) self)->m_Array != nullptr)
 		JP_RAISE(PyExc_TypeError, "Java array is already initialized");
 
@@ -97,15 +129,14 @@ static int PyJPArray_init(PyObject *self, PyObject *args, PyObject *kwargs)
 				JPValue newArray = arrayClass->newArray(frame, sliceLength);
 				std::unique_ptr<JPArray> array(new JPArray(newArray));
 				array->setRange(0, sliceLength, 1, v);
-				PyJPValue_assignJavaSlot(frame, self, newArray);
-				((PyJPArray*) self)->m_Array = array.release();
+				PyJPArray_adopt(frame, self, array, newArray);
 				return 0;
 			}
 		}
 
 		JPValue value(valueCls, PyJPValue_getJValue(frame, v));
-		reinterpret_cast<PyJPArray *>(self)->m_Array = new JPArray(value);
-		PyJPValue_assignJavaSlot(frame, self, value);
+		std::unique_ptr<JPArray> array(new JPArray(value));
+		PyJPArray_adopt(frame, self, array, value);
 		return 0;
 	}
 
@@ -120,8 +151,7 @@ static int PyJPArray_init(PyObject *self, PyObject *args, PyObject *kwargs)
 		// this object uninitialized rather than half-built.
 		std::unique_ptr<JPArray> array(new JPArray(newArray));
 		array->setRange(0, (jsize) length, 1, v);
-		PyJPValue_assignJavaSlot(frame, self, newArray);
-		((PyJPArray*) self)->m_Array = array.release();
+		PyJPArray_adopt(frame, self, array, newArray);
 		return 0;
 	}
 
@@ -132,8 +162,8 @@ static int PyJPArray_init(PyObject *self, PyObject *args, PyObject *kwargs)
 		if (length < 0 || length > 2147483647)
 			JP_RAISE(PyExc_ValueError, "Array size invalid");
 		JPValue newArray = arrayClass->newArray(frame, (int) length);
-		((PyJPArray*) self)->m_Array = new JPArray(newArray);
-		PyJPValue_assignJavaSlot(frame, self, newArray);
+		std::unique_ptr<JPArray> array(new JPArray(newArray));
+		PyJPArray_adopt(frame, self, array, newArray);
 		return 0;
 	}
 
