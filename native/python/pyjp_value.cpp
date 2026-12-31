@@ -239,6 +239,8 @@ int PyJPValue_setattro(PyObject *self, PyObject *name, PyObject *value)
 	JPPyObject f = JPPyObject::accept(PyJP_GetAttrDescriptor(Py_TYPE(self), name));
 	if (f.isNull())
 	{
+		if (PyErr_Occurred())
+			return -1;
 		PyErr_Format(PyExc_AttributeError, "Field '%U' is not found", name);
 		return -1;
 	}

@@ -862,6 +862,8 @@ int PyJPClass_setattro(PyObject *self, PyObject *attr_name, PyObject *v)
 	JPPyObject f = JPPyObject::accept(PyJP_GetAttrDescriptor((PyTypeObject*) self, attr_name));
 	if (f.isNull())
 	{
+		if (PyErr_Occurred())
+			return -1;
 		const char *name_str = PyUnicode_AsUTF8(attr_name);
 		PyErr_Format(PyExc_AttributeError, "Field '%s' is not found", name_str);
 		return -1;
