@@ -503,6 +503,59 @@ PyObject* PyJPClass_FromSpecWithBases(PyType_Spec *spec, PyObject *bases, Py_ssi
 	JP_PY_CATCH(nullptr); // GCOVR_EXCL_LINE
 }
 
+// Rejects a Java class JPype does not support: one not made by JPype itself
+// or marked internal, or one with a final Java base.
+static int PyJPClass_checkCreate(PyObject *bases, PyObject *kwargs)
+{
+	if (kwargs != PyJPClassMagicConcrete && kwargs != PyJPClassMagic
+			&& (kwargs == nullptr || PyDict_GetItemString(kwargs, "internal") == nullptr))
+	{
+		PyErr_Format(PyExc_TypeError, "Java classes cannot be extended in Python");
+		return -1;
+	}
+
+	//	 Check that all types are Java types
+	if (!PyTuple_Check(bases))
+	{
+		PyErr_SetString(PyExc_TypeError, "Bases must be a tuple");
+		return -1;
+	}
+
+	// Watch for final classes
+	Py_ssize_t len = PyTuple_Size(bases);
+	for (Py_ssize_t i = 0; i < len; ++i)
+	{
+		PyObject *item = PyTuple_GetItem(bases, i);
+		JPClass *cls = PyJPClass_getJPClass(item);
+		if (cls != nullptr && cls->isFinal())
+		{
+			PyErr_Format(PyExc_TypeError, "Cannot extend final class '%s'",
+					((PyTypeObject*) item)->tp_name);
+			return -1;
+		}
+	}
+	return 0;
+}
+
+// A class statement calls __prepare__ before type_new builds the type, so
+// an unsupported class is rejected here, before it exists.  Rejected in
+// tp_init only, the type would already be listed in its bases'
+// __subclasses__(), and as types are freed by the cycle collector, it would
+// stay listed, without its Java slot, until the next collection.  tp_init
+// still checks, for a direct call of the metatype.
+static PyObject *PyJPClass_prepare(PyObject *meta, PyObject *args, PyObject *kwargs)
+{
+	JP_PY_TRY("PyJPClass_prepare");
+	PyObject *name = nullptr;
+	PyObject *bases = nullptr;
+	if (!PyArg_ParseTuple(args, "OO", &name, &bases))
+		return nullptr;
+	if (PyJPClass_checkCreate(bases, kwargs) == -1)
+		return nullptr;
+	return PyDict_New();
+	JP_PY_CATCH(nullptr);
+}
+
 int PyJPClass_init(PyObject *self, PyObject *args, PyObject *kwargs)
 {
 	JP_PY_TRY("PyJPClass_init");
@@ -524,55 +577,15 @@ int PyJPClass_init(PyObject *self, PyObject *args, PyObject *kwargs)
 	type->tp_flags &= ~Py_TPFLAGS_INLINE_VALUES;
 #endif
 
-	// Verify that we were called internally
-	int magic = 0;
-	bool concreteCall = false;
-	if (kwargs == PyJPClassMagicConcrete)
-	{
-		magic = 1;
-		concreteCall = true;
-		kwargs = nullptr;
-	} else if (kwargs == PyJPClassMagic || (kwargs != nullptr && PyDict_GetItemString(kwargs, "internal") != nullptr))
-	{
-		magic = 1;
-		kwargs = nullptr;
-	}
-	if (magic == 0)
-	{
-		PyErr_Format(PyExc_TypeError, "Java classes cannot be extended in Python");
-		return -1;
-	}
-
-	// Set the host object
 	PyObject *name = nullptr;
 	PyObject *bases = nullptr;
 	PyObject *members = nullptr;
 	if (!PyArg_ParseTuple(args, "OOO", &name, &bases, &members))
 		return -1;
-
-	//	 Check that all types are Java types
-	if (!PyTuple_Check(bases))
-	{
-		PyErr_SetString(PyExc_TypeError, "Bases must be a tuple");
+	// Verify that we were called internally
+	if (PyJPClass_checkCreate(bases, kwargs) == -1)
 		return -1;
-	}
-
-	JP_BLOCK("PyJPClass_new::verify")
-	{
-		// Watch for final classes
-		Py_ssize_t len = PyTuple_Size(bases);
-		for (Py_ssize_t i = 0; i < len; ++i)
-		{
-			PyObject *item = PyTuple_GetItem(bases, i);
-			JPClass *cls = PyJPClass_getJPClass(item);
-			if (cls != nullptr && cls->isFinal())
-			{
-				PyErr_Format(PyExc_TypeError, "Cannot extend final class '%s'",
-						((PyTypeObject*) item)->tp_name);
-				return -1;
-			}
-		}
-	}
+	bool concreteCall = (kwargs == PyJPClassMagicConcrete);
 
 	// Resolve this type's Java-value slot family by scanning all bases.
 	// Priority is legacy > concrete > abstract:
@@ -1483,6 +1496,7 @@ static PyObject *PyJPClass_subclasses(PyObject *self, PyObject *Py_UNUSED(ignore
 }
 
 static PyMethodDef classMethods[] = {
+	{"__prepare__", (PyCFunction) PyJPClass_prepare, METH_CLASS | METH_VARARGS | METH_KEYWORDS, ""},
 	{"__subclasses__", (PyCFunction) PyJPClass_subclasses, METH_NOARGS, ""},
 	{"__instancecheck__", (PyCFunction) PyJPClass_instancecheck, METH_O, ""},
 	{"__subclasscheck__", (PyCFunction) PyJPClass_subclasscheck, METH_O, ""},

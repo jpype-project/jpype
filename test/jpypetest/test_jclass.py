@@ -327,6 +327,27 @@ class JClassFinalTestCase(common.JPypeTestCase):
             class Sub(jpype.JClass("java.lang.Integer"), internal=True):
                 pass
 
+    def testRejectedSubclassNotListed(self):
+        # A class statement JPype rejects must not leave a half-built type in
+        # its base's __subclasses__().  Without the GIL, CPython frees types
+        # only at the next collection, so the check has to come before the
+        # type exists.
+        cases = {
+            "final base": ("java.lang.Integer", {"internal": True},
+                           "Cannot extend final class"),
+            "not internal": ("java.lang.Number", {},
+                             "cannot be extended in Python"),
+        }
+        for case, (name, kwargs, message) in cases.items():
+            with self.subTest(case=case):
+                base = jpype.JClass(name)
+                with self.assertRaisesRegex(TypeError, message):
+                    class Rejected(base, **kwargs):
+                        pass
+                self.assertEqual(
+                    [sub for sub in base.__subclasses__()
+                     if sub.__name__ == "Rejected"], [])
+
     def testExtendNonFinalClass(self):
         # A non-final class is still a valid base.
         Base = jpype.JClass("java.lang.Number")
