@@ -1,0 +1,1 @@
+Fixed a race on free-threaded Python in which concurrent first casts of ``None`` to a boxed type such as ``java.lang.Integer`` could return a value that no longer compared equal to ``None``.
