@@ -1,0 +1,1 @@
+Fix a handled SIGINT that could interrupt a later blocking Java call on free-threaded Python with the GIL disabled.
