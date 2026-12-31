@@ -60,6 +60,28 @@ public:
 	 *
 	 */
 	JPMatch::Type matches(JPJavaFrame &frame, JPMethodMatch& match, bool isInstance, JPPyObjectVector& args);
+
+	/** The phases in which Java looks for a method (JLS 15.12.2), the first
+	 * one highest. */
+	enum Invocation
+	{
+		_variable = 0, // by packing arguments into a variable arity array
+		_loose = 1, // with boxing or unboxing
+		_strict = 2 // by subtyping and widening alone
+	} ;
+
+	/** Get the phase in which Java finds this method for the arguments of a
+	 * successful match.
+	 *
+	 * JPype converts more than Java does, such as an int to a byte.  Such a
+	 * match gives _variable.  An int, float, bool or str has the type that
+	 * the same literal has in Java.
+	 */
+	Invocation getInvocation(JPJavaFrame &frame, JPMethodMatch& match);
+
+	/** Check that every parameter of this method could be passed on to
+	 * another method with as many. */
+	bool isMoreSpecificInvocation(JPJavaFrame &frame, JPMethod* other);
 	JPPyObject invoke(JPJavaFrame &frame, JPMethodMatch& match, JPPyObjectVector& arg, bool instance);
 	JPPyObject invokeCallerSensitive(JPMethodMatch& match, JPPyObjectVector& arg, bool instance);
 	jobject getReceiver(JPJavaFrame& frame, JPMethodMatch& match);

@@ -1389,10 +1389,9 @@ considers identical, we must instead use ``obj==None``.
 
 Casting ``None`` is use to specify types when calling between overloads
 with variadic arguments such as ``foo(Object a)`` and ``foo(Object... many)``.
-If we want to call ``foo(None)`` is is ambiguous whether we intend to call the
-first with a null object or the second with a null array.  We can resolve the
-ambiguity with ``foo(java.lang.Object@None)`` or
-``foo(java.lang.Object[:]@None)``
+The call ``foo(None)`` could mean the first with a null object or the second
+with a null array, and JPype calls the first.  To say which one is meant, use
+``foo(java.lang.Object@None)`` or ``foo(java.lang.Object[:]@None)``.
 
 Type enforcement appears in three different places within JPype.  These are
 whenever a Java method is called, whenever a Java field is set, and whenever
@@ -2252,19 +2251,47 @@ println methods! So for the following code:
 
    java.lang.System.out.println(1)
 
-JPype will automatically choose the ``println(long)`` method, because the
-Python ``int`` matches exactly with the Java ``long``, while all the other
-numerical types are only "implicit" matches. However, if that is not the
-version you wanted to call, you must cast it. In this case, we will use a
-primitive type to construct the correct type. Changing the line thus:
+JPype raises a ``TypeError`` that lists the methods it could call. It can convert
+a Python ``int`` to several of their parameter types, including ``int``, ``long``
+and ``Object``, and does not choose among them. You must cast the value to the
+type you want. In this case, we will use a primitive type to construct the
+correct type. Changing the line thus:
 
 .. code-block:: python
 
-   java.lang.System.out.println(JByte(1))  # <--- wrap the 1 in a JByte
+   java.lang.System.out.println(JInt(1))  # <--- wrap the 1 in a JInt
 
-This tells JPype to choose the byte version. When dealing with Java types,
+This tells JPype to choose the int version. When dealing with Java types,
 JPype follows the standard Java matching rules. Types can implicitly grow to
 larger types but will not shrink without an explicit cast.
+
+Methods with Variable Arity
+---------------------------
+
+A Java method such as ``foo(int... values)`` takes any number of values, or one
+array of them. As in Java, a method that takes the arguments as they are goes
+before one that needs them packed into an array, even if the elements of the
+array would match better. With these two methods
+
+.. code-block:: java
+
+   void foo(long value)
+   void foo(int... values)
+
+the call ``foo(JInt(1))`` calls ``foo(long)``, and ``foo(JInt(1), JInt(2))``
+calls ``foo(int...)``. To call the method with variable arity on purpose, pass
+the array:
+
+.. code-block:: python
+
+   obj.foo(JInt[:]([1]))   # calls foo(int...)
+
+Only conversions that Java has as well put a method first. For this, a Python
+``int``, ``float``, ``bool`` or ``str`` has the type that the same literal has
+in Java. So ``bar("a")`` calls ``bar(String...)`` and not ``bar(char)``,
+although JPype can convert the string to a ``char``. If Java could not choose
+among the methods that take the arguments as they are, the method with variable
+arity remains a candidate.
 
 Caching Optimization for Method Resolution
 ------------------------------------------

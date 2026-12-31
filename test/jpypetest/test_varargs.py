@@ -105,6 +105,99 @@ class VarArgsTestCase(common.JPypeTestCase):
         self.assertTrue(isinstance(m1, self.StringA))
         self.assertTrue(isinstance(m2, self.StringA))
 
+    def testFixedFirst(self):
+        """ Java calls a method that takes the arguments as they are before
+        one of variable arity, however well the elements match. """
+        F = jpype.JClass('jpype.varargs.FixedFirst')
+        i = jpype.JInt(5)
+        s = jpype.JString('a')
+        sa = self.StringA(['a'])
+        o = F()
+        calls = [
+            lambda: F.widen(i), lambda: F.widen(i, i), lambda: F.widen(),
+            lambda: F.widen(jpype.JArray(jpype.JInt)([5])),
+            lambda: F.floating(i), lambda: F.floating(5), lambda: F.floating(),
+            lambda: F.pair(s, s), lambda: F.pair(s, s, s), lambda: F.pair(sa),
+            lambda: F.head(s), lambda: F.head(s, s), lambda: F.head(None),
+            lambda: F.box(i), lambda: F.box(5), lambda: F.box(jpype.JLong(5000000000)),
+            lambda: F.box(i, i),
+            lambda: F.small(i), lambda: F.small(jpype.JByte(5)),
+            lambda: F.letter('a'), lambda: F.letter(jpype.JChar('a')),
+            lambda: F.phases(i), lambda: F.unbox(self.Integer(5)),
+            lambda: F.fromChar(jpype.JChar('a')), lambda: F.nullArray(None, i),
+            lambda: F.real(1.5), lambda: F.real(jpype.JFloat(1.5)),
+            lambda: F.array(sa), lambda: F.array(sa, sa),
+            lambda: F.none(), lambda: F.none(i),
+            lambda: o.inherited(i), lambda: o.inherited(i, i),
+            lambda: o.fromInterface(i), lambda: o.fromInterface(i, i),
+            lambda: o.mixed(s), lambda: o.mixed(s, s),
+            lambda: F(s).made, lambda: F(s, s).made,
+            lambda: F.onClass(o, i), lambda: o.onClass(i),
+        ]
+        expected = [str(x) for x in F.javaChoices()]
+        self.assertEqual(len(calls), len(expected))
+        # The second round may be answered from the cache.
+        for _ in range(2):
+            self.assertEqual([str(call()) for call in calls], expected)
+
+    def testFixedFirstPython(self):
+        """ An int, float, bool or str has the type of the same literal in
+        Java, so one that only JPype converts does not go first. """
+        F = jpype.JClass('jpype.varargs.FixedFirst')
+        self.assertEqual(F.widen(5), 'long')
+        self.assertEqual(F.widen(2**40), 'long')
+        self.assertEqual(F.pair('a', 'b'), 'Object,Object')
+        self.assertEqual(F.head('a'), 'Object')
+        self.assertEqual(F.letter('a'), 'String...')
+        self.assertEqual(F.pair(['a', 'b']), 'String...')
+
+    def testFixedFirstFloatLike(self):
+        """ Values that convert to a float are doubles.  Reading one as a
+        Java float would lose digits or give Infinity. """
+        class Real(float):
+            pass
+
+        class HasFloat:
+            def __float__(self):
+                return 1e300
+        F = jpype.JClass('jpype.varargs.FixedFirst')
+        for value in (1e300, Real(1e300), HasFloat()):
+            with self.subTest(type=type(value)):
+                self.assertEqual(F.real(value), 'double 1.0E300')
+
+    @common.requireNumpy
+    def testFixedFirstNumpy(self):
+        import numpy as np
+        F = jpype.JClass('jpype.varargs.FixedFirst')
+        self.assertEqual(F.real(np.float64(1e300)), 'double 1.0E300')
+        self.assertEqual(F.real(np.float32(1.5)), 'double 1.5')
+        self.assertEqual(F.widen(np.int32(5)), 'long')
+        self.assertEqual(F.flag(np.bool_(True)), 'boolean')
+
+    def testFixedFirstIntSize(self):
+        """ The choice for a small int is not used for one that needs a
+        long, nor the other way round. """
+        F = jpype.JClass('jpype.varargs.FixedFirst')
+        for _ in range(2):
+            self.assertEqual(F.box(5), 'int')
+            with self.assertRaises(TypeError):
+                F.box(2**40)
+            with self.assertRaises(TypeError):
+                F.small(5)
+
+    def testFixedFirstUndecided(self):
+        """ If Java could not choose among the fixed methods, the one of
+        variable arity is still called. """
+        F = jpype.JClass('jpype.varargs.FixedFirst')
+        self.assertEqual(F.tie(jpype.JInt(1), jpype.JInt(2)), 'int,int...')
+
+    def testVariableOnPurpose(self):
+        """ An array of the element type calls the varargs method. """
+        F = jpype.JClass('jpype.varargs.FixedFirst')
+        self.assertEqual(F.widen(jpype.JInt[:]([5])), 'int...')
+        self.assertEqual(F.pair(jpype.JString[:](['a', 'b'])), 'String...')
+        self.assertEqual(F.head('a', jpype.JString[:]([])), 'String,String...')
+
     def testVarArgsStringTest(self):
         strArray = jpype.JArray(jpype.JString)
         self.assertTrue(compareList(

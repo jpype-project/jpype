@@ -1,0 +1,9 @@
+A call for which a Java method with a fixed number of parameters and one of
+variable arity both match now calls the fixed one, as Java does. Before, the
+variable arity method was called if its element type matched more closely: with
+``f(long)`` and ``f(int...)``, the call ``f(JInt(1))`` ran ``f(int...)``. **An
+existing program may therefore call another method than before**, without an
+error. To call the variable arity method on purpose, pass an array, for example
+``f(JInt[:]([1]))``. Many calls that were reported as ambiguous beside a
+variable arity method, such as ``g(1)`` with ``g(int)`` and ``g(Object...)``,
+now work.
