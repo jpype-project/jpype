@@ -86,6 +86,20 @@ class DirectBufferExportTestCase(common.JPypeTestCase):
 
     @common.unittest.skipIf(sys.maxsize < 2**32 or sys.platform == "win32",
                             "needs a lazily allocated 2 GiB mapping")
+    def testOversizedBufferIsNotTruncated(self):
+        # The low 32 bits of this size are 10, which older JVMs took as the
+        # capacity.
+        import mmap
+        try:
+            m = mmap.mmap(-1, 2**32 + 10)
+        except OSError:
+            raise common.unittest.SkipTest("4 GiB mapping refused")
+        with self.assertRaises(jpype.java.lang.IllegalArgumentException):
+            jpype.nio.convertToDirectBuffer(m)
+        m.close()
+
+    @common.unittest.skipIf(sys.maxsize < 2**32 or sys.platform == "win32",
+                            "needs a lazily allocated 2 GiB mapping")
     def testFailedConversionReleasesExport(self):
         # A buffer too large for a Java ByteBuffer is refused, and the
         # Python buffer is not left exported.
@@ -94,6 +108,7 @@ class DirectBufferExportTestCase(common.JPypeTestCase):
             m = mmap.mmap(-1, 2**31 + 1)
         except OSError:
             raise common.unittest.SkipTest("2 GiB mapping refused")
-        with self.assertRaises(jpype.java.lang.IllegalArgumentException):
+        with self.assertRaisesRegex(jpype.java.lang.IllegalArgumentException,
+                                    "larger than Integer.MAX_VALUE"):
             jpype.nio.convertToDirectBuffer(m)
         m.close()
