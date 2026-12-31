@@ -2401,8 +2401,9 @@ types. These levels are:
 
 - **none**, There is no way to convert.
 - **explicit (E)**, JPype can convert the desired type, but only
-  explicitly via casting.  Explicit conversions are only execute automatically
-  in the case of a return from a proxy.
+  explicitly via casting.  A value returned from a proxy is held to the same
+  rule: to narrow it on purpose, return ``JInt(x)``, which converts as Python's
+  ``int`` does, or ``JInt @ x``, which is Java's cast.
 - **implicit (I)**, JPype will convert as needed.
 - **exact (X)**, Like implicit, but when deciding with method overload
   to use, one where all the parameters match "exact" will take precedence

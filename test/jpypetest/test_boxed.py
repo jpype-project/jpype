@@ -712,8 +712,9 @@ class BoxedExplicitCastTestCase(common.JPypeTestCase):
                    [True, 1.5, 0.0, float("nan")])
 
     def testProxyReturn(self):
-        # A proxy return takes explicit conversions, as for a primitive
-        # return; a boxed return type now does the same.
+        # A proxy return must convert implicitly, for a boxed type as for a
+        # primitive one.  The constructor (as Python's int) and the cast (as
+        # Java's) both state the intent to narrow.
         Boxed = JClass("jpype.boxed.Boxed")
 
         @jpype.JImplements("jpype.boxed.Boxed$IntegerSource")
@@ -726,4 +727,7 @@ class BoxedExplicitCastTestCase(common.JPypeTestCase):
                 return self.value
 
         self.assertEqual(Boxed.callSource(Source(7)), 7)
-        self.assertEqual(Boxed.callSource(Source(1.5)), 1)
+        with self.assertRaises(TypeError):
+            Boxed.callSource(Source(1.5))
+        self.assertEqual(Boxed.callSource(Source(JInt(1.5))), 1)
+        self.assertEqual(Boxed.callSource(Source(JInt @ 1.5)), 1)
