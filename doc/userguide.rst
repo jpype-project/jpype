@@ -3329,9 +3329,15 @@ Python class              Implicit Java Class
 pathlib.Path              java.io.File
 pathlib.Path              java.nio.file.Path
 datetime.datetime         java.time.Instant
+datetime.datetime         java.sql.Timestamp
 collections.abc.Sequence  java.util.Collection
 collections.abc.Mapping   java.util.Map
 ========================= ==============================
+
+A ``datetime`` with a time zone is converted to the same moment.  Neither Java
+class has a field for the zone, so the zone itself is not kept.  A ``datetime``
+without a time zone is taken as UTC for ``Instant``, and as the time in the
+JVM's default zone for ``Timestamp``.
 
 
 .. _customization_jpype_beans_module:

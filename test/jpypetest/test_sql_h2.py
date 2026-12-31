@@ -1134,6 +1134,16 @@ class TypeTestCase(common.JPypeTestCase):
             self.assertIsInstance(f[0], jpype.java.lang.Object)
             self.assertNotIsInstance(f[0], datetime.datetime)
 
+    def testAwareDatetimeKeepsMoment(self):
+        zone = datetime.timezone(datetime.timedelta(hours=5))
+        value = datetime.datetime(2020, 5, 21, 3, 4, 5, 123456, tzinfo=zone)
+        with dbapi2.connect(db_name) as cx, cx.cursor() as cu:
+            cu.execute("create table test(NAME TIMESTAMP WITH TIME ZONE)")
+            cu.execute("insert into test(NAME) values(?)", [value])
+            cu.execute("select count(*) from test where NAME = "
+                       "TIMESTAMP WITH TIME ZONE '2020-05-21 03:04:05.123456+05:00'")
+            self.assertEqual(cu.fetchone()[0], 1)
+
     def _testInt(self, tp, desc, jtype, null=True):
         with dbapi2.connect(db_name) as cx, cx.cursor() as cu:
             cu.execute("create table test(NAME %s)" % tp)

@@ -1,0 +1,10 @@
+A :obj:`datetime.datetime` with a time zone now reaches ``java.sql.Timestamp``
+as the same moment.  Before, the zone was ignored and the clock time was read in
+the JVM's default zone, which gave another moment without an error.  This also
+applies to ``dbapi2`` parameters: for a value whose zone is not the JVM's, what
+is stored in a ``TIMESTAMP``, ``DATE`` or ``TIME`` column changes, and a date can
+move by one day.  Values before 1582, and before standard time was introduced
+in a zone, can change too, because Java shows them in another calendar or with
+another offset.  To keep the date and the clock time as they are written, pass
+``value.replace(tzinfo=None)``.  The zone itself is not kept, because
+``Timestamp`` has no field for it.
