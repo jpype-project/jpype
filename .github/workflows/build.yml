@@ -173,7 +173,12 @@ jobs:
             cp test-requirements.txt "$RUNNER_TEMP/requirements.txt"
           fi
           uv pip install gcovr pytest-cov -r "$RUNNER_TEMP/requirements.txt" numpy
+      # Without the lock, threads bump the same coverage counters at once and
+      # lose increments (gcovr then reports negative hits); atomic updates
+      # keep the counts exact.
       - name: Build
+        env:
+          CXXFLAGS: ${{ matrix.freethreaded && '-fprofile-update=atomic' || '' }}
         run: pip install -e . --config-setting cmake.args="-DENABLE_COVERAGE=ON" -vv
       - name: Check that the global interpreter lock stays off
         if: ${{ matrix.freethreaded }}
