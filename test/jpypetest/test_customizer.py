@@ -25,6 +25,7 @@ from concurrent.futures import ThreadPoolExecutor
 from threading import Event
 from unittest.mock import patch
 import pathlib
+import traceback
 import subrun
 import unittest
 try:
@@ -555,6 +556,40 @@ class CustomizerFailedInitTestCase(unittest.TestCase):
             JClass("jpype.customizer.FailedInit$Parent")
         with self.assertRaisesRegex(ValueError, "child failed"):
             JClass("jpype.customizer.FailedInit$Parent$Child")
+
+    def testFailedInitializerOfThrownException(self):
+        # Java throws an exception whose class fails to initialize: the
+        # customizer's error is raised, with the Java exception as context.
+        @jpype.JImplementationFor("jpype.customizer.FailedThrow.Failing")
+        class _Failing:
+            def __jclass_init__(cls):
+                # "from None" must not hide the Java exception.
+                raise ValueError("customizer failed") from None
+
+        fixture = JClass("jpype.customizer.FailedThrow")
+        # The first throw builds the wrapper, the second finds it failed.
+        for _ in range(2):
+            try:
+                try:
+                    raise KeyError("being handled")
+                except KeyError:
+                    fixture.throwIt()
+            except ValueError as ex:
+                self.assertEqual(str(ex), "customizer failed")
+                self.assertIn("__jclass_init__", self._names(ex))
+                java = ex.__context__
+                self.assertIn("jpype.customizer.FailedThrow$Failing: thrown by Java",
+                              str(java))
+                self.assertIsInstance(java.__context__, KeyError)
+                self.assertIn("jpype.customizer.FailedThrow",
+                              "".join(traceback.format_exception(
+                                  type(ex), ex, ex.__traceback__)))
+            else:
+                self.fail("nothing was raised")
+        # A plain lookup raises the customizer's error alone.
+        with self.assertRaisesRegex(ValueError, "customizer failed") as lookup:
+            JClass("jpype.customizer.FailedThrow$Failing")
+        self.assertNotIn("thrown by Java", str(lookup.exception.__context__))
 
     def testFailedInitializerNotCopyable(self):
         # An error that can't be copied is raised as a RuntimeError chained

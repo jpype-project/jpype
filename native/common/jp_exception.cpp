@@ -30,6 +30,15 @@ bool isJavaThrowable(PyObject* exceptionClass)
 	return cls->isThrowable();
 }
 
+/** The throwable's text, for a thread that holds the GIL.  toString() may be
+ * user code, which can wait for another thread that needs the GIL.
+ */
+static string describe(JPJavaFrame& frame, jthrowable th)
+{
+	JPPyCallRelease call;
+	return frame.describeThrowable(th);
+}
+
 /** Shared conversion logic for a Java-originated exception, used by
  * JPJavaError::toPython().
  */
@@ -54,7 +63,7 @@ void convertJavaToPython(jthrowable th)
 	// This is condition is only hit if something fails during the initial boot
 	if (context->getJavaContext() == nullptr || context->m_Context_GetExcClassID == nullptr)
 	{
-		PyErr_SetString(PyExc_SystemError, frame.describeThrowable(th).c_str());
+		PyErr_SetString(PyExc_SystemError, describe(frame, th).c_str());
 		return;
 	}
 	// GCOVR_EXCL_STOP
@@ -69,7 +78,7 @@ void convertJavaToPython(jthrowable th)
 	// GCOVR_EXCL_START
 	if (!context->isRunning())
 	{
-		PyErr_SetString(PyExc_RuntimeError, frame.describeThrowable(th).c_str());
+		PyErr_SetString(PyExc_RuntimeError, describe(frame, th).c_str());
 		return;
 	}
 	// GCOVR_EXCL_STOP
@@ -84,7 +93,7 @@ void convertJavaToPython(jthrowable th)
 	if (cls == nullptr)
 	{
 		// Nope, no class found
-		PyErr_SetString(PyExc_RuntimeError, frame.describeThrowable(th).c_str());
+		PyErr_SetString(PyExc_RuntimeError, describe(frame, th).c_str());
 		return;
 	}
 	// GCOVR_EXCL_STOP
@@ -98,7 +107,7 @@ void convertJavaToPython(jthrowable th)
 	// conversion in some extraordinary way.
 	if (pyvalue.isNull())
 	{
-		PyErr_SetString(PyExc_RuntimeError, frame.describeThrowable(th).c_str());
+		PyErr_SetString(PyExc_RuntimeError, describe(frame, th).c_str());
 		return;
 	}
 	// GCOVR_EXCL_STOP
@@ -255,6 +264,36 @@ static void attachCppCause(const JPStackTrace& trace)
 	}
 }
 
+/** Name a Java exception which has no Python form in the context of the error
+ * that is set, keeping the context that error already had.
+ */
+static void attachJavaContext(jthrowable th)
+{
+	JPPyErrFrame eframe;
+	eframe.normalize();
+	PyObject *error = eframe.m_ExceptionValue.get();
+	if (error == nullptr)
+		return; // GCOVR_EXCL_LINE
+	try
+	{
+		JPJavaFrame frame = JPJavaFrame::external(JPContext_global->getEnv());
+		string mesg = "Java exception: " + describe(frame, th);
+		JPPyObject args = JPPyTuple_Pack(JPPyString::fromStringUTF8(mesg).get());
+		JPPyObject java = JPPyObject::call(PyObject_Call(PyExc_Exception, args.get(), nullptr));
+		JPPyObject trace = PyTrace_FromJavaException(frame, th, nullptr);
+		if (trace.get() != nullptr)
+			PyException_SetTraceback(java.get(), trace.get());
+		PyException_SetContext(java.get(), PyException_GetContext(error));
+		PyException_SetContext(error, java.keep());
+		// "raise ... from None" must not hide it.
+		if (JPPyObject::accept(PyException_GetCause(error)).isNull())
+			PyObject_SetAttrString(error, "__suppress_context__", Py_False);
+	} catch (...) // GCOVR_EXCL_LINE
+	{
+		// The error is reported even if the Java exception cannot be named.
+	} // GCOVR_EXCL_LINE
+}
+
 void JPJavaError::toPython()
 {
 	JP_TRACE_IN("JPJavaError::toPython");
@@ -264,7 +303,16 @@ void JPJavaError::toPython()
 			return;
 		if (PyErr_Occurred())
 			return;
-		convertJavaToPython(getThrowable());
+		try
+		{
+			convertJavaToPython(getThrowable());
+		} catch (JPBaseError& ex)
+		{
+			// The Python form could not be built, for instance because a
+			// customizer of the exception's class raised.  Report that.
+			ex.toPython();
+			attachJavaContext(getThrowable());
+		}
 	} catch (...) // GCOVR_EXCL_LINE
 	{
 		// GCOVR_EXCL_START
@@ -515,14 +563,20 @@ JPPyObject PyTrace_FromJavaException(JPJavaFrame& frame, jthrowable th, jthrowab
 		return {};
 
 	JNIEnv* env = frame.getEnv();
-	jobjectArray obj = static_cast<jobjectArray>(env->CallObjectMethodA(context->getJavaContext(),
-			context->m_Context_GetStackFrameID, args));
+	jobjectArray obj;
+	{
+		// getStackTrace() may be user code
+		JPPyCallRelease call;
+		obj = static_cast<jobjectArray>(env->CallObjectMethodA(context->getJavaContext(),
+				context->m_Context_GetStackFrameID, args));
 
-	// Eat any exceptions that were generated
-	if (env->ExceptionCheck() == JNI_TRUE)
-		env->ExceptionClear();
+		// Eat any exceptions that were generated
+		if (env->ExceptionCheck() == JNI_TRUE)
+			env->ExceptionClear();
+	}
 
-	if (obj == nullptr)
+	// The trace is optional, and the JVM may have been shut down meanwhile.
+	if (obj == nullptr || !context->isRunning())
 		return {};
 	jsize sz = frame.GetArrayLength(obj);
 	PyObject *dict = PyModule_GetDict(PyJPModule);
