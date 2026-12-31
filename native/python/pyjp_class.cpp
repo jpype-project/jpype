@@ -1821,6 +1821,10 @@ JPPyObject PyJPClass_create(JPJavaFrame &frame, JPClass* cls)
 	auto *host = (PyObject*) cls->getHost();
 	if (host == nullptr)
 	{
+		// Wrappers are built one at a time.  Read the members of the class and
+		// its parents before that, as it can run a class loader, which may wait
+		// for a thread that needs a wrapper.
+		cls->ensureMembers(frame);
 		frame.newWrapper(cls);
 		host = (PyObject*) cls->getHost();
 	}

@@ -421,10 +421,6 @@ void JPContext::initializeResources(JNIEnv* env, bool interrupt)
 	}
 
 	// Required before launch
-	m_Context_GetFunctionalID = frame.GetStaticMethodID(contextClass,
-			"getFunctional",
-			"(Ljava/lang/Class;)Ljava/lang/String;");
-
 	m_JavaContext = JPObjectRef(frame, frame.CallStaticObjectMethodA(contextClass, startMethod, val));
 
 	// Post launch

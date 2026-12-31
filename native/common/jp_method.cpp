@@ -43,7 +43,7 @@ void JPMethod::setParameters(
 		JPClassList&& parameterTypes)
 {
 	// Called under the TypeManager monitor, so population is serialized.
-	// Two threads can still both find the types missing and populate in
+	// Two threads can both find the types missing and populate in
 	// turn; the second must not replace the list the first one published,
 	// a reader may be iterating it.
 	if (m_ParametersReady.load(std::memory_order_acquire))

@@ -247,7 +247,6 @@ private:
 	jmethodID m_Array_NewInstanceID{};
 	jmethodID m_Throwable_GetCauseID{};
 	jmethodID m_Throwable_GetMessageID{};
-	jmethodID m_Context_GetFunctionalID{};
 	friend class JPProxy;
 	JPClassRef m_ProxyClass;
 	jmethodID m_Proxy_NewID{};

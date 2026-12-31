@@ -88,6 +88,10 @@ _CUSTOMIZERS: list[JImportCustomizerProtocol] = []
 
 
 def _JExceptionHandler(pkg, name, ex):
+    # A Python error (JVMNotRunning, KeyboardInterrupt) says nothing about the
+    # class.
+    if not isinstance(ex, _jpype._JException):
+        raise ex
     javaname = str(pkg) + "." + name
     exname = type(ex).__name__
     ex._expandStacktrace()

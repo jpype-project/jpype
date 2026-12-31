@@ -1,0 +1,3 @@
+The process no longer ends when Java throws an exception whose class fails to
+initialize because a customizer raises.  The customizer's error is raised, and
+its context names the Java exception and holds its Java stack trace.

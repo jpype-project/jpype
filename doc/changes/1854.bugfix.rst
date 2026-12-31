@@ -1,0 +1,8 @@
+Fixed a deadlock when a class loader waits for a lock while JPype examines a
+class for the first time, and the thread that has the lock calls Python or uses
+JPype.  JPype now reads the class before it locks its list of classes, and
+releases the GIL while the class loader can run, so another Python thread can
+run at that point.  A ``shutdownJVM()`` while another thread wraps a class no
+longer ends the process with an internal error; that thread gets
+``JVMNotRunning`` or, if it is inside Java, stops.  Known gap: the search for public inner classes, and
+customizers, still run while other threads wait to build a wrapper.

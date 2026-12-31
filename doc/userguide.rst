@@ -5540,10 +5540,25 @@ be held every time a Python call is made.  Python threads are thus more
 cooperative that Java threads.
 
 To deal with this behavior, JPype releases the GIL every time it leaves from
-Python into Java to any user defined method.  Shorter defined calls such as
-to get a string name from from a class may not release the GIL.  Every time
-the GIL is released it is another opportunity for Python to switch to a different
-cooperative thread.
+Python into Java to run a method, because that method may come back to Python
+through a proxy. This includes the methods that Python calls implicitly:
+``toString`` for ``str()``, ``hashCode`` and ``equals`` for ``==`` and
+dictionary keys, ``compareTo`` for ``<`` and sorting, the methods that describe
+an exception, the static initializer that runs when a class is looked up by
+name, and the class loader that runs when JPype examines a class for the first
+time. Every time the GIL is released it is another opportunity for Python to
+switch to a different cooperative thread. How long it takes to get the GIL back
+while another Python thread is busy is governed by ``sys.setswitchinterval()``.
+
+There are known gaps where the GIL is still held: while JPype creates the Java
+object for a proxy, and while it lists or looks up a package. The static
+initializer of an interface with default methods, or a custom file system
+provider that runs at that point must not wait for a thread that calls Python.
+
+JPype builds the Python wrappers of Java classes one at a time. A customizer, or
+a class loader that a customizer or the search for inner classes calls, runs
+while other threads wait to build a wrapper, so it must not wait for a thread
+that uses a Java class for the first time.
 
 .. _concurrent_processing_threading_python_threads:
 
