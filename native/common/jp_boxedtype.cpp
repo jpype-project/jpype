@@ -74,15 +74,18 @@ JPBoxedType::~JPBoxedType()
 class JPConversionBoxExplicit : public JPConversion
 {
 public:
+	// GCOVR_EXCL_START
 
 	JPMatch::Type matches(JPClass *cls, JPMatch &match) override
 	{
-		return match.type = JPMatch::_none;
+		return match.type = JPMatch::_none; // Not used
 	}
 
 	void getInfo(JPClass *cls, JPConversionInfo &info) override
 	{
+		// Not used
 	}
+	// GCOVR_EXCL_STOP
 
 	jvalue convert(JPMatch &match) override
 	{
