@@ -576,7 +576,7 @@ void PyJPNumber_initType(PyObject* module)
 	// longJValue above), so the offset passed to PyJPClass_FromSpecWithBases
 	// is a pure sentinel -- it only has to be nonzero to mark the family as
 	// Java-backed. It is never dereferenced: PyJPValue_getJValue/
-	// assignJavaSlot/finalize all check PyJPClass_GetJValueFn first and
+	// assignJavaSlot/release all check PyJPClass_GetJValueFn first and
 	// return before touching instance memory at this offset.
 	Py_ssize_t longOffset = (Py_ssize_t) PyLong_Type.tp_basicsize;
 

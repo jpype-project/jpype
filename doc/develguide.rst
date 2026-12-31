@@ -430,18 +430,19 @@ create an object allocation and then call the regular Python allocators
 with the extra memory added to the request.  As our extrs slot has
 resource in the form of Java global references associated with it, we
 must deallocate those resource regardless of the type that has been
-extended.  We perform this task by creating a custom finalize method to
-serve as the destructor.  Thus a Java slot requires
-overriding each of ``tp_alloc``, ``tp_free`` and ``tp_finalize``.  The
-class meta gatekeeper creates each type and verifies that the required
-hooks are all in place.  If the user tries to bypass this it should
+extended.  We perform this task in a custom ``tp_free``, which runs exactly
+once, when nothing can reach the object any more.  It must not be done in
+``tp_finalize``.  The cycle collector finalizes every object of a garbage
+cycle before it frees any of them, so a ``__del__`` could then find a Java
+object whose reference is already gone.  The
+class meta gatekeeper creates each type, sets ``tp_free`` and verifies that
+the allocator is the expected one.  If the user tries to bypass this it should
 produce an error.
 
 In place of Python bit flags to check for the presence of a Java slot
-we instead test the slot table to see if our hooks are in place.
-We can test if the slot is present by looking to see if both `tp_alloc` and
-`tp_finalize` point to our Java slot handlers.  This means we are still
-effectively a slot as we can test and access with O(1).
+we instead ask the type.  Every type with the Java class meta type holds the
+offset of its slot.  This means we are still effectively a slot as we can test
+and access with O(1).
 
 Accessing the slot requires testing if the slot exists for the object,
 then computing the sice of the object using the basesize and itemsize

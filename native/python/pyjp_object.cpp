@@ -304,7 +304,6 @@ static PyGetSetDef objectGetSets[] = {
 };
 
 static PyType_Slot objectSlots[] = {
-	{Py_tp_finalize,    (void*) &PyJPValue_finalize},
 	{Py_tp_new,      (void*) &PyJPObject_new},
 	{Py_tp_free,     (void*) &PyJPValue_free},
 	{Py_tp_getattro, (void*) &PyJPValue_getattro},
