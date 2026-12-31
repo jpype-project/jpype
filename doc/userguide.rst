@@ -2628,7 +2628,8 @@ JPype supports two methods for specifying the classpath:
 
 1. **``classpath`` Argument**: Pass a list of paths directly to the
    ``startJVM()`` function. Wildcards (``*``) are supported for JAR files in a
-   directory.
+   directory. One string with the paths separated by ``os.pathsep`` (``:``, or
+   ``;`` on Windows) works as well.
 
 .. code-block:: python
 

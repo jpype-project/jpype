@@ -19,7 +19,9 @@ import jpype
 import subrun
 import os
 from pathlib import Path
+import tempfile
 import unittest
+from unittest import mock
 import common
 
 # test dir jpype/test
@@ -48,6 +50,63 @@ def _javaMajorVersion(jvmpath):
                 major = int(m.group(1))
                 return int(m.group(2)) if major == 1 else major
     return None
+
+
+class ExpandClassPathCase(unittest.TestCase):
+    """The class path given to startJVM(), without starting a JVM."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = tmp.name
+        for name in ("one/a.jar", "one/b.jar", "one/c.txt", "two/c.jar",
+                     "br[1]/d.jar", "br1/wrong.jar"):
+            path = Path(self.root, name)
+            path.parent.mkdir(exist_ok=True)
+            path.touch()
+
+    def path(self, name):
+        return os.path.join(self.root, *name.split("/"))
+
+    def check(self, entries, expected, sep=os.pathsep):
+        paths = [self.path(e) if e else "" for e in entries]
+        expected = sorted(self.path(e) if e != "." else e for e in expected)
+        with mock.patch.object(jpype._core._classpath, "_SEP", sep):
+            for form in (sep.join(paths), [sep.join(paths)]):
+                self.assertEqual(sorted(jpype._core._expandClassPath(form)), expected)
+
+    def testWildcardInString(self):
+        # ";" is the separator on Windows.
+        for sep in {os.pathsep, ";"}:
+            with self.subTest(sep=sep):
+                self.check(["one/*", "x.jar"], ["one/a.jar", "one/b.jar", "x.jar"], sep)
+                self.check(["x.jar", "one/*"], ["one/a.jar", "one/b.jar", "x.jar"], sep)
+                self.check(["one/*", "two/*"], ["one/a.jar", "one/b.jar", "two/c.jar"], sep)
+
+    def testOrder(self):
+        text = os.pathsep.join([self.path("x.jar"), self.path("two/*"), self.path("y")])
+        self.assertEqual(jpype._core._expandClassPath(text),
+                         [self.path("x.jar"), self.path("two/c.jar"), self.path("y")])
+
+    def testBracketInFolder(self):
+        self.check(["br[1]/*"], ["br[1]/d.jar"])
+        self.check(["br[1]/d*"], ["br[1]/d.jar"])
+        self.check(["br[1]/*", "two/*"], ["br[1]/d.jar", "two/c.jar"])
+
+    def testPattern(self):
+        # A folder that does not exist is a pattern, and so is the file name.
+        self.check(["one/a*"], ["one/a.jar"])
+        self.check(["t*o/*"], ["two/c.jar"])
+        self.check(["none/*"], [])
+
+    def testEmptyEntry(self):
+        # Java reads an empty entry as the current directory.
+        self.check(["two/*", "", "x.jar"], ["two/c.jar", ".", "x.jar"])
+        self.check(["two/*", ""], ["two/c.jar", "."])
+
+    def testNoWildcard(self):
+        for text in ("", "a.jar", os.pathsep.join(["a.jar", "", "b"]), "br[1]/d.jar"):
+            self.assertEqual(jpype._core._expandClassPath(text), [text])
 
 
 @subrun.TestCase(individual=True)
@@ -114,6 +173,16 @@ class StartJVMCase(unittest.TestCase):
     def testClasspathArgGlob(self):
         jpype.startJVM(classpath=os.path.join(cp, '..', 'jar', 'mrjar*'))
         assert jpype.JClass('org.jpype.mrjar.A') is not None
+
+    def testClasspathStringWildcard(self):
+        # Every entry of a class path given as one string is found.
+        jpype.startJVM(classpath=os.pathsep.join([
+            os.path.join(test_jar, "*"),
+            cp,
+            os.path.join(test_jar, "plus+path&has=special#chars", "*")]))
+        assert jpype.JClass('org.jpype.mrjar.A') is not None
+        assert jpype.JClass('jpype.array.TestArray') is not None
+        assert jpype.JClass('org.jpype.sample_package.A') is not None
 
     def testClasspathTwice(self):
         with self.assertRaises(TypeError):

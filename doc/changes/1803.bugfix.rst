@@ -1,0 +1,3 @@
+Fixed :obj:`startJVM() <jpype.startJVM>` losing jar files without an error when the
+class path is one string with several entries and a wildcard, such as
+``"lib/*:app.jar"``, and when a folder before the wildcard has a ``[`` in its name.
