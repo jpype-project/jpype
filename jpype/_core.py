@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import atexit
 import functools
-import importlib
+from importlib import import_module as _import_module
 import os
 from pathlib import Path
 import sys
@@ -91,7 +91,7 @@ def _register_jedi():
     with _jedi_lock:
         for module in _JEDI_ACCESS_MODULES:
             try:
-                access = importlib.import_module(module)
+                access = _import_module(module)
             except ImportError:
                 continue  # no jedi, or another version
             break
