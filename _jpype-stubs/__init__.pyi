@@ -386,6 +386,7 @@ _jclassPre: Callable[[str, tuple[type, ...], dict[str, Any]], tuple[str, tuple[t
 _jclassPost: Callable[..., None]
 _jclassFailed: Callable[[str], Any]
 _jclassDoc: Callable[[_JClass], str]
+_jclassHints: Callable[..., _JClassHints]
 getMethodDoc: Callable[[_JMethod, _JClass, tuple[Any, ...]], str]
 getMethodAnnotations: Callable[[_JMethod, _JClass, tuple[Any, ...]], dict[str, Any]]
 getMethodCode: Callable[[_JMethod], Callable[..., Any]]
