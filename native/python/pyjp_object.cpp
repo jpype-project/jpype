@@ -203,38 +203,63 @@ static PyObject *PyJPComparable_compare(PyObject *self, PyObject *other, int op)
 	} else if (!null1 && cls1 != nullptr && !cls1->isPrimitive())
 		obj1 = PyJPValue_getJValue(frame, other).l;
 
+	if (op == Py_EQ)
+	{
+		if (null0 && null1)
+			Py_RETURN_TRUE;
+		if (null0 || null1)
+			Py_RETURN_FALSE;
+		return PyBool_FromLong(frame.equals(obj0, obj1));
+	}
+	if (op == Py_NE)
+	{
+		if (null0 && null1)
+			Py_RETURN_FALSE;
+		if (null0 || null1)
+			Py_RETURN_TRUE;
+		return PyBool_FromLong(!frame.equals(obj0, obj1));
+	}
+	if (null0 || null1)
+	{
+		PyErr_SetString(PyExc_ValueError, "can't compare null");
+		return nullptr;
+	}
+	jint cmp;
+	try
+	{
+		cmp = frame.compareTo(obj0, obj1);
+	}
+	catch (JPJavaError& ex)
+	{
+		ex.toPython();
+		if (!PyErr_ExceptionMatches(PyExc_Exception))
+			return nullptr;
+		JPPyErrFrame causeFrame;
+		causeFrame.normalize();
+		JPPyObject cause = causeFrame.m_ExceptionValue;
+		if (cause.get() != nullptr && causeFrame.m_ExceptionTrace.get() != nullptr)
+			PyException_SetTraceback(cause.get(), causeFrame.m_ExceptionTrace.get());
+		causeFrame.clear();
+		PyErr_SetString(PyExc_TypeError, "Unable to compare");
+		JPPyErrFrame typeErr;
+		typeErr.normalize();
+		if (typeErr.m_ExceptionValue.get() != nullptr && cause.get() != nullptr)
+			PyException_SetCause(typeErr.m_ExceptionValue.get(), cause.keep());
+		return nullptr;
+	}
 	switch (op)
 	{
-		case Py_EQ:
-			if (null0 && null1)
-				Py_RETURN_TRUE;
-			if (null0 || null1)
-				Py_RETURN_FALSE;
-			return PyBool_FromLong(frame.equals(obj0, obj1));
-		case Py_NE:
-			if (null0 && null1)
-				Py_RETURN_FALSE;
-			if (null0 || null1)
-				Py_RETURN_TRUE;
-			return PyBool_FromLong(!frame.equals(obj0, obj1));
 		case Py_LT:
-			if (null0 || null1)
-				break;
-			return PyBool_FromLong(frame.compareTo(obj0, obj1) < 0);
+			return PyBool_FromLong(cmp < 0);
 		case Py_LE:
-			if (null0 || null1)
-				break;
-			return PyBool_FromLong(frame.compareTo(obj0, obj1) <= 0);
+			return PyBool_FromLong(cmp <= 0);
 		case Py_GT:
-			if (null0 || null1)
-				break;
-			return PyBool_FromLong(frame.compareTo(obj0, obj1) > 0);
+			return PyBool_FromLong(cmp > 0);
 		case Py_GE:
-			if (null0 || null1)
-				break;
-			return PyBool_FromLong(frame.compareTo(obj0, obj1) >= 0);
+			return PyBool_FromLong(cmp >= 0);
+		default:
+			Py_RETURN_NOTIMPLEMENTED;
 	}
-	PyErr_SetString(PyExc_ValueError, "can't compare null");
 	JP_PY_CATCH(nullptr);  // GCOVR_EXCL_LINE
 }
 

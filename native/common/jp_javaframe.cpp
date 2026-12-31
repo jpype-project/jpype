@@ -1311,13 +1311,7 @@ jint JPJavaFrame::compareTo(jobject obj, jobject obj2)
 {
 	jvalue v;
 	v.l = obj2;
-	jint ret = m_Env->CallIntMethodA(obj, getContext()->m_CompareToID, &v);
-	if (m_Env->ExceptionOccurred())
-	{
-		m_Env->ExceptionClear();
-		JP_RAISE(PyExc_TypeError, "Unable to compare")
-	}
-	return ret;
+	return CallIntMethodA(obj, getContext()->m_CompareToID, &v);
 }
 
 jthrowable JPJavaFrame::getCause(jthrowable th)
