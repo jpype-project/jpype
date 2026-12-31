@@ -15,6 +15,8 @@
 #   See NOTICE file for details.
 #
 # *****************************************************************************
+import datetime
+
 import _jpype
 import jpype
 from jpype import java
@@ -424,6 +426,42 @@ class HintsTestCase(common.JPypeTestCase):
         d3 = JObject(d2, cls)
         self.assertEqual(d, d2)
         self.assertEqual(d, d3)
+
+    def testTimestampAware(self):
+        # The moment is kept, whatever the zone of the JVM is.
+        cls = JClass("java.sql.Timestamp")
+        utc = datetime.timezone.utc
+        epoch = datetime.datetime(1970, 1, 1, tzinfo=utc)
+
+        class ClockChange(datetime.tzinfo):
+            """ One hour is repeated, so fold decides the offset. """
+
+            def utcoffset(self, dt):
+                return datetime.timedelta(hours=-5 if dt.fold else -4)
+
+        for zone in (utc, datetime.timezone(datetime.timedelta(hours=5)),
+                     datetime.timezone(datetime.timedelta(hours=-9, minutes=-30)),
+                     ClockChange()):
+            for value in (datetime.datetime(2020, 11, 1, 1, 30, 0, 123456),
+                          datetime.datetime(2020, 11, 1, 1, 30, fold=1),
+                          datetime.datetime(1965, 3, 1, 12, 0, 0, 1),
+                          datetime.datetime(1600, 1, 1)):
+                value = value.replace(tzinfo=zone)
+                with self.subTest(value=value.isoformat(), fold=value.fold):
+                    t = JObject(value, cls)
+                    seconds, micros = divmod((value - epoch) // datetime.timedelta(microseconds=1), 1000000)
+                    self.assertEqual(t.getTime() // 1000, seconds)
+                    self.assertEqual(t.getNanos(), micros * 1000)
+
+    def testTimestampNoOffset(self):
+        # A tzinfo without an offset leaves the datetime naive.
+        class Unknown(datetime.tzinfo):
+            def utcoffset(self, dt):
+                return None
+
+        cls = JClass("java.sql.Timestamp")
+        value = datetime.datetime(2020, 1, 5, 9, 22, 51, 123456)
+        self.assertEqual(JObject(value.replace(tzinfo=Unknown()), cls)._py(), value)
 
     def testTime(self):
         cls = JClass("java.sql.Time")

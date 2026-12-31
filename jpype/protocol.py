@@ -165,6 +165,14 @@ def _toDate(jcls, x):
 
 @_jcustomizer.JConversion("java.sql.Timestamp", instanceof=datetime.datetime)
 def _toTimestamp(jcls, x):
+    if x.utcoffset() is not None:
+        # An aware datetime is a moment.  Timestamp has no zone, so the
+        # moment is kept and the zone is not.  Timestamp.from(Instant) would
+        # do the same, but on Android that is the method of java.util.Date.
+        delta = x - datetime.datetime(1970, 1, 1, tzinfo=datetime.timezone.utc)
+        timestamp = jcls((delta.days * 86400 + delta.seconds) * 1000)
+        timestamp.setNanos(delta.microseconds * 1000)
+        return timestamp
     return jcls(x.year - 1900, x.month - 1, x.day, x.hour, x.minute, x.second, x.microsecond * 1000)
 
 

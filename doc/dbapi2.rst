@@ -409,6 +409,21 @@ converter for that specific class the same way as any other type mapping:
 
    cx.converters[H2TimestampTZ] = to_py
 
+A datetime with a time zone as a parameter
+------------------------------------------
+
+A ``datetime`` with a time zone is passed as a ``java.sql.Timestamp`` of the
+same moment.  ``Timestamp`` has no field for the zone, and most drivers write
+it in the JVM's default zone.  With the JVM in Los Angeles, noon UTC on
+2020-01-01 is stored in a plain ``TIMESTAMP`` column as ``04:00``.  ``DATE`` and
+``TIME`` columns take their part of the same local time, so midnight UTC on
+2020-01-01 is stored in a ``DATE`` column as 2019-12-31.
+
+To store the date and the clock time as they are written, remove the zone
+first: ``value.replace(tzinfo=None)``.  Do this also for a value that only marks
+"no end", such as the last hours of year 9999, because its moment can fall in
+year 10000 in the JVM's zone, which Python cannot read back.
+
 Timestamp precision is driver-dependent
 ------------------------------------------
 
