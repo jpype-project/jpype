@@ -9,8 +9,9 @@ silently truncated (or turned into ``True``) from a ``float``, ``Decimal``,
 ``TypeError`` too, in place of ``OverflowError`` and ``ValueError``.  A
 ``numpy.bool_`` returned for a ``byte``, ``short``, ``int`` or ``long``
 result, including ``Byte``, ``Short``, ``Integer`` and ``Long``, raises on
-every NumPy version.  A NumPy float array returned for ``int[]`` used to be
-truncated and is now refused, as a list of floats already was.  Watch for true division:
+every NumPy version.  A NumPy float array returned for ``int[]``, or for an
+array of another integral type or of ``boolean``, used to be converted item by
+item and is now refused, as a list of floats already was.  Watch for true division:
 ``lambda x: x / 2`` returns ``2.0`` for ``4``.  Use ``x // 2``, or the
 constructor or cast of the declared return type (``JInt(x)`` or ``JInt @ x``
 for ``int``), to narrow deliberately.  Integers, and widening such as ``int``
