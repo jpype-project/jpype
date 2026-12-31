@@ -1,0 +1,1 @@
+Fixed a class statement that JPype rejects (a final Java base, or no ``internal=True``) leaving a half-built type in its base's ``__subclasses__()``, where reading ``class_`` raised "Java slot is null".
