@@ -1,0 +1,1 @@
+The free-threaded CI legs stop a hung test run after 15 minutes, and a killed run no longer leaves the previous run's passing report behind.
