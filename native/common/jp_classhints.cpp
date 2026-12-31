@@ -206,7 +206,10 @@ public:
 	{
 		JP_TRACE_IN("JPPythonConversion::convert");
 		JPClass *cls = ((JPClass*) match.closure);
-		JPPyObject args = JPPyTuple_Pack(cls->getHost(), match.object);
+		// The hints are published before the wrapper, so it may still be
+		// missing here; PyJPClass_create waits for the thread that builds it.
+		JPPyObject host = PyJPClass_create(*match.frame, cls);
+		JPPyObject args = JPPyTuple_Pack(host.get(), match.object);
 		JPPyObject ret = JPPyObject::call(PyObject_Call(method_.get(), args.get(), nullptr));
 		JPClass *retCls = PyJPValue_getJPClass(ret.get());
 		if (retCls != nullptr)

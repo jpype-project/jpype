@@ -430,9 +430,10 @@ JPMatch::Type JPClass::findJavaConversion(JPMatch &match)
 	JP_TRACE_OUT;
 }
 
-// Returns a borrowed pointer, or nullptr while the wrapper is still being
-// built on another thread (the host is published before the post load step
-// assigns the hints) or if building it failed.
+// Returns a borrowed pointer, or nullptr if building the wrapper failed.
+// PyJPClass_hook publishes the hints before the host, so a thread that finds
+// the hints may not see the host yet; code that needs the wrapper goes
+// through PyJPClass_create, which waits for it.
 PyObject* JPClass::getHints()
 {
 	PyObject* out = m_HintsReady.load(std::memory_order_acquire);
