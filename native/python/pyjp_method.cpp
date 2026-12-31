@@ -36,82 +36,32 @@ struct PyJPMethod
 	PyObject* m_WeakRefs;
 } ;
 
-#if PY_VERSION_HEX < 0x030D0000
-// Critical sections only exist in 3.13 and later; before that the GIL
-// protects the lazily filled fields.
-#define Py_BEGIN_CRITICAL_SECTION(op) {
-#define Py_END_CRITICAL_SECTION() }
-#endif
-
-// The lazily filled fields (m_Doc, m_Annotations, m_CodeRep) can be read,
-// filled and replaced from several threads on a free-threaded build, so
-// each access takes the object's lock and never touches the field again
-// after it has dropped it.
-
-// A new reference to the field, or nullptr if it is not set.
-static PyObject *methodGetField(PyJPMethod *self, PyObject **field)
-{
-	PyObject *out;
-	Py_BEGIN_CRITICAL_SECTION(self);
-	out = *field;
-	Py_XINCREF(out);
-	Py_END_CRITICAL_SECTION();
-	return out;
-}
-
-// Replace the field with a new reference to value (which may be null).
-static void methodSetField(PyJPMethod *self, PyObject **field, PyObject *value)
-{
-	PyObject *old;
-	Py_XINCREF(value);
-	Py_BEGIN_CRITICAL_SECTION(self);
-	old = *field;
-	*field = value;
-	Py_END_CRITICAL_SECTION();
-	Py_XDECREF(old);
-}
-
-// Fill the field with value, the new reference the caller made, unless
-// another thread filled it first.  Returns a new reference to the value
-// that is in the field, and consumes the one passed in.
-static PyObject *methodFillField(PyJPMethod *self, PyObject **field, PyObject *value)
-{
-	PyObject *out;
-	bool filled = false;
-	Py_BEGIN_CRITICAL_SECTION(self);
-	if (*field == nullptr)
-	{
-		// The field takes the reference that was passed in.
-		*field = value;
-		filled = true;
-	}
-	out = *field;
-	Py_INCREF(out);
-	Py_END_CRITICAL_SECTION();
-	if (!filled)
-		Py_DECREF(value);
-	return out;
-}
-
 static int PyJPMethod_traverse(PyJPMethod *self, visitproc visit, void *arg)
 {
 #if PY_VERSION_HEX >= 0x03090000
 	Py_VISIT(Py_TYPE(self));
 #endif
 	Py_VISIT(self->m_Instance);
-	Py_VISIT(self->m_Doc);
-	Py_VISIT(self->m_Annotations);
-	Py_VISIT(self->m_CodeRep);
 	Py_VISIT(self->m_Dict);
-	return 0;
+	// tp_traverse must hand the visitor's own result back, not a fixed -1.
+	int r = PyJPSlot_visit((PyObject*) self, &self->m_Doc, visit, arg);
+	if (r != 0)
+		return r;
+	r = PyJPSlot_visit((PyObject*) self, &self->m_Annotations, visit, arg);
+	if (r != 0)
+		return r;
+	return PyJPSlot_visit((PyObject*) self, &self->m_CodeRep, visit, arg);
 }
 
 static int PyJPMethod_clear(PyJPMethod *self)
 {
 	Py_CLEAR(self->m_Instance);
-	Py_CLEAR(self->m_Doc);
-	Py_CLEAR(self->m_Annotations);
-	Py_CLEAR(self->m_CodeRep);
+	PyObject *doc = PyJPSlot_take((PyObject*) self, &self->m_Doc);
+	Py_XDECREF(doc);
+	PyObject *annotations = PyJPSlot_take((PyObject*) self, &self->m_Annotations);
+	Py_XDECREF(annotations);
+	PyObject *code = PyJPSlot_take((PyObject*) self, &self->m_CodeRep);
+	Py_XDECREF(code);
 	Py_CLEAR(self->m_Dict);
 	return 0;
 }
@@ -152,8 +102,9 @@ static PyObject *PyJPMethod_get(PyJPMethod *self, PyObject *obj, PyObject *type)
 		return (PyObject*) self;
 	}
 	PyJPMethod *out = (PyJPMethod*) PyJPMethod_create(self->m_Method, obj).keep();
-	out->m_Doc = methodGetField(self, &self->m_Doc);
-	out->m_Annotations = methodGetField(self, &self->m_Annotations);
+	// "out" is not shared yet, so it can be filled without a lock; the references come from peek.
+	out->m_Doc = PyJPSlot_peek((PyObject*) self, &self->m_Doc);
+	out->m_Annotations = PyJPSlot_peek((PyObject*) self, &self->m_Annotations);
 	return (PyObject*) out;
 	JP_PY_CATCH(nullptr); // GCOVR_EXCL_LINE
 }
@@ -271,9 +222,12 @@ static PyObject *PyJPMethod_getDoc(PyJPMethod *self, void *ctxt)
 	JP_PY_TRY("PyJPMethod_getDoc");
 	JPContext *context = PyJPModule_getContext();
 	JPJavaFrame frame = JPJavaFrame::outer();
-	PyObject *cached = methodGetField(self, &self->m_Doc);
+	PyObject *cached = PyJPSlot_peek((PyObject*) self, &self->m_Doc);
 	if (cached != nullptr)
 		return cached;
+
+	// Concurrent callers may each build it; the first one published wins (see PyJPSlot_publish). Never wait for
+	// another builder: building enters Java and Python and may block on locks that builder's waiters hold.
 
 	// Convert the overloads
 	JP_TRACE("Convert overloads");
@@ -298,18 +252,16 @@ static PyObject *PyJPMethod_getDoc(PyJPMethod *self, void *ctxt)
 		JPPyObject obj(context->_java_lang_Class->convertToPythonObject(frame, v, true));
 		JPPyObject args = JPPyTuple_Pack(self, obj.get(), ov.get());
 		JP_TRACE("Call Python");
-		PyObject *doc = PyObject_Call(_JMethodDoc, args.get(), nullptr);
-		if (doc == nullptr)
-			return nullptr;
-		return methodFillField(self, &self->m_Doc, doc);
+		return PyJPSlot_publish((PyObject*) self, &self->m_Doc, PyObject_Call(_JMethodDoc, args.get(), nullptr));
 	}
 	JP_PY_CATCH(nullptr); // GCOVR_EXCL_LINE
 }
 
+
 int PyJPMethod_setDoc(PyJPMethod *self, PyObject *obj, void *ctxt)
 {
 	JP_PY_TRY("PyJPMethod_setDoc");
-	methodSetField(self, &self->m_Doc, obj);
+	PyJPSlot_replace((PyObject*) self, &self->m_Doc, obj);
 	return 0;
 	JP_PY_CATCH(-1); // GCOVR_EXCL_LINE
 }
@@ -319,9 +271,11 @@ PyObject *PyJPMethod_getAnnotations(PyJPMethod *self, void *ctxt)
 	JP_PY_TRY("PyJPMethod_getAnnotations");
 	JPContext *context = PyJPModule_getContext();
 	JPJavaFrame frame = JPJavaFrame::outer();
-	PyObject *cached = methodGetField(self, &self->m_Annotations);
+	PyObject *cached = PyJPSlot_peek((PyObject*) self, &self->m_Annotations);
 	if (cached != nullptr)
 		return cached;
+
+	// First published wins, as for __doc__.
 
 	// Convert the overloads
 	JP_TRACE("Convert overloads");
@@ -346,37 +300,38 @@ PyObject *PyJPMethod_getAnnotations(PyJPMethod *self, void *ctxt)
 		JPPyObject obj(context->_java_lang_Class->convertToPythonObject(frame, v, true));
 		JPPyObject args = JPPyTuple_Pack(self, obj.get(), ov.get());
 		JP_TRACE("Call Python");
-		PyObject *annotations = PyObject_Call(_JMethodAnnotations, args.get(), nullptr);
-		if (annotations == nullptr)
-			return nullptr;
-		return methodFillField(self, &self->m_Annotations, annotations);
+		return PyJPSlot_publish((PyObject*) self, &self->m_Annotations, PyObject_Call(_JMethodAnnotations, args.get(), nullptr));
 	}
 	JP_PY_CATCH(nullptr); // GCOVR_EXCL_LINE
 }
 
+
 int PyJPMethod_setAnnotations(PyJPMethod *self, PyObject* obj, void *ctx)
 {
-	methodSetField(self, &self->m_Annotations, obj);
+	PyJPSlot_replace((PyObject*) self, &self->m_Annotations, obj);
 	return 0;
 }
+
 
 PyObject *PyJPMethod_getCodeAttr(PyJPMethod *self, void *ctx, const char *attr)
 {
 	JP_PY_TRY("PyJPMethod_getCodeAttr");
 	PyJPModule_getContext();
-	JPPyObject rep = JPPyObject::accept(methodGetField(self, &self->m_CodeRep));
-	if (rep.get() == nullptr)
+	PyObject *code = PyJPSlot_peek((PyObject*) self, &self->m_CodeRep);
+	if (code == nullptr)
 	{
+		// First published wins, as for __doc__.
 		JPPyObject args = JPPyTuple_Pack(self);
 		JP_TRACE("Call Python");
-		PyObject *made = PyObject_Call(_JMethodCode, args.get(), nullptr);
+		code = PyJPSlot_publish((PyObject*) self, &self->m_CodeRep, PyObject_Call(_JMethodCode, args.get(), nullptr));
 		// Failed (e.g. at the recursion limit): its error is raised, and the
 		// next access tries again.
-		if (made == nullptr)
+		if (code == nullptr)
 			return nullptr;
-		rep = JPPyObject::claim(methodFillField(self, &self->m_CodeRep, made));
 	}
-	return PyObject_GetAttrString(rep.get(), attr);
+	PyObject *out = PyObject_GetAttrString(code, attr);
+	Py_DECREF(code);
+	return out;
 	JP_PY_CATCH(nullptr);
 }
 
