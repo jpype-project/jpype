@@ -1,0 +1,4 @@
+:obj:`@JImplements <jpype.JImplements>` no longer requires ``equals``,
+``hashCode`` or ``toString`` when the interface declares them, as
+:jobj:`java.util.Comparator` does.  Every Java object already has these methods.
+If the class defines one of them without ``@JOverride``, Java calls it.

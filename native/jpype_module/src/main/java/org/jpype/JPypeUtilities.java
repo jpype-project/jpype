@@ -83,7 +83,12 @@ public class JPypeUtilities
     return result;
   }
 
-  private static boolean isObjectMethodOverride(Method m)
+  /**
+   * Check if a method redeclares a public method of java.lang.Object, such as
+   * Comparator.equals(Object).  Every object already has an implementation of
+   * these, so an implementer of the interface need not supply one.
+   */
+  public static boolean isObjectMethodOverride(Method m)
   {
     for (Method objectMethod : OBJECT_METHODS)
     {
