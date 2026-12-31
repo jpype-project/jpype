@@ -397,6 +397,17 @@ static PyObject* PyJPModule_isStarted(PyObject* obj)
 	return PyBool_FromLong(JPContext_global->isRunning());
 }
 
+static PyObject* PyJPModule_isStartupDone(PyObject* obj)
+{
+	return PyBool_FromLong(JPContext_global->isStartupDone());
+}
+
+static PyObject* PyJPModule_markStartupDone(PyObject* obj)
+{
+	JPContext_global->markStartupDone();
+	Py_RETURN_NONE;
+}
+
 #ifndef ANDROID
 
 static PyObject* PyJPModule_attachThread(PyObject* obj)
@@ -823,6 +834,8 @@ static PyObject *PyJPModule_bootstrap(PyObject *module)
 static PyMethodDef moduleMethods[] = {
 	// Startup and initialization
 	{"isStarted", (PyCFunction) PyJPModule_isStarted, METH_NOARGS, ""},
+	{"_isStartupDone", (PyCFunction) PyJPModule_isStartupDone, METH_NOARGS, ""},
+	{"_markStartupDone", (PyCFunction) PyJPModule_markStartupDone, METH_NOARGS, ""},
 #ifdef ANDROID
 	{"bootstrap", (PyCFunction) PyJPModule_bootstrap, METH_NOARGS, ""},
 #else

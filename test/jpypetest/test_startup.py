@@ -19,6 +19,9 @@ import jpype
 import subrun
 import os
 from pathlib import Path
+import subprocess
+import sys
+import sysconfig
 import unittest
 import common
 
@@ -376,3 +379,181 @@ class StartJVMCase(unittest.TestCase):
             jpype.startJVM(self.jvmpath, *args, classpath=cp)
             mx = jpype.JClass("java.lang.management.ManagementFactory").getRuntimeMXBean()
             self.assertIn("-Xbogus", [str(a) for a in mx.getInputArguments()])
+
+
+# Shared by the scripts below: run func on a new thread and wait for it.
+_RUN = """
+import threading
+import jpype
+import _jpype
+
+def run(func):
+    thread = threading.Thread(target=func, daemon=True)
+    thread.start()
+    thread.join(60)
+    assert not thread.is_alive(), "thread did not finish"
+"""
+
+# A thread which asks while the second half of the startup, the Python one, is
+# half done, both early in it and at its last step.
+_HALF_STARTED = """
+seen = {}
+
+def ask(key):
+    def func():
+        seen[key] = jpype.isJVMStarted()
+    seen["starter " + key] = jpype.isJVMStarted()
+    run(func)
+
+getClassHints = jpype._jcustomizer.getClassHints
+def hints(name):
+    if name == "boolean":
+        ask("early")
+    return getClassHints(name)
+jpype._jcustomizer.getClassHints = hints
+
+JClass = _jpype.JClass
+def lookup(name, *args):
+    if name == "org.jpype.JPypeContext" and "late" not in seen:
+        ask("late")
+    return JClass(name, *args)
+_jpype.JClass = lookup
+
+def waited():
+    seen["initializer"] = (jpype.isJVMStarted(),
+                           hasattr(_jpype, "JPypeClassLoader"),
+                           jpype.JClass("java.util.ArrayList")().size())
+
+@jpype.onJVMStart
+def initializer():
+    run(waited)
+
+jpype.startJVM()
+assert seen == {"starter early": True, "early": False,
+                "starter late": True, "late": False,
+                "initializer": (True, True, 0)}, seen
+"""
+
+# The failure comes before the JVM is created, so that it can be started again.
+_RETRY = """
+try:
+    jpype.startJVM("/no/such/libjvm.so")
+except OSError:
+    pass
+else:
+    raise AssertionError("started")
+assert not jpype.isJVMStarted()
+""" + _HALF_STARTED
+
+# A thread which uses Java as soon as it is told that the JVM is started.
+_POLLING = """
+result = []
+
+def worker():
+    while not jpype.isJVMStarted():
+        pass
+    result.append(jpype.JClass("java.util.ArrayList")().size())
+
+thread = threading.Thread(target=worker, daemon=True)
+thread.start()
+jpype.startJVM()
+thread.join(60)
+assert result == [0], result
+"""
+
+# A Java thread which calls into Python while the startup waits for it.
+_JAVA_THREAD = """
+seen = []
+getClassHints = jpype._jcustomizer.getClassHints
+def hints(name):
+    if name == "boolean":
+        proxy = jpype.JProxy("java.lang.Runnable",
+                             dict(run=lambda: seen.append("ran")))
+        thread = jpype.JClass("java.lang.Thread")(proxy)
+        thread.setDaemon(True)
+        thread.start()
+        thread.join(10000)
+    return getClassHints(name)
+jpype._jcustomizer.getClassHints = hints
+jpype.startJVM()
+assert seen == ["ran"], seen
+"""
+
+# A customizer which starts a thread that uses Java, and waits for it.  The
+# class is one which is loaded already: the customizer runs while its thread
+# loads a class, so no other thread can load one until it returns.
+_CUSTOMIZER_THREAD = """
+seen = []
+
+def work():
+    obj = jpype.JClass("java.lang.Object")()
+    seen.append(obj.equals(obj))
+
+@jpype.JImplementationFor("java.lang.Double")
+class _Double:
+    def __jclass_init__(cls):
+        if not seen:
+            run(work)
+
+jpype.startJVM()
+assert seen == [True], seen
+"""
+
+# Other threads after a start which failed once the JVM was up.
+_FAILED_START = """
+def hints(name):
+    raise KeyError(name)
+jpype._jcustomizer.getClassHints = hints
+try:
+    jpype.startJVM()
+except KeyError:
+    pass
+seen = [jpype.isJVMStarted()]
+run(lambda: seen.append(jpype.isJVMStarted()))
+assert seen == [True, True], seen
+"""
+
+# Marking the end of a startup does not bring a JVM back.
+_SHUT_DOWN = """
+jpype.startJVM()
+jpype.shutdownJVM()
+_jpype._markStartupDone()
+assert not jpype.isJVMStarted()
+"""
+
+
+class StartupThreadCase(unittest.TestCase):
+    """Other threads are told "started" only once the startup is done."""
+
+    def runChild(self, script):
+        env = dict(os.environ)
+        if sysconfig.get_config_var("Py_GIL_DISABLED"):
+            # Importing _jpype would otherwise turn the GIL back on.
+            env["PYTHON_GIL"] = "0"
+        child = subprocess.run([sys.executable, "-c", _RUN + script], env=env,
+                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                               universal_newlines=True, timeout=300)
+        self.assertEqual(child.returncode, 0, child.stdout)
+
+    def testHalfStarted(self):
+        self.runChild(_HALF_STARTED)
+
+    def testPollingThread(self):
+        # Before the fix this crashed only without the GIL (free-threaded
+        # Python with PYTHON_GIL=0).  testHalfStarted fails with the GIL too.
+        self.runChild(_POLLING)
+
+    def testJavaThread(self):
+        self.runChild(_JAVA_THREAD)
+
+    def testCustomizerThread(self):
+        self.runChild(_CUSTOMIZER_THREAD)
+
+    def testFailedStart(self):
+        self.runChild(_FAILED_START)
+
+    def testRetry(self):
+        self.runChild(_RETRY)
+
+    def testShutDown(self):
+        self.runChild(_SHUT_DOWN)
