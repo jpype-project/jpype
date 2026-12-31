@@ -1,0 +1,1 @@
+Fixed a hang when several threads shut the JVM down at the same time: only the first one destroys it, the others return.

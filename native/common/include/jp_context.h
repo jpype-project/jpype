@@ -15,6 +15,7 @@
  *****************************************************************************/
 #ifndef JP_CONTEXT_H
 #define JP_CONTEXT_H
+#include <atomic>
 #include <jpype.h>
 #include <list>
 
@@ -208,8 +209,11 @@ private:
 private:
 
 	JavaVM *m_JavaVM{};
-	// Set once DestroyJavaVM has run; a later shutdown has nothing to do.
-	bool m_Destroyed = false;
+	// Claimed by the first shutdown that destroys the JVM; a later or
+	// concurrent shutdown has nothing to do.  Taken with an exchange so two
+	// threads (an explicit shutdownJVM() and the atexit hook, say) cannot both
+	// call DestroyJavaVM.
+	std::atomic<bool> m_Destroyed{false};
 
 	// Java half
 	JPObjectRef m_JavaContext;
