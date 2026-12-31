@@ -749,6 +749,58 @@ class ArrayTestCase(common.JPypeTestCase):
         with self.assertRaises(TypeError):
             b = a * 3
 
+    def checkUnnamedComponent(self, obj, wrapper):
+        # Lambda and anonymous classes have no canonical name, and neither
+        # do arrays of them.
+        cls = obj.getClass()
+        Array = JClass("java.lang.reflect.Array")
+        arr = Array.newInstance(cls, 1)
+        self.assertEqual(type(arr).__name__, str(cls.getName()) + "[]")
+        self.assertIsNone(arr[0])
+        arr[0] = obj
+        self.assertEqual(arr[0], obj)
+        self.assertIs(type(arr[0]), wrapper)
+        nested = Array.newInstance(arr.getClass(), 1)
+        self.assertEqual(type(nested).__name__, str(cls.getName()) + "[][]")
+        nested[0] = arr
+        self.assertIs(type(nested[0][0]), wrapper)
+
+    def testArrayOfLambdaClass(self):
+        Function = JClass("java.util.function.Function")
+        obj = Function.identity()
+        self.checkUnnamedComponent(obj, type(obj))
+
+    def testArrayOfAnonymousClass(self):
+        VirtualTest = JClass("jpype.types.VirtualTest")
+        # one that implements an interface and one that extends a class
+        for obj in (VirtualTest.getObjectAnon(), VirtualTest.getCharAnonExtends()):
+            with self.subTest(cls=str(obj.getClass().getName())):
+                self.checkUnnamedComponent(obj, type(obj))
+
+    def testArrayOfLocalClass(self):
+        # A local class has no canonical name either, but unlike the others
+        # it is wrapped as itself.
+        obj = JClass("jpype.types.VirtualTest").getObjectLocal()
+        self.assertEqual(type(obj).__name__, str(obj.getClass().getName()))
+        self.checkUnnamedComponent(obj, type(obj))
+
+    def testArrayOfEnumConstantWithBody(self):
+        obj = JClass("jpype.types.VirtualTest").BodyEnum.BODY
+        self.assertNotEqual(obj.getClass(), obj.getDeclaringClass())
+        self.checkUnnamedComponent(obj, type(obj))
+
+    def testArrayOfLambdaClassWrongItem(self):
+        # Both lambdas are wrapped as Function, but only Java knows that
+        # they are different classes.
+        Function = JClass("java.util.function.Function")
+        obj = Function.identity()
+        other = obj.andThen(obj)
+        self.assertNotEqual(obj.getClass(), other.getClass())
+        arr = JClass("java.lang.reflect.Array").newInstance(obj.getClass(), 1)
+        with self.assertRaises(JClass("java.lang.ArrayStoreException")):
+            arr[0] = other
+        self.assertIsNone(arr[0])
+
     @common.requireNumpy
     def testNumpyBool2dArray(self):
         """Regression test for numpy 2.3"""

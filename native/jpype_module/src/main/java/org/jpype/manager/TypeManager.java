@@ -494,11 +494,29 @@ public class TypeManager
     return parent.anonymous;
   }
 
+  /**
+   * Get the name of an array class in the form "component[]".
+   * <p>
+   * Arrays of lambda, anonymous and local classes have no canonical name.
+   */
+  private static String getArrayName(Class<?> cls)
+  {
+    String name = cls.getCanonicalName();
+    if (name != null)
+      return name;
+    Class<?> componentType = cls.getComponentType();
+    if (componentType.isArray())
+      return getArrayName(componentType) + "[]";
+    return componentType.getName() + "[]";
+  }
+
   ClassDescriptor createArrayClass(Class cls)
   {
     // Array classes are simple, we just need the component type
     Class componentType = cls.getComponentType();
-    long componentTypePtr = this.getClass(componentType).classPtr;
+    // Lambda and anonymous classes are wrapped as their parent, so go through
+    // findClass to get the same wrapper their instances use.
+    long componentTypePtr = this.findClass(componentType);
 
     int modifiers = cls.getModifiers() & 0xffff;
     String name = cls.getName();
@@ -507,7 +525,7 @@ public class TypeManager
 
     long classPtr = typeFactory
             .defineArrayClass(context, cls,
-                    cls.getCanonicalName(),
+                    getArrayName(cls),
                     this.java_lang_Object.classPtr,
                     componentTypePtr,
                     modifiers);
