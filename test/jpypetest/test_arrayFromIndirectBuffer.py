@@ -25,7 +25,7 @@ import jpype
 import common
 
 try:
-    from _testbuffer import ndarray, ND_PIL, ND_WRITABLE
+    from _testbuffer import ndarray, ND_PIL, ND_WRITABLE  # type: ignore[import-not-found]
     has_testbuffer = True
 except ImportError:
     has_testbuffer = False
