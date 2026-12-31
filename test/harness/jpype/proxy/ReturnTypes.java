@@ -43,6 +43,12 @@ public class ReturnTypes
     Byte get();
   }
 
+  public interface BooleanSupplier
+  {
+
+    Boolean get();
+  }
+
   public interface IntArraySupplier
   {
 

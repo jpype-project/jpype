@@ -2412,10 +2412,13 @@ See the previous section on `Java Conversions`_ for details.
 
 A value returned from a Python proxy, including a function passed as a Java
 functional interface, must convert implicitly to the declared Java return type,
-as a method argument does.  To narrow a return value, use the constructor or
-the cast of the *declared* return type: for a method declared to return
-``int`` that is ``JInt(x)`` or ``JInt @ x``.  A returned ``JInt`` is not
-accepted where ``byte``, ``short`` or ``boolean`` is declared.  A
+as a method argument does, whether that type is primitive or boxed.  To narrow
+a return value, use the constructor or the cast of the *declared* return type:
+for a method declared to return ``int`` or ``java.lang.Integer`` that is
+``JInt(x)`` or ``JInt @ x``.  A returned ``JInt`` is not accepted where
+``byte``, ``short`` or ``boolean``, or the boxed form of one, is declared.
+An explicit cast to a boxed type, such as ``java.lang.Integer @ x``, converts
+as the cast to its primitive does and boxes the result.  A
 ``numpy.bool_`` is not an integer either: returning one for a ``byte``,
 ``short``, ``int`` or ``long`` result, primitive or boxed, raises
 ``TypeError``, although NumPy releases before 2.3 let it pass as a method
@@ -5215,9 +5218,11 @@ proxies for performance-critical applications.
 2. **Error Handling**: If an exception occurs within the Python callable, it
 will be wrapped in a `RuntimeException` when passed back to Java.
 
-3. **Type Matching**: Ensure that the Python callable returns a type compatible
-with the expected Java return type. Implicit conversions will be applied where
-possible.
+3. **Type Matching**: The value the Python callable returns must convert
+implicitly to the Java return type, as a method argument does.  A value that
+needs an explicit conversion, such as a ``float`` for ``int`` or
+``java.lang.Integer``, raises ``TypeError``.  To narrow it, use the constructor
+or the cast of the declared return type (see :ref:`jpype_types_type_matching`).
 
 By leveraging this feature, you can simplify integration between Python and
 Java, especially when working with Java's functional programming APIs.

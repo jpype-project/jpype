@@ -1127,8 +1127,8 @@ public:
 		{
 			JPMatch prim(match.frame, match.object);
 			boxed->getPrimitive()->findJavaConversion(prim);
-			// Implicit or better only, as the constructor overload resolution
-			// it replaces would accept: JObject(1.5, Integer) must still fail.
+			// Implicit or better only.  An explicit cast to a boxed type does
+			// not come here; JPConversionBoxExplicit converts it.
 			if (prim.type >= JPMatch::_implicit)
 			{
 				res.l = boxed->box(*match.frame, prim.convert());
