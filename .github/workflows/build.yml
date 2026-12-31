@@ -185,7 +185,10 @@ jobs:
         run: python -c "import sys, jpype; assert not sys._is_gil_enabled(), 'global interpreter lock is enabled'"
       - name: Build java tests
         run: ant -f test
+      # A hang without the global interpreter lock stops after 15 minutes, as
+      # in the free-threaded test leg.
       - name: Test
+        timeout-minutes: ${{ matrix.freethreaded && 15 || 60 }}
         run: python -m pytest -v -s test/jpypetest --junit-xml=test_coverage.xml --cov=jpype --cov-report=xml:coverage_py.xml --classpath="native/build/classes" --jacoco --checkjni
       - name: Report
         run: |
@@ -344,8 +347,12 @@ jobs:
           sudo apt-get update && sudo apt-get install -y gdb
           echo "core.%e.%p" | sudo tee /proc/sys/kernel/core_pattern
       # cd to test first, so avoid to import jpype from the project working dir.
+      # Bugs without the global interpreter lock often show as a hang; the
+      # free-threaded leg's three runs take a few minutes, so it stops after
+      # 15 instead of holding the job for its 60.
       - name: Test JDK ${{ matrix.jdk }} and Python ${{ matrix.python }}${{ matrix.freethreaded && 't' || '' }}
         if: ${{ !matrix.fast }}
+        timeout-minutes: ${{ matrix.freethreaded && 15 || 60 }}
         env:
           # Races are found by chance: the free-threaded leg runs the suite
           # three times, each in another random order.
@@ -355,6 +362,9 @@ jobs:
           cd test
           for run in $(seq 1 "$RUNS"); do
             echo "=== pytest run $run/$RUNS ==="
+            # A run that is killed writes no report; the one left by the run
+            # before would say that all passed.
+            rm -f test.xml
             python -m pytest -v --junit-xml=test.xml jpypetest --checkjni -n2 --dist loadfile || exit $?
           done
       - name: Test JDK ${{ matrix.jdk }} and Python ${{ matrix.python }} (fast)
