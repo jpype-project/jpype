@@ -44,7 +44,16 @@ public:
     int interfaceParameterCount(JPClass* cls);
 
 private:
+	/**
+	 * Wrap a class without the GIL, which must be held on entry.
+	 *
+	 * This can run a class loader, which may wait for another thread.
+	 */
+	JPClass* findUnknownClass(JPJavaFrame& frame, jmethodID method, jvalue* arg);
+
 	JPObjectRef m_JavaTypeManager;
+	jmethodID m_FindKnownClass;
+	jmethodID m_FindKnownClassForObject;
 	jmethodID m_FindClass;
 	jmethodID m_LookupByName;
 	jmethodID m_FindClassForObject;

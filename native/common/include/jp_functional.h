@@ -24,7 +24,8 @@ public:
 			const string& name,
 			JPClass* super,
 			JPClassList& interfaces,
-			jint modifiers);
+			jint modifiers,
+			const string& method);
 	~JPFunctional() override;
 
 	JPMatch::Type findJavaConversion(JPMatch &match) override;

@@ -80,6 +80,30 @@ public interface TypeFactory
           int modifiers);
 
   /**
+   * Create a class type for a functional interface.
+   *
+   * @param context JPContext object
+   * @param cls
+   * @param superClass
+   * @param interfaces
+   * @param modifiers
+   * @param name
+   * @param method is the name of the method to implement.
+   * @return the pointer to the JPClass.
+   */
+  default long defineFunctionalClass(
+          long context,
+          Class cls,
+          String name,
+          long superClass,
+          long[] interfaces,
+          int modifiers,
+          String method)
+  {
+    return defineObjectClass(context, cls, name, superClass, interfaces, modifiers);
+  }
+
+  /**
    * Define a primitive types.
    *
    * @param context JPContext object

@@ -29,9 +29,10 @@ public class ClassDescriptor
 
   public Class<?> cls;
   /**
-   * JPClass pointer for this class.
+   * JPClass pointer for this class. Cleared at shutdown, while threads may read
+   * it.
    */
-  public long classPtr;
+  public volatile long classPtr;
   /**
    * JPMethodDispatch for the constructor.
    */
@@ -45,7 +46,12 @@ public class ClassDescriptor
   public long[] methods;
   public int methodCounter = 0;
   public long[] fields;
-  public long anonymous;
+  public volatile long anonymous;
+  /**
+   * Set once the members have been given to the JPClass.
+   */
+  public volatile boolean isPopulated = false;
+  boolean isAnonymousClass = false;
   public int functional_interface_parameter_count;
 
   ClassDescriptor(Class cls, long classPtr, Method method)

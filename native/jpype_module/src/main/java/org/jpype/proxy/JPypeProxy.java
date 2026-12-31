@@ -104,17 +104,12 @@ public class JPypeProxy implements InvocationHandler
     // We can save a lot of effort on the C++ side by doing all the
     // type lookup work here.
     TypeManager typeManager = context.getTypeManager();
-    long returnType;
-    long[] parameterTypes;
-    synchronized (typeManager)
+    long returnType = typeManager.findClass(method.getReturnType());
+    Class<?>[] types = method.getParameterTypes();
+    long[] parameterTypes = new long[types.length];
+    for (int i = 0; i < types.length; ++i)
     {
-      returnType = typeManager.findClass(method.getReturnType());
-      Class<?>[] types = method.getParameterTypes();
-      parameterTypes = new long[types.length];
-      for (int i = 0; i < types.length; ++i)
-      {
-        parameterTypes[i] = typeManager.findClass(types[i]);
-      }
+      parameterTypes[i] = typeManager.findClass(types[i]);
     }
 
     // Check first to see if Python has implementated it

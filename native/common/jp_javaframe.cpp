@@ -1290,16 +1290,6 @@ jobject JPJavaFrame::callMethod(jobject method, jobject obj, jobject args)
 	JP_TRACE_OUT;
 }
 
-string JPJavaFrame::getFunctional(jclass c)
-{
-	JPContext* context = getContext();
-	jvalue v;
-	v.l = (jobject) c;
-	return toStringUTF8((jstring) CallStaticObjectMethodA(
-			context->m_ContextClass.get(),
-			context->m_Context_GetFunctionalID, &v));
-}
-
 JPClass *JPJavaFrame::findClass(jclass obj)
 {
 	return getContext()->getTypeManager()->findClass(obj);
@@ -1392,11 +1382,19 @@ jarray JPJavaFrame::getPackageContents(jobject pkg)
 void JPJavaFrame::newWrapper(JPClass* cls)
 {
 	JPContext* context = getContext();
-	JPPyCallRelease call;
 	jvalue jv;
 	jv.j = (jlong) cls;
-	CallVoidMethodA(context->getJavaContext(),
-			context->m_Context_NewWrapperID, &jv);
+	try
+	{
+		JPPyCallRelease call;
+		CallVoidMethodA(context->getJavaContext(),
+				context->m_Context_NewWrapperID, &jv);
+	} catch (JPJavaError&)
+	{
+		// During the shutdown the error arrives as a plain Java exception.
+		assertJVMRunning(context, JP_STACKINFO());
+		throw;
+	}
 }
 
 void JPJavaFrame::registerRef(jobject obj, PyObject* hostRef)

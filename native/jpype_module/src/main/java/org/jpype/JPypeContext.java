@@ -19,7 +19,6 @@ import java.io.File;
 import java.io.IOException;
 import java.lang.reflect.Array;
 import java.lang.reflect.InvocationTargetException;
-import java.lang.reflect.Method;
 import java.nio.Buffer;
 import java.nio.ByteOrder;
 import java.nio.file.Paths;
@@ -525,18 +524,6 @@ public class JPypeContext
     if (!JPypePackageManager.isPackage(s))
       return null;
     return new JPypePackage(s);
-  }
-
-  /**
-   * Utility to probe functional interfaces.
-   *
-   * @param cls
-   * @return
-   */
-  public static String getFunctional(Class cls)
-  {
-    Method m = JPypeUtilities.getFunctionalInterfaceMethod(cls);
-    return m != null ? m.getName() : null;
   }
 
   /**

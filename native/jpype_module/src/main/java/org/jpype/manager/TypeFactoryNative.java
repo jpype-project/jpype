@@ -51,6 +51,16 @@ public class TypeFactoryNative implements TypeFactory
           int modifiers);
 
   @Override
+  public native long defineFunctionalClass(
+          long context,
+          Class cls,
+          String name,
+          long superClass,
+          long[] interfaces,
+          int modifiers,
+          String method);
+
+  @Override
   public native long definePrimitive(
           long context,
           String name,

@@ -198,6 +198,29 @@ void convertPythonToJava(const char* mesg)
 	JP_TRACE_OUT; // GCOVR_EXCL_LINE
 }
 
+/** As convertPythonToJava(), but also usable while the JVM shuts down.
+ *
+ * Once the shutdown has begun the exception can not be made as usual, but
+ * until it ends Java still serves this thread and expects one.
+ */
+static void throwPythonToJava(const char* mesg)
+{
+	try
+	{
+		convertPythonToJava(mesg);
+	} catch (JPBaseError&)
+	{
+		// GCOVR_EXCL_START
+		JPContext* context = JPContext_global;
+		if (context->isRunning())
+			throw;
+		PyErr_Clear();
+		JPJavaFrame frame = JPJavaFrame::external(context->getEnv());
+		frame.ThrowNew(context->m_RuntimeException.get(), mesg);
+		// GCOVR_EXCL_STOP
+	}
+}
+
 /**
  * Print a user-facing crash banner for the deliberate fail-fast crashes
  * below (each JPBaseError subclass's toPython()/toJava() catch(...) blocks).
@@ -376,7 +399,7 @@ void JPPythonError::toJava()
 		// convertPythonToJava() expects to find the exception live on the
 		// thread state - restore what was fetched off it at throw time.
 		JPPyErr::restore(m_PyExcValue);
-		convertPythonToJava(what());
+		throwPythonToJava(what());
 	} catch (...) // GCOVR_EXCL_LINE
 	{
 		// GCOVR_EXCL_START
@@ -454,7 +477,7 @@ void JPInternalError::toJava()
 		{
 			JPPyCallAcquire callback;
 			PyErr_SetString((PyObject*) getPyExcType(), mesg);
-			convertPythonToJava(mesg);
+			throwPythonToJava(mesg);
 			return;
 		}
 		// GCOVR_EXCL_START
