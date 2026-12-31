@@ -1,0 +1,9 @@
+Fixed a deadlock when a Java thread holds a lock and calls Python while a
+Python thread waits for that lock in a Java method that Python runs
+implicitly.  ``str()``, ``hash()``, ``==``, ``<`` and dictionary lookups on
+Java objects, the creation and text of a Java exception, and the static
+initializer of a class that is looked up by name or through a package now
+release the GIL while the Java method runs, as calling a Java method does, so
+another Python thread can run at that point.  Known gaps: Java code that runs
+while JPype examines a class for the first time, creates the Java object of a
+proxy, or lists or looks up a package still runs with the GIL held.

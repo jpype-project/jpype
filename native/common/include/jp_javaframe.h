@@ -159,6 +159,9 @@ public:
 		return m_Env;
 	}
 
+	// toString, describeMessage, equals, hashCode, getCause and compareTo run a
+	// Java method, which can wait for another thread that needs the GIL.  The
+	// caller must hold the GIL; it is given up during the method.
 	string toString(jobject o);
 
 	/** Describe a throwable for an error message without throwing.  Its

@@ -46,7 +46,7 @@ public:
 private:
 	JPObjectRef m_JavaTypeManager;
 	jmethodID m_FindClass;
-	jmethodID m_FindClassByName;
+	jmethodID m_LookupByName;
 	jmethodID m_FindClassForObject;
 	jmethodID m_PopulateMethod;
 	jmethodID m_PopulateMembers;
