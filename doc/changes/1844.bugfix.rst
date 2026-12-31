@@ -1,0 +1,9 @@
+Python :obj:`bytes` which are not valid UTF-8 now raise
+:obj:`UnicodeDecodeError` when converted to a Java ``String``.  Before, the
+string was silently cut short at the first bad byte, and encoded surrogates and
+overlong forms arrived as other characters.  Where the bytes are text in another
+encoding, pass ``data.decode(<encoding>)``; where they are binary data for a
+method that takes ``byte[]``, pass ``JArray(JByte)(data)``.  Comparing a
+Java string with such bytes by ``==`` or ``!=`` does not raise: they are equal
+to no Java string.  Comparing a Java array, collection or map with a Python list
+or dict that holds them can raise, as for other values which do not convert.

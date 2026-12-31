@@ -87,7 +87,7 @@ JPValue JPStringType::newInstance(JPJavaFrame& frame, JPPyObjectVector& args)
 	{
 		// JNI has a short cut for constructing java.lang.String
 		JP_TRACE("Direct");
-		string str = JPPyString::asStringUTF8(args[0]);
+		string str = JPPyString::asTextUTF8(args[0]);
 		return JPValue(this, frame.fromStringUTF8(str));
 	}
 	return JPClass::newInstance(frame, args);

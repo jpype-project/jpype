@@ -335,6 +335,15 @@ string JPPyString::asStringUTF8(PyObject* pyobj)
 	// GCOVR_EXCL_STOP
 }
 
+string JPPyString::asTextUTF8(PyObject* pyobj)
+{
+	// The transcoding to Java's encoding stops at the first byte it cannot
+	// read, so bytes have to be checked here rather than cut short.
+	if (PyBytes_Check(pyobj))
+		JPPyObject::call(PyUnicode_FromEncodedObject(pyobj, "UTF-8", "strict"));
+	return asStringUTF8(pyobj);
+}
+
 /****************************************************************************
  * Container types
  ***************************************************************************/

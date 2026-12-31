@@ -466,8 +466,8 @@ public:
 				JP_PY_CHECK();
 		}
 
-		// Convert to a string
-		string str = JPPyString::asStringUTF8(match.object);
+		// Bytes are decoded as UTF-8, strictly
+		string str = JPPyString::asTextUTF8(match.object);
 
 		// Convert to new java string
 		jstring jstr = frame->fromStringUTF8(str);
@@ -834,7 +834,7 @@ public:
 	jvalue convert(JPMatch &match) override
 	{
 		jvalue res;
-		string str = JPPyString::asStringUTF8(match.object);
+		string str = JPPyString::asTextUTF8(match.object);
 		res.l = match.frame->fromStringUTF8(str);
 		return res;
 	}

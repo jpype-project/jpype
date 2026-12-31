@@ -1945,6 +1945,7 @@ Input            Result
 ================ =======================
 None             java.lang.Object(null)
 Python str       java.lang.String
+Python bytes     java.lang.String
 Python bool      java.lang.Boolean
 Python int       java.lang.Number
 Python float     java.lang.Number
@@ -1971,6 +1972,13 @@ this is just one of those exceptions you have to trip over.  Therefore, certain
 operations such as using a string as a threading control with ``notify`` or ``wait``
 may lead to unexpected results.  If you are thinking about using a Java string
 in synchronized statement then remember it is not a real object.
+
+Python ``bytes`` given where Java takes a ``String`` or an ``Object`` are
+decoded as UTF-8.  Bytes which are not valid UTF-8 raise
+``UnicodeDecodeError``; for another encoding pass
+``data.decode(<encoding>)``, and for a ``byte[]`` pass
+``JArray(JByte)(data)``.  Comparing a Java string with such bytes by
+``==`` or ``!=`` does not raise: they are equal to no Java string.
 
 Java strings have a number of additional functions beyond a normal
 object.

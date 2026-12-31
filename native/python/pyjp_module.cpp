@@ -527,7 +527,7 @@ PyObject *PyJPModule_getClass(PyObject* module, PyObject *obj)
 	if (JPPyString::check(obj))
 	{
 		// String From Python
-		cls = frame.findClassByName(JPPyString::asStringUTF8(obj));
+		cls = frame.findClassByName(JPPyString::asTextUTF8(obj));
 		if (cls == nullptr)
 		{
 			PyErr_SetString(PyExc_ValueError, "Unable to find Java class");
@@ -569,7 +569,7 @@ PyObject *PyJPModule_hasClass(PyObject* module, PyObject *obj)
 	if (JPPyString::check(obj))
 	{
 		// String From Python
-		cls = frame.findClassByName(JPPyString::asStringUTF8(obj));
+		cls = frame.findClassByName(JPPyString::asTextUTF8(obj));
 		if (cls == nullptr)
 		{
 			PyErr_SetString(PyExc_ValueError, "Unable to find Java class");
