@@ -275,7 +275,7 @@ Py_ssize_t JPCharType::getItemSize()
 }
 
 void JPCharType::copyElements(JPJavaFrame &frame, jarray a, jsize start, jsize len,
-		void* memory, int offset)
+		void* memory, Py_ssize_t offset)
 {
 	auto* b = (jchar*) ((char*) memory + offset);
 	frame.GetCharArrayRegion((jcharArray) a, start, len, b);

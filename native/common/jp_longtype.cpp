@@ -307,7 +307,7 @@ Py_ssize_t JPLongType::getItemSize()
 }
 
 void JPLongType::copyElements(JPJavaFrame &frame, jarray a, jsize start, jsize len,
-		void* memory, int offset)
+		void* memory, Py_ssize_t offset)
 {
 	auto* b = (jlong*) ((char*) memory + offset);
 	frame.GetLongArrayRegion((jlongArray) a, start, len, b);

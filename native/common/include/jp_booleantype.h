@@ -83,7 +83,7 @@ public:
 	Py_ssize_t getItemSize() override;
 	void copyElements(JPJavaFrame &frame,
 			jarray a, jsize start, jsize len,
-			void* memory, int offset) override;
+			void* memory, Py_ssize_t offset) override;
 
 	PyObject *newMultiArray(JPJavaFrame &frame,
 			JPPyBuffer &buffer, int subs, int base, jobject dims) override;

@@ -308,7 +308,7 @@ Py_ssize_t JPIntType::getItemSize()
 }
 
 void JPIntType::copyElements(JPJavaFrame &frame, jarray a, jsize start, jsize len,
-		void* memory, int offset)
+		void* memory, Py_ssize_t offset)
 {
 	jint* b = (jint*) ((char*) memory + offset);
 	frame.GetIntArrayRegion((jintArray) a, start, len, b);

@@ -281,7 +281,7 @@ Py_ssize_t JPByteType::getItemSize()
 }
 
 void JPByteType::copyElements(JPJavaFrame &frame, jarray a, jsize start, jsize len,
-		void* memory, int offset)
+		void* memory, Py_ssize_t offset)
 {
 	auto* b = (jbyte*) ((char*) memory + offset);
 	frame.GetByteArrayRegion((jbyteArray) a, start, len, b);

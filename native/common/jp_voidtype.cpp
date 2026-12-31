@@ -133,7 +133,7 @@ Py_ssize_t JPVoidType::getItemSize()
 
 void JPVoidType::copyElements(JPJavaFrame &frame,
 		jarray a, jsize start, jsize len,
-		void* memory, int offset)
+		void* memory, Py_ssize_t offset)
 {
 }
 

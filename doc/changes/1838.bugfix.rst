@@ -1,0 +1,4 @@
+Fixed ``memoryview`` and ``numpy.asarray`` of a rectangular Java array of more
+than 2 GiB crashing the process: the position reached in the copy was held in 32
+bits.  On 32-bit builds an array too large to be addressed now raises
+``BufferError``.
