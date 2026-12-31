@@ -84,9 +84,7 @@ class JPackageLargeClassTestCase(common.JPypeTestCase):
         import pathlib
         import shutil
         import tempfile
-        compiler = jpype.JClass("javax.tools.ToolProvider").getSystemJavaCompiler()
-        if compiler is None:
-            self.skipTest("no system Java compiler")
+        compiler = common.systemJavaCompiler(self)
         d = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, d, True)
         pkg = pathlib.Path(d) / "src" / "bigpkg"
@@ -119,9 +117,7 @@ class JPackageKeywordNameTestCase(common.JPypeTestCase):
         import pathlib
         import shutil
         import tempfile
-        compiler = jpype.JClass("javax.tools.ToolProvider").getSystemJavaCompiler()
-        if compiler is None:
-            self.skipTest("no system Java compiler")
+        compiler = common.systemJavaCompiler(self)
         d = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, d, True)
         pkg = pathlib.Path(d) / "src" / "kwpkg"
