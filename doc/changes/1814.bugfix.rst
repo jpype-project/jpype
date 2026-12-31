@@ -1,0 +1,3 @@
+On Android, a string holding a NUL character is no longer cut short when
+it is passed to Java, and one that comes from Java no longer raises
+:obj:`UnicodeDecodeError`.
