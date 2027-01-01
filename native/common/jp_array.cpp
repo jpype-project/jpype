@@ -138,6 +138,19 @@ jarray JPArray::clone(JPJavaFrame& frame, PyObject* obj)
 	return out;
 }
 
+bool JPArray::sameView(JPJavaFrame& frame, JPArray* other)
+{
+	if (m_Length != other->m_Length || m_Start != other->m_Start)
+		return false;
+	if (m_Length > 1 && m_Step != other->m_Step)
+		return false;
+	jarray obj0 = m_Object.get();
+	jarray obj1 = other->m_Object.get();
+	if (obj0 == nullptr || obj1 == nullptr)
+		return obj0 == obj1;
+	return frame.equals(obj0, obj1);
+}
+
 JPArrayView::JPArrayView(JPArray* array)
 {
 	JPJavaFrame frame = JPJavaFrame::outer();

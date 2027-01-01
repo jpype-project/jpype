@@ -76,6 +76,8 @@ public:
 		return m_Slice;
 	}
 
+	bool       sameView(JPJavaFrame& frame, JPArray* other);
+
 	jarray     getJava()
 	{
 		return m_Object.get();

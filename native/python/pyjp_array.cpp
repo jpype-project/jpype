@@ -192,6 +192,30 @@ static PyObject *PyJPArray_repr(PyJPArray *self)
 	JP_PY_CATCH(nullptr);
 }
 
+static PyObject *PyJPArray_compare(PyObject *self, PyObject *other, int op)
+{
+	JP_PY_TRY("PyJPArray_compare");
+	if (op == Py_EQ || op == Py_NE)
+	{
+		JPArray *arr0 = PyObject_TypeCheck(self, PyJPArray_Type) ? ((PyJPArray*) self)->m_Array : nullptr;
+		JPArray *arr1 = PyObject_TypeCheck(other, PyJPArray_Type) ? ((PyJPArray*) other)->m_Array : nullptr;
+		bool slice0 = (arr0 != nullptr && arr0->isSlice());
+		bool slice1 = (arr1 != nullptr && arr1->isSlice());
+		if (slice0 || slice1)
+		{
+			bool eq = false;
+			if (arr0 != nullptr && arr1 != nullptr)
+			{
+				JPJavaFrame frame = JPJavaFrame::outer();
+				eq = arr0->sameView(frame, arr1);
+			}
+			return PyBool_FromLong(op == Py_EQ ? eq : !eq);
+		}
+	}
+	return PyJPObject_Type->tp_richcompare(self, other, op);
+	JP_PY_CATCH(nullptr);
+}
+
 static Py_ssize_t PyJPArray_len(PyJPArray *self)
 {
 	JP_PY_TRY("PyJPArray_len");
@@ -519,6 +543,7 @@ static PyType_Slot arraySlots[] = {
 	{ Py_tp_init,	 (void*) PyJPArray_init},
 	{ Py_tp_dealloc,  (void*) PyJPArray_dealloc},
 	{ Py_tp_repr,	 (void*) PyJPArray_repr},
+	{ Py_tp_richcompare, (void*) PyJPArray_compare},
 	{ Py_tp_methods,  (void*) &arrayMethods},
 	{ Py_mp_subscript, (void*) &PyJPArray_getItem},
 	{ Py_sq_length,   (void*) &PyJPArray_len},

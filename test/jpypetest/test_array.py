@@ -759,6 +759,35 @@ class ArrayTestCase(common.JPypeTestCase):
 
 class ArrayBoundsTestCase(common.JPypeTestCase):
 
+    def testSliceEquality(self):
+        cases = [
+            (JInt, [1, 2, 3, 4]),
+            (JDouble, [1.0, 2.0, 3.0, 4.0]),
+            (JByte, [1, 2, 3, 4]),
+            (JChar, "abcd"),
+            (JObject, ["a", "b", "c", "d"]),
+        ]
+        for jtype, values in cases:
+            with self.subTest(jtype=jtype):
+                a = JArray(jtype)(values)
+                b = JArray(jtype)(values)
+                c = a[0:2]
+                self.assertTrue(a == a)
+                self.assertFalse(a != a)
+                self.assertTrue(c == c)
+                self.assertFalse(c != c)
+                self.assertTrue(c == a[0:2])
+                self.assertFalse(c == a)
+                self.assertFalse(a == c)
+                self.assertTrue(c != a)
+                self.assertTrue(a != c)
+                self.assertFalse(a[0:1] == a[2:3])
+                self.assertTrue(a[0:1] != a[2:3])
+                self.assertTrue(a[0:len(a)] == a)
+                self.assertFalse(a[0:2] == b[0:2])
+                self.assertFalse(c == None)
+                self.assertFalse(c == list(c))
+
     def testSliceOf2dBuffer(self):
         # The buffer of a slice of a 2-D array was read one slice-start too
         # far along, giving shifted values and reading past the copy.
