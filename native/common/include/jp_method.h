@@ -84,7 +84,7 @@ public:
 	 * another method with as many. */
 	bool isMoreSpecificInvocation(JPJavaFrame &frame, JPMethod* other);
 
-	/** Check if a match rounds a Python int to a float or double.
+	/** Check if a match rounds an int from Python to a float or double.
 	 *
 	 * @param record is the working copy, which records that this depends on
 	 * the value.
@@ -175,6 +175,10 @@ private:
 	string                   m_Name;
 	JPObjectRef              m_Method;
 	jmethodID                m_MethodID{};
+	/** Get the type that an argument of a match converts to, or the primitive
+	 * type if that is a boxed one. */
+	JPClass* getUnboxedType(JPMethodMatch& match, size_t i) const;
+
 	JPClass*                 m_ReturnType{};
 	JPClassList              m_ParameterTypes;
 	std::atomic<bool>        m_ParametersReady{false};

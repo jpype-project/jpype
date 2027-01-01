@@ -158,6 +158,27 @@ public class ObjectOverloads
   {
   }
 
+  public interface OfFloat
+  {
+    default String equals(Float a)
+    {
+      return "OfFloat.equals(Float) " + a.longValue();
+    }
+  }
+
+  public static class OfFloatImpl implements OfFloat
+  {
+  }
+
+  // A class that overloads equals itself.
+  public static class OwnDouble
+  {
+    public String equals(Double a)
+    {
+      return "OwnDouble.equals(Double) " + a.longValue();
+    }
+  }
+
   public static class OfNumberImpl implements OfNumber
   {
   }

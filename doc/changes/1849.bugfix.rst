@@ -10,8 +10,8 @@ JPype converts to the parameter, such as ``True`` for ``equals(Number)`` or a
 ``Object.equals(Object)``. So can a Java primitive that Java boxes to another
 type, such as ``JByte(1)`` for ``equals(Integer)``. Such a conversion can lose the
 value or fail: ``equals(2)`` with ``equals(Boolean)`` passes ``true``, and
-``equals(2**31)`` with ``equals(Integer)`` raises ``OverflowError``. An ``int``
-that a ``Double`` would round is ambiguous instead. A Java
+``equals(2**31)`` with ``equals(Integer)`` raises ``OverflowError``. An ``int`` or
+numpy integer that a ``Double`` would round is ambiguous instead. A Java
 ``Boolean`` or ``Character`` no longer matches a parameter of type ``Number``,
 which always ended in a ``TypeError``. A method such as ``equals(T)``, with a
 type variable of the interface as the parameter, is still not called instead of
