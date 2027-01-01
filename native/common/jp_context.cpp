@@ -299,12 +299,22 @@ void JPContext::startJVM(const string& vmPath, const StringVector& args,
 	jvmSignalsSaved = true;
 #endif
 
-	jint jni_version = env->GetVersion();
-	if (jni_version < 0x00090000)
+	try
 	{
-		JP_RAISE(PyExc_RuntimeError, "Java version too old. Java 9 or later is required");
+		jint jni_version = env->GetVersion();
+		if (jni_version < 0x00090000)
+		{
+			JP_RAISE(PyExc_RuntimeError, "Java version too old. Java 9 or later is required");
+		}
+		initializeResources(env, interrupt);
+	} catch (...)
+	{
+		// This thread is attached as a user thread, as it created the JVM.
+		// DestroyJavaVM waits for it, even if it has ended without a detach.
+		// Reporting the error attaches it again, as a daemon.
+		detachCurrentThread();
+		throw;
 	}
-	initializeResources(env, interrupt);
 	JP_TRACE_OUT;
 }
 
