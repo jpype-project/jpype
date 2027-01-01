@@ -28,9 +28,9 @@ JPMethodDispatch::JPMethodDispatch(JPClass* clazz,
 	m_Class = clazz;
 	m_Overloads = overloads;
 	m_Modifiers = modifiers;
-	m_CachedHash.reset(new std::atomic<long>[m_Overloads.size()]);
+	m_CachedHash.reset(new std::atomic<uint64_t>[m_Overloads.size()]);
 	for (size_t i = 0; i < m_Overloads.size(); ++i)
-		m_CachedHash[i].store(-1, std::memory_order_relaxed);
+		m_CachedHash[i].store(JPMethodMatch::NO_HASH, std::memory_order_relaxed);
 }
 
 JPMethodDispatch::~JPMethodDispatch()
@@ -51,13 +51,13 @@ bool JPMethodDispatch::findOverload(JPJavaFrame& frame, JPMethodMatch &bestMatch
 
 	// Check cache to see if we already resolved this overload.
 	//   First we need to see if the hash matches for the last set of arguments.
-	//   Then make sure we don't hit the rare case that the hash was -1 by chance.
+	//   Then make sure the call has a hash, as some arguments can't be cached.
 	//   Then make sure it isn't variadic list match, as the hash of an opaque list
 	//   element can't be resolved without going through the resolution process.
 	// The index is published with release after its hash is stored, so the
 	// hash read here is at least as new as the index.
 	int last = m_LastIndex.load(std::memory_order_acquire);
-	JPMethod* cachedMethod = last >= 0 && bestMatch.m_Hash != -1 ? m_Overloads[last] : nullptr;
+	JPMethod* cachedMethod = last >= 0 && bestMatch.m_Hash != JPMethodMatch::NO_HASH ? m_Overloads[last] : nullptr;
 	if (cachedMethod != nullptr && !cachedMethod->isVarArgs())
 	{
 		if (m_CachedHash[last].load(std::memory_order_relaxed) == bestMatch.m_Hash)
@@ -219,7 +219,7 @@ bool JPMethodDispatch::findOverload(JPJavaFrame& frame, JPMethodMatch &bestMatch
 
 	// Cache only a result decided by the argument types: every conversion
 	// tried was recorded in match, the working copy used for each overload.
-	if (bestMatch.m_Type >= JPMatch::_implicit && match.isCacheable() && bestMatch.m_Hash != -1)
+	if (bestMatch.m_Type >= JPMatch::_implicit && match.isCacheable() && bestMatch.m_Hash != JPMethodMatch::NO_HASH)
 	{
 		for (size_t i = 0; i < m_Overloads.size(); ++i)
 		{

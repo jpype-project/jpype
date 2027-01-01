@@ -65,19 +65,30 @@ jvalue JPMatch::convert()
 	return conversion->convert(*this);
 }
 
-// The functional conversion checks the number of arguments a function
-// accepts, which depends on its code and on its defaults.
-static long functionDefaults(PyObject* func)
+// Add one word to the key of a call.  For a given key each value gives a
+// different result, and for a given value each key does, so two keys that
+// differ in one word are never equal.
+static inline uint64_t addToKey(uint64_t key, uint64_t value)
 {
+	key = (key ^ value) * 0x9E3779B97F4A7C15ULL;
+	return key ^ (key >> 32);
+}
+
+// What the functional conversion (jp_functional.cpp) reads of a function:
+// the arguments its code takes and the number of defaults.  They are added by
+// value.  The address of the function or of its code would not do, as both can
+// be freed and the address given to another one, and a function can be given
+// other code or defaults.
+static uint64_t addFunctionToKey(uint64_t key, PyObject* func)
+{
+	// A method can be bound to any callable, whose arguments are not counted.
 	if (!PyFunction_Check(func))
-		return 0;
-	JPPyObject defaults = JPPyObject::accept(PyObject_GetAttrString(func, "__defaults__"));
-	if (defaults.isNull())
-	{
-		PyErr_Clear();
-		return 0;
-	}
-	return PyTuple_Check(defaults.get()) ? 1 + (long) PyTuple_GET_SIZE(defaults.get()) : 0;
+		return addToKey(key, 1);
+	auto* code = (PyCodeObject*) PyFunction_GET_CODE(func);
+	PyObject* defaults = PyFunction_GET_DEFAULTS(func);
+	key = addToKey(key, ((uint64_t) code->co_argcount << 2)
+			| ((code->co_flags & CO_VARARGS) != 0 ? 2 : 0));
+	return addToKey(key, defaults == nullptr ? 0 : (uint64_t) PyTuple_GET_SIZE(defaults));
 }
 
 std::atomic<long> JPClassHints::s_Generation{0};
@@ -117,7 +128,7 @@ static unsigned int typeVersionTag(PyTypeObject *type)
 // abc.register changes what an argument is an instance of without changing
 // the argument's type, so a conversion declared for an abstract base class
 // may start to apply to a type with the same version tag.  The ABC cache
-// token changes on every register and is part of the hash of any call with a
+// token changes on every register and is part of the key of any call with a
 // Python argument.
 static PyObject *abcCacheTokenFunction()
 {
@@ -134,13 +145,17 @@ static PyObject *abcCacheTokenFunction()
 	return func;
 }
 
-static long abcCacheToken()
+static uint64_t abcCacheToken()
 {
 	PyObject *func = abcCacheTokenFunction();
 	if (func == nullptr)
 		return 0;
+#if PY_VERSION_HEX >= 0x03090000
+	PyObject *r = PyObject_CallNoArgs(func);
+#else
 	PyObject *r = PyObject_CallObject(func, nullptr);
-	long v = (r != nullptr && PyLong_Check(r)) ? PyLong_AsLong(r) : 0;
+#endif
+	uint64_t v = (r != nullptr && PyLong_Check(r)) ? PyLong_AsUnsignedLongLongMask(r) : 0;
 	Py_XDECREF(r);
 	PyErr_Clear();
 	return v;
@@ -150,10 +165,16 @@ JPMethodMatch::JPMethodMatch(JPJavaFrame &frame, JPPyObjectVector& args, bool ca
 	: m_Arguments(args.size()), m_Type(JPMatch::_none), m_IsVarIndirect(false),// m_Overload(nullptr),
 	  m_Offset(0), m_Skip(0)
 {
+	// The key of the call in the overload cache.  Whatever a conversion reads
+	// to choose an overload is part of it, or marks the match as dependent on
+	// contents (see JPMatch), as an overload found by the key is used without
+	// trying the others.  Nothing is kept alive for the cache, so an address
+	// alone is enough only for an object that is never freed.
+	//
 	// A conversion added since a result was cached may choose another
-	// overload, so the hash includes the conversions' generation.
-	m_Hash = (callInstance ? 0 : 1000)
-			^ (long) ((unsigned long) JPClassHints::s_Generation.load(std::memory_order_acquire) * 0x5851F42DUL);
+	// overload, so the key includes the conversions' generation.
+	uint64_t key = addToKey(args.size() * 2 + (callInstance ? 0 : 1),
+			(uint64_t) JPClassHints::s_Generation.load(std::memory_order_acquire));
 	bool cacheable = true;
 	bool tokenAdded = false;
 	for (size_t i = 0; i < args.size(); ++i)
@@ -161,71 +182,53 @@ JPMethodMatch::JPMethodMatch(JPJavaFrame &frame, JPPyObjectVector& args, bool ca
 		PyObject *arg = args[i];
 		m_Arguments[i] = JPMatch(&frame, arg);
 
-		// This is an LCG used to compute a hash code for the incoming
-		// arguments using (A*X+A_i) mod2^64 where A_i is the address of each
-		// type the argument list.  The hash will be checked to avoid needing
-		// to resolve the method if the same overload is called twice. There
-		// is only a speed cost if there is a collision, so we don't need to
-		// prove this is a perfect hash function.
-		m_Hash *= 0x10523C01;
 		PyTypeObject* type = Py_TYPE(arg);
-		m_Hash += (long)type;
+		key = addToKey(key, (uintptr_t) type);
 		// The version tag changes when the type is modified (a method such
 		// as __index__ added) and differs for a later type allocated at the
 		// same address.  A type without one is not cached.  JPype's own
 		// classes have none from 3.13 (their metaclass defines mro()) and
 		// are changed by JPype itself as they are set up, so they are keyed
-		// by address alone, on every version.
+		// by address alone, on every version.  An argument's Java class is
+		// kept until the JVM ends.
 		if (!PyJPClass_Check((PyObject*) type))
 		{
 			unsigned int tag = typeVersionTag(type);
 			if (tag == 0)
 				cacheable = false;
-			m_Hash ^= (long) ((unsigned long) tag * 0x9E3779B1UL);
+			key = addToKey(key, tag);
 
 			// Read once per call, for the first argument it applies to.
 			if (!tokenAdded)
 			{
 				tokenAdded = true;
-				m_Hash ^= abcCacheToken() * 0x2545F491L;
+				key = addToKey(key, abcCacheToken());
 			}
 		}
 
-		// Specialized fast-check for functional types
 		if (type == &PyFunction_Type)
-		{
-			// A single pointer dereference is much faster than PyFunction_GetCode
-			// co_argcount is at a fixed offset in the code object.
-			PyObject* code = ((PyFunctionObject*)arg)->func_code;
-			m_Hash ^= (long)code;
-			m_Hash += functionDefaults(arg);
-		}
+			key = addFunctionToKey(key, arg);
 		else if (type == &PyMethod_Type)
-		{
-			PyObject* func = ((PyMethodObject*)arg)->im_func;
-			m_Hash ^= (long)func;
-			m_Hash += functionDefaults(func);
-		}
+			key = addFunctionToKey(key, PyMethod_GET_FUNCTION(arg));
 		// A string or bytes of length one also converts to char.
 		else if ((PyUnicode_Check(arg) && PyUnicode_GetLength(arg) == 1)
 				|| (PyBytes_Check(arg) && PyBytes_Size(arg) == 1))
-		{
-			m_Hash ^= 0x5bd1e995;
-		}
+			key = addToKey(key, 1);
 		// A proxy converts according to its interfaces.  A JProxy has its
-		// own, while a JImplements class shares them, but both are hashed.
+		// own, while a JImplements class shares them, but both are added.
+		// A JPClass is not freed while the JVM runs.
 		else if (PyObject_TypeCheck(arg, PyJPProxy_Type))
 		{
 			JPProxy *proxy = ((PyJPProxy*) arg)->m_Proxy;
 			if (proxy != nullptr)
 			{
 				for (JPClass *itf : proxy->getInterfaces())
-					m_Hash = m_Hash * 31 + (long) itf;
+					key = addToKey(key, (uintptr_t) itf);
 			}
 		}
 	}
-	if (!cacheable)
-		m_Hash = -1;
+	if (cacheable)
+		m_Hash = key;
 }
 
 JPConversion::~JPConversion() = default;

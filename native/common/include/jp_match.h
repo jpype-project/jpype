@@ -15,6 +15,7 @@
  *****************************************************************************/
 #ifndef JP_MATCH_H
 #define JP_MATCH_H
+#include <cstdint>
 
 class JPConversion;
 
@@ -98,7 +99,10 @@ public:
 	bool m_IsVarIndirect;
 	char m_Offset;
 	char m_Skip;
-	long m_Hash{-1};
+	// Key of the call in the overload cache.  NO_HASH if the result must not
+	// be cached.  It has 64 bits everywhere, where long has 32 on Windows.
+	static constexpr uint64_t NO_HASH = ~(uint64_t) 0;
+	uint64_t m_Hash{NO_HASH};
 	JPMethod* m_Overload{nullptr};
 
 	/** True if no conversion tried so far depended on an argument's

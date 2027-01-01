@@ -20,6 +20,7 @@ import jpype
 from jpype import JString, java, JArray, JClass, JByte, JShort, JInt, JLong, JFloat, JDouble, JChar, JBoolean, JObject, JProxy
 import sys
 import time
+import types
 import common
 
 java = jpype.java
@@ -651,9 +652,19 @@ class DispatchCacheContentsTestCase(common.JPypeTestCase):
         self.checkHistory(self.Contents.f, g, h)
         self.assertEqual(self.Contents.f(h), "f(Function)")
 
+    def testFunctionArguments(self):
+        # Functions are told apart by each thing that decides which interfaces
+        # they fit.  Here the two differ only in taking any number of
+        # arguments, in how many they take, and in the defaults.
+        f = self.Contents.f
+        for ambiguous, other in ((lambda *a: a, lambda: 1),
+                                 (lambda x=1: x, lambda x, y=1: x),
+                                 (lambda x=1: x, lambda x: x)):
+            self.checkHistory(f, ambiguous, other)
+
     def testBoundMethodDefaults(self):
-        # A bound method is hashed by its function and that function's
-        # defaults, which can change between two calls.
+        # The defaults of a bound method's function can change between two
+        # calls.
         class Holder:
             def g(self, x=None):
                 return x
@@ -853,8 +864,8 @@ class DispatchCacheContentsTestCase(common.JPypeTestCase):
 
 class DispatchCacheStaleTestCase(common.JPypeTestCase):
     """A cached overload is not reused after something that changes the
-    resolution: a conversion added later, or a change to the argument's
-    class."""
+    resolution: a conversion added later, a change to the argument's class
+    or function, or a new one at the address of one that was freed."""
 
     def testConversionAddedAfterUse(self):
         # A conversion added later can make another overload the better
@@ -962,6 +973,101 @@ class DispatchCacheStaleTestCase(common.JPypeTestCase):
         A.__index__ = lambda self: -5
         self.assertEqual(repr(Math.abs(A())), '5')
 
+    def atFreedAddress(self, use, first, second):
+        """Pass an argument to use, free it, and return another one that has
+        the address the cache could take for the first.
+
+        first and second return the object whose address counts and the
+        argument made of it.  The address given to a new object is up to the
+        allocator, so the test is skipped if none of them gets it."""
+        import gc
+        import weakref
+        for _ in range(50):
+            part, arg = first()
+            use(arg)
+            address = id(part)
+            ref = weakref.ref(part)
+            del part, arg
+            gc.collect()
+            self.assertIsNone(ref(), "the first object is still alive")
+            others = []
+            for _ in range(200):
+                part, arg = second()
+                if id(part) == address:
+                    return arg
+                others.append((part, arg))
+            del part, arg, others
+        self.skipTest("no new object got the address of a freed one")
+
+    def checkFreedCallable(self, first, second):
+        # _matches resolves and caches as a call does, but makes no proxy,
+        # which would keep the callable alive until Java collects it.
+        f = JClass('jpype.overloads.DispatchCache$Contents').f
+        arg = self.atFreedAddress(lambda a: self.assertTrue(f._matches(a)),
+                                  first, second)
+        with self.assertRaisesRegex(TypeError, "Ambiguous"):
+            f(arg)
+
+    def testFreedFunction(self):
+        # A function is not taken for one whose code had the same address.
+        # Any number of arguments fits both overloads, one argument only
+        # Function.
+        def maker(code):
+            def make():
+                part = code.replace()
+                return part, types.FunctionType(part, {})
+            return make
+        self.checkFreedCallable(maker((lambda x: x).__code__),
+                                maker((lambda *a: a).__code__))
+
+    def testFreedBoundFunction(self):
+        # A bound method is not taken for one whose function had the same
+        # address.
+        def maker(code):
+            def make():
+                part = types.FunctionType(code, {})
+                return part, types.MethodType(part, self)
+            return make
+        self.checkFreedCallable(maker((lambda self, x: x).__code__),
+                                maker((lambda *a: a).__code__))
+
+    def testBoundMethodCodeReplaced(self):
+        # The function of a bound method can be given other code.
+        f = JClass('jpype.overloads.DispatchCache$Contents').f
+
+        class Holder:
+            def g(self, x):
+                return x
+        bound = Holder().g
+        self.assertEqual(f(bound), "f(Function)")
+        Holder.g.__code__ = (lambda *a: a).__code__
+        with self.assertRaisesRegex(TypeError, "Ambiguous"):
+            f(bound)
+        Holder.g.__code__ = (lambda self: 1).__code__
+        self.assertEqual(f(bound), "f(Supplier)")
+
+    def testFreedClass(self):
+        # A class is not taken for a freed one that had its address.
+        Math = JClass('java.lang.Math')
+
+        def number():
+            class A:
+                def __float__(self):
+                    return -5.0
+            return A, A()
+
+        def index():
+            class A:
+                def __index__(self):
+                    return -5
+
+                def __int__(self):
+                    return -5
+            return A, A()
+        arg = self.atFreedAddress(
+            lambda a: self.assertEqual(repr(Math.abs(a)), '5.0'), number, index)
+        self.assertEqual(repr(Math.abs(arg)), '5')
+
     def testJavaClassMadeCallable(self):
         # A Java class given __call__ after a call matches a functional
         # interface, as a fresh call would find.
@@ -1019,8 +1125,9 @@ class DispatchCacheStaleTestCase(common.JPypeTestCase):
 
     @common.requireInstrumentation
     def testUnchangedClassesStillCached(self):
-        # A user class, and an instance call on a Java object, keep using
-        # the cache.
+        # A user class, an instance call on a Java object, and a function or
+        # bound method that takes the same arguments as the one before keep
+        # using the cache.
         class A:
             def __float__(self):
                 return -5.0
@@ -1028,6 +1135,11 @@ class DispatchCacheStaleTestCase(common.JPypeTestCase):
         sb = JClass('java.lang.StringBuilder')()
         calls = [(Math.abs, A), (sb.append, lambda: "a"),
                  (sb.append, lambda: JInt(1))]
+        f = JClass('jpype.overloads.DispatchCache$Contents').f
+        functions = iter([lambda x: 1, lambda y: 2])
+        calls.append((f, lambda: next(functions)))
+        methods = iter([MyClass().fun4, types.MethodType(lambda s, x: 1, 1)])
+        calls.append((f, lambda: next(methods)))
         for method, make in calls:
             method(make())
             _jpype.fault("JPMethodDispatch::findOverload::resolve")
