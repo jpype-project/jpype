@@ -336,6 +336,9 @@ class ShutdownTest(unittest.TestCase):
         cls.jboolBoxed = jpype.java.lang.Boolean(True)
         cls.jint = jpype.JInt(5)
         cls.jdouble = jpype.JDouble(1.5)
+        # Has the field ttype and the static field TT_EOF
+        cls.Tokenizer = jpype.JClass("java.io.StreamTokenizer")
+        cls.jfields = cls.Tokenizer(jpype.java.io.StringReader("a"))
 
         # Then blow everything up
         jpype.shutdownJVM()
@@ -379,6 +382,34 @@ class ShutdownTest(unittest.TestCase):
     def testStringStr(self):
         with self.assertRaises(jpype.JVMNotRunning):
             str(type(self).jstr)
+
+    # shutdownJVM() frees the record behind a field.
+    def testFieldGet(self):
+        with self.assertRaises(jpype.JVMNotRunning):
+            type(self).jfields.ttype
+
+    def testFieldSet(self):
+        with self.assertRaises(jpype.JVMNotRunning):
+            type(self).jfields.ttype = 1
+
+    def testFieldDelete(self):
+        with self.assertRaises(jpype.JVMNotRunning):
+            del type(self).jfields.ttype
+
+    def testStaticFieldDelete(self):
+        with self.assertRaises(jpype.JVMNotRunning):
+            del type(self).jfields.TT_EOF
+        with self.assertRaises(jpype.JVMNotRunning):
+            del type(self).Tokenizer.TT_EOF
+
+    def testFieldRepr(self):
+        with self.assertRaises(jpype.JVMNotRunning):
+            repr(vars(type(self).Tokenizer)["ttype"])
+
+    def testClassExtend(self):
+        with self.assertRaises(jpype.JVMNotRunning):
+            class Extended(type(self).Tokenizer, internal=True):
+                pass
 
     # Values whose class shutdownJVM() frees.
     def testArrayCtor(self):

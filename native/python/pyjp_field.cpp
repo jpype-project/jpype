@@ -95,6 +95,8 @@ static PyObject *PyJPField_get(PyJPField *self, PyObject *obj, PyObject *type)
 static int PyJPField_set(PyJPField *self, PyObject *obj, PyObject *pyvalue)
 {
 	JP_PY_TRY("PyJPField_set");
+	// The frame first: it raises after shutdownJVM(), which frees the field.
+	JPJavaFrame frame = JPJavaFrame::outer();
 	// A delete arrives here with no value; a Java field can't be removed.
 	if (pyvalue == nullptr)
 	{
@@ -102,7 +104,6 @@ static int PyJPField_set(PyJPField *self, PyObject *obj, PyObject *pyvalue)
 				self->m_Field->getName().c_str());
 		return -1;
 	}
-	JPJavaFrame frame = JPJavaFrame::outer();
 	if (self->m_Field->isFinal())
 	{
 		PyErr_SetString(PyExc_AttributeError, "Field is final");
