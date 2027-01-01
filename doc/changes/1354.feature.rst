@@ -1,0 +1,9 @@
+A class attribute name with a leading ``.`` reaches what is stored under the
+name directly, bypassing the Java descriptor: ``getattr(cls, ".name")`` returns
+the stored field or method object (inherited ones too),
+``setattr(cls, ".name", value)`` stores a value under ``name`` and
+``delattr(cls, ".name")`` removes it.  This can alias or replace a static field
+or method for Python callers of that class; Java code does not see the change.
+The class patched is the one every object of that Java type shares, so
+patching ``type(obj)`` patches all of them, and only the first ``.`` of the
+name is removed.
