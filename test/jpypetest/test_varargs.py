@@ -224,6 +224,17 @@ class VarArgsTestCase(common.JPypeTestCase):
             self.assertRegex(str(F.object(np.uint64(2**63 + 2**20))), '^double')
             self.assertEqual(F.widen(np.uint64(2**63 - 1)), 'long')
 
+    @common.requireNumpy
+    def testFixedFirstNumpyArray(self):
+        """ An array is a number only if it has no dimensions, so the choice
+        for one is not used for another. """
+        import numpy as np
+        o = jpype.JClass('jpype.varargs.FixedFirst')()
+        for _ in range(2):
+            self.assertEqual(o.lead(np.array(3)), 'double')
+            with self.assertRaisesRegex(TypeError, 'Ambiguous'):
+                o.lead(np.array([1, 2]))
+
     def testFixedFirstUndecided(self):
         """ If Java could not choose among the fixed methods, the one of
         variable arity is still called. """
