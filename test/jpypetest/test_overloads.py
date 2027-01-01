@@ -1037,6 +1037,28 @@ class PhaseTypeTestCase(common.JPypeTestCase):
                 self.assertEqual(obj.value(value), "value(Long) 9007199254740993")
         self.assertEqual(obj.value(np.int64(2**53)), "static value(double)")
 
+    def testIndexError(self):
+        """An error of __index__ is raised, whenever it happens."""
+        class Index:
+            def __init__(self, error=None, fail=0):
+                self.error = error
+                self.fail = fail
+                self.calls = 0
+
+            def __index__(self):
+                self.calls += 1
+                if self.calls == self.fail:
+                    raise self.error("index")
+                return 5
+        obj = self.PT.Digits()
+        value = Index()
+        self.assertEqual(obj.value(value), "static value(double)")
+        self.assertEqual(value.calls, 2)
+        for error in (KeyboardInterrupt, ValueError, TypeError):
+            for fail in (1, 2):
+                with self.subTest(error=error, fail=fail), self.assertRaisesRegex(error, "index"):
+                    obj.value(Index(error, fail))
+
     def testMoreGeneralMethod(self):
         # Java takes the Number.  An error is better than the Object.
         obj = self.PT.GeneralSub()
