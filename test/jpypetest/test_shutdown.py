@@ -165,6 +165,57 @@ finally:
         self._check_shutdown(True)
 
 
+class ExitAfterStartTest(unittest.TestCase):
+    """The process ends, and a user Java thread is waited for, whichever
+    thread started the JVM."""
+
+    def _run(self, body):
+        script = """
+import threading, time
+import jpype
+
+def start():
+    worker = threading.Thread(target=jpype.startJVM)
+    worker.start()
+    worker.join()
+
+def task():
+    time.sleep(1)
+    print("user thread done", flush=True)
+
+def startUserThread():
+    thread = jpype.JClass("java.lang.Thread")(
+        jpype.JProxy("java.lang.Runnable", dict(run=task)))
+    thread.setDaemon(False)
+    thread.start()
+
+""" + body
+        result = subprocess.run(
+            [sys.executable, "-c", script], capture_output=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return result.stdout
+
+    def testWorkerStarted(self):
+        # The main thread never touches Java here.
+        self._run("start()")
+
+    def testWorkerStartedUserThread(self):
+        for end in ("", "jpype.shutdownJVM()"):
+            with self.subTest(end=end):
+                out = self._run("start(); startUserThread(); " + end)
+                self.assertIn(b"user thread done", out)
+
+    def testMainReattachedUserThread(self):
+        # The next Java call attaches the main thread again, as a daemon.
+        out = self._run("""
+jpype.startJVM()
+jpype.java.lang.Thread.detach()
+startUserThread()
+jpype.shutdownJVM()
+""")
+        self.assertIn(b"user thread done", out)
+
+
 class ShutdownParkedDaemonProxyTest(unittest.TestCase):
     """A Python proxy invoked from a *daemon* thread can still be blocked
     inside its Python callback when shutdownJVM() runs: DestroyJavaVM()

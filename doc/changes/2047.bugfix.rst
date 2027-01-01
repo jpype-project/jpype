@@ -1,0 +1,1 @@
+Fixed a hang at exit on JDK 20 and earlier when the JVM was started from a Python worker thread. On these JDKs the shutdown now also waits for the last non-daemon Java thread if the main thread was attached as a daemon.
