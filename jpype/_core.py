@@ -557,6 +557,8 @@ def initializeResources(*, worker_started=False):
     _jpype._java_lang_Long = _jpype.JClass("java.lang.Long")
     _jpype._java_lang_Float = _jpype.JClass("java.lang.Float")
     _jpype._java_lang_Double = _jpype.JClass("java.lang.Double")
+    # There is no room to make this one when it is thrown
+    _jpype.JClass("java.lang.OutOfMemoryError")
 
     # Bind types
     _jpype.JString.class_ = _jpype._java_lang_String

@@ -15,6 +15,12 @@
 #   See NOTICE file for details.
 #
 # *****************************************************************************
+import os
+import subprocess
+import sys
+import textwrap
+import unittest
+
 import jpype
 from jpype import java, JProxy
 from jpype.types import *
@@ -224,6 +230,97 @@ class ExceptionTestCase(common.JPypeTestCase):
                 next(iter([]))
         with self.assertRaises(StopIteration):
             JInt(Number())
+
+@unittest.skipIf(common.isAndroid(), "can't start a process")
+class ConversionFailureTestCase(unittest.TestCase):
+    """A Java exception that can't be made into its Python form raises another
+    Python exception.  It must not end the process."""
+
+    def _run(self, body, *args):
+        classes = os.path.join(os.path.dirname(os.path.dirname(
+            os.path.abspath(__file__))), "classes")
+        script = ("import jpype\njpype.startJVM(*%r, classpath=[%r])\n" % (args, classes)
+                  + textwrap.dedent(body))
+        result = subprocess.run([sys.executable, "-c", script], text=True,
+                                capture_output=True, timeout=60)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        return result.stdout.split()
+
+    def testHeapFull(self):
+        out = self._run("""
+            FullHeap = jpype.JClass("jpype.exc.FullHeap")
+            def name(f):
+                try:
+                    f()
+                except BaseException as ex:
+                    return type(ex).__name__
+            # The first call of a method needs memory
+            FullHeap.free()
+            FullHeap.throwUnseen(False)
+            FullHeap.fill()
+            memory = name(FullHeap.allocate)
+            unseen = name(lambda: FullHeap.throwUnseen(True))
+            FullHeap.free()
+            print(memory, unseen, name(lambda: FullHeap.throwUnseen(True)))
+            """, "-Xmx24m")
+        # The class of the second one can't be made while the heap is full
+        self.assertEqual(out, ["java.lang.OutOfMemoryError"] * 2
+                         + ["jpype.exc.UnseenException"])
+
+    def testCallbackWithHeapFull(self):
+        # Java has no room for the exception that carries the Python error
+        out = self._run("""
+            FullHeap = jpype.JClass("jpype.exc.FullHeap")
+            FullHeap.free()
+            @jpype.JImplements("java.lang.Runnable")
+            class Callback:
+                @jpype.JOverride
+                def run(self):
+                    FullHeap.fill()
+                    raise ValueError("lost")
+            thread = jpype.JClass("java.lang.Thread")(Callback())
+            try:
+                thread.run()
+            except BaseException as ex:
+                name = type(ex).__name__
+            FullHeap.free()
+            print(name)
+            """, "-Xmx24m")
+        self.assertEqual(out, ["java.lang.OutOfMemoryError"])
+
+    def testCustomizerFailsWithHeapFull(self):
+        out = self._run("""
+            @jpype.JImplementationFor("java.lang.OutOfMemoryError")
+            class Customizer:
+                def __init__(self, *args):
+                    raise ValueError("customizer")
+            FullHeap = jpype.JClass("jpype.exc.FullHeap")
+            FullHeap.free()
+            FullHeap.throwUnseen(False)
+            FullHeap.fill()
+            try:
+                FullHeap.throwUnseen(True)
+            except ValueError as ex:
+                print(ex)
+            """, "-Xmx24m")
+        self.assertEqual(out, ["customizer"])
+
+    def testPythonError(self):
+        # A customizer raises where the class is made or where the exception is
+        for method in ("__jclass_init__", "__init__"):
+            with self.subTest(method=method):
+                out = self._run("""
+                    @jpype.JImplementationFor("jpype.exc.UnseenException")
+                    class Customizer:
+                        def %s(self, *args):
+                            raise ValueError("customizer")
+                    try:
+                        jpype.JClass("jpype.exc.FullHeap").throwUnseen(True)
+                    except ValueError as ex:
+                        print(ex)
+                    """ % method)
+                self.assertEqual(out, ["customizer"])
+
 
 class CauseCycleTestCase(common.JPypeTestCase):
     # Java lets causes form a cycle (initCause only refuses the exception
