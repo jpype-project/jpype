@@ -169,6 +169,60 @@ public class PhaseType
     }
   }
 
+  // JPype converts a large int from Python to all of these.
+  public static class Digits
+  {
+    public static String value(double v)
+    {
+      return "static value(double)";
+    }
+
+    public String value(Long v)
+    {
+      return "value(Long) " + v;
+    }
+  }
+
+  public static class GeneralNumber
+  {
+    public String value(Number v)
+    {
+      return "GeneralNumber.value(Number)";
+    }
+
+    public String other(short v)
+    {
+      return "GeneralNumber.other(short)";
+    }
+  }
+
+  // Java runs the one with a Number for a Short.
+  public static class GeneralObject extends GeneralNumber
+  {
+    public String value(short v)
+    {
+      return "GeneralObject.value(short)";
+    }
+
+    public String value(Object v)
+    {
+      return "GeneralObject.value(Object)";
+    }
+
+    public String other(Number v)
+    {
+      return "GeneralObject.other(Number)";
+    }
+  }
+
+  public static class GeneralSub extends GeneralObject
+  {
+    public String other(Object v)
+    {
+      return "GeneralSub.other(Object)";
+    }
+  }
+
   public interface Open<T>
   {
     default String value(T v)

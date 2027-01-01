@@ -988,6 +988,25 @@ class PhaseTypeTestCase(common.JPypeTestCase):
                           PT.Empty.value(), PT.Empty().value()],
                          list(PT.javaCalls()))
 
+    @common.requireNumpy
+    def testLargeNumpyInt(self):
+        import numpy as np
+        obj = self.PT.Digits()
+        for value in (np.int64(2**53 + 1), np.uint64(2**53 + 1), np.array(2**53 + 1)):
+            with self.subTest(type=type(value)):
+                self.assertEqual(obj.value(value), "value(Long) 9007199254740993")
+        self.assertEqual(obj.value(np.int64(2**53)), "static value(double)")
+
+    def testMoreGeneralMethod(self):
+        # Java takes the Number.  An error is better than the Object.
+        obj = self.PT.GeneralSub()
+        short = JClass('java.lang.Short')(1)
+        for method in (obj.value, obj.other):
+            try:
+                self.assertRegex(str(method(short)), "Number")
+            except TypeError:
+                pass
+
     def testLargeInt(self):
         # The choice for one int is not used for another.
         obj = self.PT.Large()
