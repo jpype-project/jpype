@@ -67,6 +67,47 @@ class StartJVMCase(unittest.TestCase):
             jpype.shutdownJVM()
             jpype.startJVM(convertStrings=False)
 
+    def checkBadSupportLibrary(self, skip):
+        """ Start with a copy of org.jpype.jar without the classes in skip. """
+        import shutil
+        import tempfile
+        import zipfile
+        import jpype._core
+        original = Path(jpype._core.__file__).resolve().parent.parent / "org.jpype.jar"
+        tmp = tempfile.mkdtemp()
+        try:
+            # startJVM looks for the jar relative to its own file
+            jpype._core.__file__ = os.path.join(tmp, "jpype", "_core.py")
+            jar = os.path.join(tmp, "org.jpype.jar")
+            with zipfile.ZipFile(original) as src, zipfile.ZipFile(jar, "w") as dst:
+                for name in src.namelist():
+                    if not name.startswith(skip):
+                        dst.writestr(name, src.read(name))
+            with self.assertRaises(Exception) as failure:
+                jpype.startJVM(convertStrings=False)
+            # Not an error of this test
+            self.assertIn(skip.rstrip("/"), str(failure.exception).replace(".", "/"))
+            self.assertFalse(jpype.isJVMStarted())
+            with self.assertRaises(jpype.JVMNotRunning):
+                jpype.JClass("java.util.ArrayList")
+            # A second JVM is not possible
+            with self.assertRaisesRegex(OSError, "cannot be restarted"):
+                jpype.startJVM(convertStrings=False)
+            self.assertFalse(jpype.isJVMStarted())
+            # Nor is this one in the way at the end
+            jpype.shutdownJVM()
+            self.assertFalse(jpype.isJVMStarted())
+        finally:
+            # The JVM keeps the jar open, so Windows can't delete it
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def testSupportLibraryNotLoaded(self):
+        self.checkBadSupportLibrary("org/jpype/")
+
+    def testSupportLibraryIncomplete(self):
+        # This one fails after the Java side of JPype has started
+        self.checkBadSupportLibrary("org/jpype/pkg/JPypePackage")
+
     def testInvalidArgsFalse(self):
         with self.assertRaises(RuntimeError):
             jpype.startJVM(

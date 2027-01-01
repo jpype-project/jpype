@@ -199,6 +199,10 @@ void JPContext::startJVM(const string& vmPath, const StringVector& args,
 {
 	JP_TRACE_IN("JPContext::startJVM");
 
+	// A process can only have one JVM, also if it was not usable.
+	if (m_JavaVM != nullptr)
+		JP_RAISE(PyExc_OSError, "JVM cannot be restarted");
+
 	JP_TRACE("Convert strings", convertStrings);
 	m_ConvertStrings = convertStrings;
 
@@ -299,12 +303,21 @@ void JPContext::startJVM(const string& vmPath, const StringVector& args,
 	jvmSignalsSaved = true;
 #endif
 
-	jint jni_version = env->GetVersion();
-	if (jni_version < 0x00090000)
+	try
 	{
-		JP_RAISE(PyExc_RuntimeError, "Java version too old. Java 9 or later is required");
+		jint jni_version = env->GetVersion();
+		if (jni_version < 0x00090000)
+		{
+			JP_RAISE(PyExc_RuntimeError, "Java version too old. Java 9 or later is required");
+		}
+		initializeResources(env, interrupt);
+	} catch (...)
+	{
+		// The JVM is up, but what JPype needs to use it is not.  Without
+		// this the next call would use resources that were never set.
+		onShutdown();
+		throw;
 	}
-	initializeResources(env, interrupt);
 	JP_TRACE_OUT;
 }
 
