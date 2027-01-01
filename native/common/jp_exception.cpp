@@ -189,6 +189,24 @@ void convertPythonToJava(const char* mesg)
 	JP_TRACE_OUT; // GCOVR_EXCL_LINE
 }
 
+/** As convertPythonToJava(), for a Java heap that may be full.
+ *
+ * Must be called with the GIL.  If Java can't make the exception, throw the
+ * one that it threw instead.
+ */
+static void throwPythonToJava(const char* mesg)
+{
+	try
+	{
+		convertPythonToJava(mesg);
+	} catch (JPJavaError& ex)
+	{
+		// It is put back when the conversion fails.
+		PyErr_Clear();
+		ex.toJava();
+	}
+}
+
 /**
  * Print a user-facing crash banner for the deliberate fail-fast crashes
  * below (each JPBaseError subclass's toPython()/toJava() catch(...) blocks).
@@ -264,7 +282,31 @@ void JPJavaError::toPython()
 			return;
 		if (PyErr_Occurred())
 			return;
-		convertJavaToPython(getThrowable());
+		try
+		{
+			try
+			{
+				convertJavaToPython(getThrowable());
+			} catch (JPJavaError& ex)
+			{
+				// Java failed again, for instance because its heap is full.
+				// Report that one instead, but try only once, as this can
+				// fail without end.
+				try
+				{
+					convertJavaToPython(ex.getThrowable());
+				} catch (JPJavaError&) // GCOVR_EXCL_LINE
+				{
+					// The text was read when the exception was caught.
+					PyErr_SetString(PyExc_RuntimeError, what()); // GCOVR_EXCL_LINE
+				}
+			}
+		} catch (JPBaseError& ex)
+		{
+			// Report why there is no Python form, for instance because a
+			// customizer of the class raised.
+			ex.toPython();
+		}
 	} catch (...) // GCOVR_EXCL_LINE
 	{
 		// GCOVR_EXCL_START
@@ -328,7 +370,7 @@ void JPPythonError::toJava()
 		// convertPythonToJava() expects to find the exception live on the
 		// thread state - restore what was fetched off it at throw time.
 		JPPyErr::restore(m_PyExcValue);
-		convertPythonToJava(what());
+		throwPythonToJava(what());
 	} catch (...) // GCOVR_EXCL_LINE
 	{
 		// GCOVR_EXCL_START
@@ -406,7 +448,7 @@ void JPInternalError::toJava()
 		{
 			JPPyCallAcquire callback;
 			PyErr_SetString((PyObject*) getPyExcType(), mesg);
-			convertPythonToJava(mesg);
+			throwPythonToJava(mesg);
 			return;
 		}
 		// GCOVR_EXCL_START

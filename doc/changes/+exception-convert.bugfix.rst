@@ -1,0 +1,1 @@
+Fixed the end of the process when an exception went from Java to Python, or from a Python callback to Java, while the Java heap was full.  It now arrives as ``java.lang.OutOfMemoryError``.  An error that a customizer raises while the exception is converted no longer ends the process either.
