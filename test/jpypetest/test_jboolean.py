@@ -33,6 +33,25 @@ class JBooleanTestCase(common.JPypeTestCase):
         common.JPypeTestCase.setUp(self)
         self.Test = jpype.JClass("jpype.common.Fixture")()
 
+    def testBoolRaisesDoesNotLeak(self):
+        # A failing __bool__ must not leave a half-built JBoolean behind.
+        class Bad:
+            def __bool__(self):
+                raise ValueError("no truth")
+
+        import tracemalloc
+        tracemalloc.start()
+        try:
+            before = tracemalloc.get_traced_memory()[0]
+            for _ in range(10000):
+                with self.assertRaises(ValueError):
+                    JBoolean(Bad())
+            grown = tracemalloc.get_traced_memory()[0] - before
+        finally:
+            tracemalloc.stop()
+        # A leaked JBoolean costs tens of bytes; 10000 of them, far more.
+        self.assertLess(grown, 100000)
+
     @common.requireInstrumentation
     def testJPBoolean_str(self):
         jb = JBoolean(True)

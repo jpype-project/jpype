@@ -16,6 +16,8 @@
 #
 # *****************************************************************************
 import _jpype
+import sys
+import unittest
 import jpype
 from jpype.types import *
 from jpype import JPackage
@@ -27,6 +29,66 @@ class JPackageTestCase(common.JPypeTestCase):
     def setUp(self):
         common.JPypeTestCase.setUp(self)
         self.jl = JPackage('java.lang')
+
+    def testPackageCapsuleOwnedByModule(self):
+        # The capsule holding the Java package's global reference is owned by
+        # the module's dict alone, so it is released when the dict lets go of
+        # it.  (This checks the ownership only; packages themselves are
+        # cached for the life of the process.)
+        pkg = JPackage("java.util")
+        pkg.ArrayList
+        capsule = pkg.__dict__["_jpackage"]
+        other = object()
+        holder = {"x": other}
+        self.assertEqual(sys.getrefcount(capsule), sys.getrefcount(other))
+
+    def testPackageReferenceReleased(self):
+        # Dropping the capsule releases the package's Java object while the
+        # JVM runs; dir() looks the package up again and makes a new one.
+        pkg = JPackage("java.util.concurrent")
+        self.assertIn("ConcurrentHashMap", dir(pkg))
+        del pkg.__dict__["_jpackage"]
+        self.assertIn("ConcurrentHashMap", dir(pkg))
+        self.assertIn("_jpackage", pkg.__dict__)
+
+    def testPackageReferenceReleaseFreesJavaObject(self):
+        # Each dropped capsule must release its global reference, or the
+        # package's Java object stays alive.  Count the live instances from
+        # the JVM's own class histogram, which collects garbage first.
+        ManagementFactory = JClass("java.lang.management.ManagementFactory")
+        ObjectName = JClass("javax.management.ObjectName")
+        server = ManagementFactory.getPlatformMBeanServer()
+        name = ObjectName("com.sun.management:type=DiagnosticCommand")
+        # The bean is missing on a JVM that does not provide it; that is the
+        # one case that skips.  Any other failure is an error.
+        if not server.isRegistered(name):
+            raise unittest.SkipTest("no diagnostic command bean")
+
+        found = []
+
+        def live():
+            hist = str(server.invoke(
+                name, "gcClassHistogram",
+                [JArray(JString)(0)], ["[Ljava.lang.String;"]))
+            for line in hist.splitlines():
+                fields = line.split()
+                if fields and fields[-1] == "org.jpype.pkg.JPypePackage":
+                    found.append(True)
+                    return int(fields[1])
+            return 0
+
+        pkg = JPackage("java.util.concurrent.locks")
+        dir(pkg)
+        before = live()
+        # The row must be found and hold the package's own object, or the
+        # comparison below would pass with nothing measured.
+        self.assertTrue(found, "no JPypePackage row in the class histogram")
+        self.assertGreater(before, 0)
+        for _ in range(100):
+            del pkg.__dict__["_jpackage"]
+            dir(pkg)
+        after = live()
+        self.assertLess(after - before, 10)
 
     def testCreate(self):
         self.assertEqual(self.jl.String, JClass('java.lang.String'))
