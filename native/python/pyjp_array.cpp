@@ -538,12 +538,19 @@ static PyGetSetDef arrayGetSets[] = {
 	{nullptr}
 };
 
+static Py_hash_t PyJPArray_hash(PyObject *self)
+{
+	// A type with its own comparison does not inherit the hash.
+	return PyJPObject_Type->tp_hash(self);
+}
+
 static PyType_Slot arraySlots[] = {
 	{ Py_tp_new,	  (void*) PyJPArray_new},
 	{ Py_tp_init,	 (void*) PyJPArray_init},
 	{ Py_tp_dealloc,  (void*) PyJPArray_dealloc},
 	{ Py_tp_repr,	 (void*) PyJPArray_repr},
 	{ Py_tp_richcompare, (void*) PyJPArray_compare},
+	{ Py_tp_hash,	 (void*) PyJPArray_hash},
 	{ Py_tp_methods,  (void*) &arrayMethods},
 	{ Py_mp_subscript, (void*) &PyJPArray_getItem},
 	{ Py_sq_length,   (void*) &PyJPArray_len},
