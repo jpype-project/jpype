@@ -197,4 +197,18 @@ public class DispatchCache
   public static class Excluded
   {
   }
+
+  // A large int is rounded by the static method only.
+  public static class Rounding
+  {
+    public String f(Double a, char b)
+    {
+      return "Double, char";
+    }
+
+    public static String f(Long a, float b)
+    {
+      return "Long, float";
+    }
+  }
 }

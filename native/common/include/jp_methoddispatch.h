@@ -101,7 +101,7 @@ private:
 	bool hasObjectMethod() const;
 
 	/** Check if a method of Object takes the arguments. */
-	bool isObjectCall(JPJavaFrame& frame, const JPMethodMatch& match, JPPyObjectVector& arg,
+	bool isObjectCall(JPJavaFrame& frame, JPMethodMatch& match, JPPyObjectVector& arg,
 			bool callInstance);
 
 	/** Check if one overload would make Infinity of a number that another one

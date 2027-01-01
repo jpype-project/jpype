@@ -1183,6 +1183,17 @@ class DispatchCacheContentsTestCase(common.JPypeTestCase):
         finally:
             _jpype.fault(None)
 
+    def testIntValue(self):
+        # The instance method is the best first, and the static one replaces it.
+        obj = JClass('jpype.overloads.DispatchCache$Rounding')()
+        self.assertEqual(obj.f(JLong(1), 1), "Long, float")
+        try:
+            obj.f(JLong(1), 2**24 + 1)
+        except (TypeError, OverflowError):
+            pass
+        self.assertEqual(obj.f(JLong(1), 1), "Long, float")
+        self.assertEqual(obj.f(JLong(1), 2**40), "Long, float")
+
     def testStringLength(self):
         # A one character string also converts to char.
         self.checkHistory(self.Contents.c, "a", "abc")

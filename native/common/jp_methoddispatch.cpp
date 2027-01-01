@@ -173,7 +173,7 @@ bool JPMethodDispatch::findOverload(JPJavaFrame& frame, JPMethodMatch &bestMatch
 		if (match.m_Type == JPMatch::_exact && !isPackedForLess(frame, bestMatch, match, callInstance))
 		{
 			// We can bypass the process here as there is no better match than exact.
-			bestMatch = match;
+			bestMatch.take(match);
 			expanded = expanded || match.m_IsVarIndirect;
 			fixed = fixed || current != m_Overloads.back();
 			ambiguous.clear();
@@ -191,7 +191,7 @@ bool JPMethodDispatch::findOverload(JPJavaFrame& frame, JPMethodMatch &bestMatch
 		// If this is the first match then make it the best.
 		if (bestMatch.m_Overload == nullptr)
 		{
-			bestMatch = match;
+			bestMatch.take(match);
 			continue;
 		}
 
@@ -207,7 +207,7 @@ bool JPMethodDispatch::findOverload(JPJavaFrame& frame, JPMethodMatch &bestMatch
 				&& (hidden || current->isVarArgs()
 				|| !bestMatch.m_Overload->isJavaCall(frame, bestMatch, match)))
 		{
-			bestMatch = match;
+			bestMatch.take(match);
 			ambiguous.clear();
 			continue;
 		}
@@ -224,7 +224,7 @@ bool JPMethodDispatch::findOverload(JPJavaFrame& frame, JPMethodMatch &bestMatch
 				{
 					if (!bestFits)
 					{
-						bestMatch = match;
+						bestMatch.take(match);
 						// Those that Java would not call either are out.
 						ambiguous.erase(std::remove_if(ambiguous.begin(), ambiguous.end(), [&](JPMethod* method)
 								{
@@ -242,7 +242,7 @@ bool JPMethodDispatch::findOverload(JPJavaFrame& frame, JPMethodMatch &bestMatch
 				// if current matches instance and best does not switch
 				if (callInstance == bestMatch.m_Overload->isStatic())
 				{
-					bestMatch = match;
+					bestMatch.take(match);
 					// Java does not look at instance methods in a call on a
 					// class, so they are not ambiguous there.
 					if (!callInstance)
@@ -277,7 +277,7 @@ bool JPMethodDispatch::findOverload(JPJavaFrame& frame, JPMethodMatch &bestMatch
 						}))
 					continue;
 
-				bestMatch = match;
+				bestMatch.take(match);
 				// Remove any prior ambiguity
 				ambiguous.clear();
 				continue;
@@ -396,15 +396,17 @@ bool JPMethodDispatch::hasObjectMethod() const
 			});
 }
 
-bool JPMethodDispatch::isObjectCall(JPJavaFrame& frame, const JPMethodMatch& match, JPPyObjectVector& arg,
+bool JPMethodDispatch::isObjectCall(JPJavaFrame& frame, JPMethodMatch& match, JPPyObjectVector& arg,
 		bool callInstance)
 {
 	JPMethodMatch other = match;
-	return std::any_of(m_Overloads.begin(), m_Overloads.end(), [&](JPMethod* method)
+	bool found = std::any_of(m_Overloads.begin(), m_Overloads.end(), [&](JPMethod* method)
 			{
 				return method->getClass() == JPContext_global->_java_lang_Object
 						&& method->matches(frame, other, callInstance, arg) >= JPMatch::_implicit;
 			});
+	match.addContentDependent(other);
+	return found;
 }
 
 bool JPMethodDispatch::isInfinityAvoidable(JPJavaFrame& frame, JPMethodMatch& match, JPPyObjectVector& arg,
@@ -476,7 +478,7 @@ bool JPMethodDispatch::findFixedArity(JPJavaFrame& frame, JPMethodMatch& bestMat
 		if (!specific)
 			continue;
 		current->matches(frame, match, callInstance, arg);
-		bestMatch = match;
+		bestMatch.take(match);
 		return true;
 	}
 	return false;
