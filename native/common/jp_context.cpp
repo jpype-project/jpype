@@ -535,6 +535,11 @@ void JPContext::shutdownJVM(bool destroyJVM, bool freeJVM)
 		JP_TRACE("Destroy JVM");
 		{
 			JPPyCallRelease call;
+			// Before JDK 21, DestroyJavaVM waits until one user thread is
+			// left and takes that for its caller.  A caller attached as a
+			// daemon would leave the last user thread behind.  Detach, as the
+			// java launcher does, so that it attaches us as a user thread.
+			m_JavaVM->DetachCurrentThread();
 			m_JavaVM->DestroyJavaVM();
 		}
 		// The Java shutdown hook normally clears m_Running, but it is skipped
