@@ -13,9 +13,13 @@
 
    See NOTICE file for details.
  *****************************************************************************/
+#include <algorithm>
+#include <cstdint>
 #include "jpype.h"
 #include "jp_arrayclass.h"
+#include "jp_boxedtype.h"
 #include "jp_method.h"
+#include "jp_stringtype.h"
 #include "pyjp.h"
 
 JPMethod::JPMethod(JPJavaFrame& frame,
@@ -23,14 +27,12 @@ JPMethod::JPMethod(JPJavaFrame& frame,
 		const string& name,
 		jobject mth,
 		jmethodID mid,
-		JPMethodList& moreSpecific,
 		jint modifiers)
 : m_Method(frame, mth)
 {
 	m_Class = claz;
 	m_Name = name;
 	m_MethodID = mid;
-	m_MoreSpecificOverloads = moreSpecific;
 	m_Modifiers = modifiers;
 	m_ReturnType = (JPClass*) (-1);
 }
@@ -167,12 +169,15 @@ JPMatch::Type JPMethod::matches(JPJavaFrame &frame, JPMethodMatch& methodMatch, 
 	}
 
 	JP_TRACE("Match args");
+	methodMatch.m_IsExactArguments = methodMatch.m_Type == JPMatch::_exact;
 	for (size_t i = 0; i < len; i++)
 	{
 		size_t j = i + methodMatch.m_Offset;
 		JPClass *type = m_ParameterTypes[i];
 		JPMatch::Type ematch = type->findJavaConversion(methodMatch.m_Arguments[j]);
 		JP_TRACE("Result", ematch);
+		if ((i > 0 || !isInstance()) && ematch != JPMatch::_exact)
+			methodMatch.m_IsExactArguments = false;
 		if (ematch < methodMatch.m_Type)
 		{
 			methodMatch.m_Type = ematch;
@@ -185,6 +190,123 @@ JPMatch::Type JPMethod::matches(JPJavaFrame &frame, JPMethodMatch& methodMatch, 
 
 	return methodMatch.m_Type;
 	JP_TRACE_OUT; // GCOVR_EXCL_LINE
+}
+
+// Find how Java passes a value of one type to a parameter of another (JLS 5.3).
+static JPMethod::Invocation getConversion(JPJavaFrame &frame, JPClass* from, JPClass* to)
+{
+	JPMethod::Invocation phase = JPMethod::_strict;
+	auto* prim = dynamic_cast<JPPrimitiveType*>( from);
+	auto* toPrim = dynamic_cast<JPPrimitiveType*>( to);
+	if (toPrim == nullptr)
+	{
+		if (prim != nullptr)
+		{
+			phase = JPMethod::_loose;
+			from = prim->getBoxedClass(frame);
+		}
+		return from->isAssignableFrom(frame, to) ? phase : JPMethod::_variable;
+	}
+	if (prim == nullptr)
+	{
+		auto* boxed = dynamic_cast<JPBoxedType*>( from);
+		if (boxed == nullptr)
+			return JPMethod::_variable;
+		phase = JPMethod::_loose;
+		prim = boxed->getPrimitive();
+	}
+	if (prim == toPrim)
+		return phase;
+	// Each type widens to those after it.  A char widens as a short does, but
+	// not to one, and nothing widens to char.
+	static const string order = "BSIJFD";
+	size_t i = order.find(prim->getTypeCode() == 'C' ? 'S' : prim->getTypeCode());
+	size_t j = order.find(toPrim->getTypeCode());
+	return i != string::npos && j != string::npos && i < j ? phase : JPMethod::_variable;
+}
+
+static bool isNumber(PyObject* obj)
+{
+	PyNumberMethods* number = Py_TYPE(obj)->tp_as_number;
+	return PyIndex_Check(obj) || (number != nullptr && number->nb_float != nullptr);
+}
+
+// Get the Java type with the size of a numpy scalar, or null if there is none.
+// An unsigned one needs the next larger type.
+static JPClass* getScalarType(JPContext* context, PyObject* obj)
+{
+	Py_buffer view;
+	if (PyObject_GetBuffer(obj, &view, PyBUF_FULL_RO) == -1)
+	{
+		PyErr_Clear();
+		return nullptr;
+	}
+	string format = view.ndim == 0 && view.format != nullptr ? view.format : "";
+	Py_ssize_t size = view.itemsize;
+	PyBuffer_Release(&view);
+	if (format.size() != 1)
+		return nullptr;
+	if (format.find_first_of("efdg") == 0)
+		return size <= 4 ? (JPClass*) context->_float : context->_double;
+	if (format.find_first_of("BHILQ") == 0)
+		size *= 2;
+	else if (format.find_first_of("bhilq") != 0)
+		return nullptr;
+	if (size == 1)
+		return context->_byte;
+	if (size == 2)
+		return context->_short;
+	return size == 4 ? (JPClass*) context->_int : context->_long;
+}
+
+// Find how Java passes an argument to a parameter.  A Python number, bool or str
+// has the type of the same literal.
+static JPMethod::Invocation getArgumentInvocation(JPJavaFrame &frame, JPMatch& arg, JPClass* to)
+{
+	JPContext* context = frame.getContext();
+	if (arg.object == Py_None)
+		return JPMethod::_strict;
+
+	// Find the Java type of the argument.
+	JPClass* from = arg.getJPClass();
+	if (from == nullptr && PyUnicode_Check(arg.object))
+		from = context->_java_lang_String;
+	if (from == nullptr)
+	{
+		JPMatch literal(&frame, arg.object);
+		if (context->_boolean->findJavaConversion(literal) == JPMatch::_exact)
+			from = context->_boolean;
+	}
+	if (from == nullptr && isNumber(arg.object) && PyObject_CheckBuffer(arg.object))
+	{
+		from = getScalarType(context, arg.object);
+		// A numpy array also has the methods of a number.
+		if (from == nullptr)
+			return JPMethod::_variable;
+	} else if (from == nullptr && PyIndex_Check(arg.object))
+	{
+		from = context->_int;
+		// Any int converts to a float or double.  For the others, one that
+		// does not fit is a long, or nothing that Java has.
+		if (to != context->_float && to != context->_double)
+		{
+			arg.contentDependent = true;
+			JPPyObject value = JPPyObject::call(PyNumber_Index(arg.object));
+			int overflow;
+			long long v = PyLong_AsLongLongAndOverflow(value.get(), &overflow);
+			if (overflow != 0)
+				return JPMethod::_variable;
+			if (v < INT32_MIN || v > INT32_MAX)
+				from = context->_long;
+		}
+	} else if (from == nullptr && isNumber(arg.object))
+		from = context->_double;
+
+	if (from != nullptr)
+		return getConversion(frame, from, to);
+	// Other Python objects have no Java type, and a sequence may be meant for
+	// the variable arity array.
+	return to->isArray() ? JPMethod::_variable : JPMethod::_strict;
 }
 
 void JPMethod::packArgs(JPJavaFrame &frame, JPMethodMatch &match,
@@ -367,6 +489,38 @@ JPValue JPMethod::invokeConstructor(JPJavaFrame& frame, JPMethodMatch& match, JP
 	JP_TRACE_OUT;  // GCOVR_EXCL_LINE
 }
 
+int JPMethod::getJavaPhase(JPJavaFrame &frame, JPMethodMatch& match) const
+{
+	int phase = match.m_IsVarIndirect ? 3 : 1;
+	size_t last = m_ParameterTypes.size() - 1;
+	for (size_t i = match.m_Skip; i < match.m_Arguments.size(); i++)
+	{
+		size_t j = i - match.m_Offset;
+		JPClass *type = match.m_IsVarIndirect && j >= last
+				? dynamic_cast<JPArrayClass*>( m_ParameterTypes[last])->getComponentType()
+				: m_ParameterTypes[j];
+		Invocation p = getArgumentInvocation(frame, match[i], type);
+		if (p == _variable)
+			return 0;
+		phase = std::max(phase, p == _strict ? 1 : 2);
+	}
+	return phase;
+}
+
+bool JPMethod::isJavaCall(JPJavaFrame &frame, JPMethodMatch& match, JPMethodMatch& otherMatch) const
+{
+	JPMethod *other = otherMatch.m_Overload;
+	int phase = getJavaPhase(frame, match);
+	int otherPhase = other->getJavaPhase(frame, otherMatch);
+	if (phase == 0 || (otherPhase != 0 && otherPhase < phase))
+		return false;
+	// A Java array is the array of a variable arity method before it is an
+	// object.  None is not, or x.equals(None) could run equals(Object...).
+	return isVarArgs() || !other->isVarArgs() || otherMatch.m_IsVarIndirect
+			|| m_ParameterTypes.empty() || m_ParameterTypes.back()->isArray()
+			|| match.m_Arguments.back().getJPClass() == nullptr;
+}
+
 string JPMethod::matchReport(JPPyObjectVector& args)
 {
 	ensureTypeCache();
@@ -413,16 +567,6 @@ string JPMethod::matchReport(JPPyObjectVector& args)
 	// GCOVR_EXCL_STOP
 	res << std::endl;
 	return res.str();
-}
-
-bool JPMethod::checkMoreSpecificThan(JPMethod* other) const
-{
-	for (auto m_MoreSpecificOverload : m_MoreSpecificOverloads)
-	{
-		if (other == m_MoreSpecificOverload)
-			return true;
-	}
-	return false;
 }
 
 void JPMethod::ensureTypeCache()

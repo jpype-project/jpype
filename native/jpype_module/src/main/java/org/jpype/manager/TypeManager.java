@@ -622,6 +622,7 @@ public class TypeManager
                     desc.classPtr,
                     "<init>",
                     desc.constructors,
+                    MethodResolution.getPrecedence(overloads),
                     ModifierCode.PUBLIC.value | ModifierCode.CTOR.value);
   }
 
@@ -643,20 +644,12 @@ public class TypeManager
     {
       Constructor constructor = (Constructor) ov.executable;
 
-      int i = 0;
-      long[] precedencePtrs = new long[ov.children.size()];
-      for (MethodResolution ch : ov.children)
-      {
-        precedencePtrs[i++] = ch.ptr;
-      }
-
       int modifiers = constructor.getModifiers() & 0xffff;
       modifiers |= ModifierCode.CTOR.value;
       ov.ptr = typeFactory.defineMethod(context,
               desc.classPtr,
               constructor.toString(),
               constructor,
-              precedencePtrs,
               modifiers);
       overloadPtrs[--n] = ov.ptr;
     }
@@ -769,6 +762,7 @@ public class TypeManager
             desc.classPtr,
             key,
             overloadPtrs,
+            MethodResolution.getPrecedence(overloads),
             modifiers);
 
     return methodContainer;
@@ -810,14 +804,6 @@ public class TypeManager
         continue;
       }
 
-      // Determine what takes precedence
-      int i = 0;
-      long[] precedencePtrs = new long[ov.children.size()];
-      for (MethodResolution ch : ov.children)
-      {
-        precedencePtrs[i++] = ch.ptr;
-      }
-
       int modifiers = method.getModifiers() & 0xffff;
       if (isBeanMutator(method))
         modifiers |= ModifierCode.BEAN_MUTATOR.value;
@@ -839,7 +825,6 @@ public class TypeManager
               desc.classPtr,
               method.toString(),
               target,
-              precedencePtrs,
               modifiers);
       overloadPtrs[--n] = ov.ptr;
       desc.methods[desc.methodCounter] = ov.ptr;

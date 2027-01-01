@@ -17,6 +17,7 @@
 #define _JPMETHODDISPATCH_H_
 
 #include <atomic>
+#include <cstdint>
 #include <memory>
 #include "jp_class.h"
 
@@ -31,6 +32,7 @@ public:
 	JPMethodDispatch(JPClass *clazz,
 			const string& name,
 			JPMethodList& overloads,
+			vector<uint64_t>&& precedence,
 			jint modifiers);
 
 	~JPMethodDispatch() override;
@@ -73,6 +75,14 @@ public:
 	}
 
 private:
+	/** Check if one overload is before another in Java's order of their
+	 * parameters. */
+	bool isOrdered(JPMethod* method, JPMethod* other) const;
+
+	/** Check if Java prefers the overload of one match to that of another by
+	 * their parameters. */
+	bool isMoreSpecific(JPJavaFrame& frame, JPMethodMatch& match, JPMethodMatch& otherMatch) const;
+
 	/** Search for a matching overload.
 	 *
 	 * @param searchInstance is true if the first argument is to be skipped
@@ -83,6 +93,10 @@ private:
 	JPClass*      m_Class;
 	string        m_Name;
 	JPMethodList  m_Overloads;
+	// Bits from MethodResolution.getPrecedence, empty if all are clear.  This
+	// belongs to the dispatch, as the overloads are shared between the
+	// dispatches of a class and its subclasses.
+	vector<uint64_t> m_Precedence;
 	jlong         m_Modifiers;
 
 	// Cache of the last resolved overload.  m_CachedHash[i] holds an

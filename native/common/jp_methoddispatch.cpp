@@ -22,8 +22,9 @@
 JPMethodDispatch::JPMethodDispatch(JPClass* clazz,
 		const string& name,
 		JPMethodList& overloads,
+		vector<uint64_t>&& precedence,
 		jint modifiers)
-: m_Name(name)
+: m_Name(name), m_Precedence(std::move(precedence))
 {
 	m_Class = clazz;
 	m_Overloads = overloads;
@@ -39,6 +40,30 @@ JPMethodDispatch::~JPMethodDispatch()
 const string& JPMethodDispatch::getName() const
 {
 	return m_Name;
+}
+
+bool JPMethodDispatch::isOrdered(JPMethod* method, JPMethod* other) const
+{
+	size_t n = m_Overloads.size();
+	size_t i = std::find(m_Overloads.begin(), m_Overloads.end(), method) - m_Overloads.begin();
+	size_t j = std::find(m_Overloads.begin(), m_Overloads.end(), other) - m_Overloads.begin();
+	size_t bit = i * n + j;
+	// The bits after the last one that is set are left out.
+	return bit / 64 < m_Precedence.size() && ((m_Precedence[bit / 64] >> (bit % 64)) & 1) != 0;
+}
+
+bool JPMethodDispatch::isMoreSpecific(JPJavaFrame& frame, JPMethodMatch& match, JPMethodMatch& otherMatch) const
+{
+	JPMethod* method = match.m_Overload;
+	JPMethod* other = otherMatch.m_Overload;
+	if (!isOrdered(method, other))
+		return false;
+
+	// The order is Java's only for arguments that Java takes.  Within a class
+	// and its bases it counts for the others too, but it must not choose
+	// between types that do not know each other.
+	return method->getClass()->isAssignableFrom(frame, other->getClass())
+			|| method->isJavaCall(frame, match, otherMatch);
 }
 
 bool JPMethodDispatch::findOverload(JPJavaFrame& frame, JPMethodMatch &bestMatch, JPPyObjectVector& arg,
@@ -97,6 +122,7 @@ bool JPMethodDispatch::findOverload(JPJavaFrame& frame, JPMethodMatch &bestMatch
 		{
 			// We can bypass the process here as there is no better match than exact.
 			bestMatch = match;
+			ambiguous.clear();
 			break;
 		}
 		if (match.m_Type < JPMatch::_implicit)
@@ -109,8 +135,23 @@ bool JPMethodDispatch::findOverload(JPJavaFrame& frame, JPMethodMatch &bestMatch
 			continue;
 		}
 
+		// An inherited method is never an exact match, as the object is of a
+		// subclass, but nothing fits exact arguments better.  This is an array
+		// passed to a variable arity method, or a Python float where the other
+		// method takes a Java float.
+		bool hidden = isMoreSpecific(frame, bestMatch, match);
+		if (match.m_IsExactArguments && !match.m_IsVarIndirect
+				&& current->isStatic() == bestMatch.m_Overload->isStatic()
+				&& (hidden || current->isVarArgs()
+				|| !bestMatch.m_Overload->isJavaCall(frame, bestMatch, match)))
+		{
+			bestMatch = match;
+			ambiguous.clear();
+			continue;
+		}
+
 		// If the best does not hide the other, than we have ambiguity.
-		if (!(bestMatch.m_Overload->checkMoreSpecificThan(current)))
+		if (!hidden)
 		{
 			// See if we can match based on instance
 			if (callInstance == !current->isStatic())
@@ -133,6 +174,14 @@ bool JPMethodDispatch::findOverload(JPJavaFrame& frame, JPMethodMatch &bestMatch
 			// If the best match is worse than current, switch
 			if (bestMatch.m_Type < match.m_Type)
 			{
+				// but not to one that is more general than a method of another
+				// class that is as good as the best.
+				if (std::any_of(ambiguous.begin(), ambiguous.end(), [&](JPMethod* method)
+						{
+							return method->getClass() != current->getClass() && isOrdered(method, current);
+						}))
+					continue;
+
 				bestMatch = match;
 				// Remove any prior ambiguity
 				ambiguous.clear();
@@ -212,7 +261,11 @@ bool JPMethodDispatch::findOverload(JPJavaFrame& frame, JPMethodMatch &bestMatch
 		JP_RAISE(PyExc_TypeError, ss.str());
 	}
 
-	if (bestMatch.m_Type >= JPMatch::_implicit && bestMatch.m_Hash != -1)
+	// Cache only a result decided by the argument types: every conversion
+	// tried was recorded in match, the working copy used for each overload,
+	// or in the copy of it that is the best match.
+	if (bestMatch.m_Type >= JPMatch::_implicit && match.isCacheable() && bestMatch.isCacheable()
+			&& bestMatch.m_Hash != -1)
 	{
 		for (size_t i = 0; i < m_Overloads.size(); ++i)
 		{

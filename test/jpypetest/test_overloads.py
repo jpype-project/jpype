@@ -514,6 +514,179 @@ class OverloadDispatchCacheTestCase(common.JPypeTestCase):
         self.assertEqual(self.Test3.sumIntArray(list(range(20))), 190)
 
 
+class DeclaringTypeTestCase(common.JPypeTestCase):
+    """The type that declares an instance method must not take part in the
+    choice between overloads; Java compares only their parameters (#1872)."""
+
+    def setUp(self):
+        common.JPypeTestCase.setUp(self)
+        self.DT = JClass('jpype.overloads.DeclaringType')
+        self.integer = JClass('java.lang.Integer')(1)
+        self.long = JClass('java.lang.Long')(1)
+        self.double = JClass('java.lang.Double')(1.5)
+        self.string = JString("a")
+        self.builder = JClass('java.lang.StringBuilder')("a")
+
+    def subCalls(self):
+        i, s = self.integer, self.string
+        return [('number', i), ('number', s), ('two', self.double, s), ('two', s, s),
+                ('text', s), ('text', self.builder), ('text', i),
+                ('replaced', s), ('replaced', i), ('fixed', self.long),
+                ('box', JShort(1)), ('real', 1.5), ('exact', 1.5), ('packed', 1.5)]
+
+    def testInherited(self):
+        obj = self.DT.Sub()
+        self.assertEqual([getattr(obj, name)(*args) for name, *args in self.subCalls()],
+                         list(self.DT.javaSub()))
+
+    def testOnClass(self):
+        # A call on the class makes the same choice.
+        Sub = self.DT.Sub
+        obj = Sub()
+        self.assertEqual([getattr(Sub, name)(obj, *args) for name, *args in self.subCalls()],
+                         list(self.DT.javaSub()))
+
+    def testBaseUnchanged(self):
+        # The overloads that a subclass adds stay with the subclass.
+        sub, base = self.DT.Sub(), self.DT.Base()
+        self.assertEqual(sub.number(self.string), "Sub.number(Object)")
+        with self.assertRaises(TypeError):
+            base.number(self.string)
+        with self.assertRaises(TypeError):
+            self.DT.Base.number(sub, self.string)
+        self.assertEqual(base.replaced(self.string), "Base.replaced(String)")
+        self.assertEqual(base.replaced(self.integer), "Base.replaced(Object)")
+
+    def testVariableArity(self):
+        obj = self.DT.VariableImpl()
+        self.assertEqual(obj.equals(None), False)
+        self.assertEqual(obj.equals(obj), True)
+        self.assertEqual(obj.equals(JObject()), False)
+        self.assertEqual(obj.equals(obj, obj), "Variable.equals(Object...)")
+
+    def testVariableArityArray(self):
+        # The array is an exact match, also if the method is inherited.
+        obj = self.DT.VariableImpl()
+        null = JObject(None, JObject[:])
+        self.assertEqual(obj.equals(null), self.DT.javaArray())
+        self.assertEqual(self.DT.VariableImpl.equals(obj, null), self.DT.javaArray())
+        self.assertEqual(obj.equals(JObject[:]([obj])), "Variable.equals(Object...)")
+
+    def testTypeVariable(self):
+        # What a type variable is erased to must not hide another overload.
+        obj = self.DT.General()
+        self.assertEqual([obj.value(self.long), obj.bridge(self.long),
+                          obj.bridge(self.integer)], list(self.DT.javaGeneral()))
+        # Java runs General.array(Object).  An error is better than running
+        # Generic.array(T[]) with an array it does not take.
+        with self.assertRaises(TypeError):
+            obj.array(JClass('java.lang.Long')[0])
+
+    def testTypeVariableIsNotObject(self):
+        self.assertEqual(self.DT.OpenNumeric().value(self.integer), self.DT.javaOpen())
+
+    def testTypeVariableWithinClass(self):
+        obj = self.DT.Within()
+        self.assertEqual(obj.value(self.integer), self.DT.javaWithin())
+        self.assertEqual(obj.value(self.string), "Within.value(Object)")
+
+    def testConverted(self):
+        # A method that takes the argument by a conversion that only JPype has,
+        # or in a later phase than Java, does not go before one that Java runs.
+        obj = self.DT.Both()
+        self.assertEqual([obj.array(JObject[0]), obj.mixed(self.double, JString[0])],
+                         list(self.DT.javaBoth()))
+        # Java runs number(Number), character(int) and array(Object...).  Both
+        # are as good for JPype, which must not run the other one instead.
+        with self.assertRaises(TypeError):
+            obj.number(JInt(1))
+        with self.assertRaises(TypeError):
+            obj.character(JChar('a'))
+        with self.assertRaises(TypeError):
+            obj.array(JString[0])
+        self.assertEqual(obj.number(self.long), "Converted.number(Long)")
+        self.assertEqual(obj.character(JShort(1)), "Converted.character(short)")
+        self.assertEqual(obj.array(self.integer), "Converted.array(Object)")
+
+    def testPythonValue(self):
+        # A Python value has the type of the same literal in Java.
+        obj = self.DT.ValueSub()
+        java = list(self.DT.javaValue())
+        self.assertEqual([obj.whole(2**40), obj.boxed(1), obj.letter(JChar('a')), obj.point(1.5),
+                          obj.array(JInt[:]([1])), self.DT.ValueObject().truth(True)], java[2:])
+        # Java runs the method that takes an Object.  Both are as good for
+        # JPype, which must not run the other one instead.
+        with self.assertRaises(TypeError):
+            obj.flag(True)
+        with self.assertRaises(TypeError):
+            obj.single(1.5)
+        # The choice for an int depends on its size, so it is not remembered.
+        for _ in range(2):
+            self.assertEqual(obj.boxed(1), "Value.boxed(Integer)")
+            with self.assertRaises(TypeError):
+                obj.boxed(2**40)
+            with self.assertRaises(TypeError):
+                obj.whole(1)
+            # Java has no type for this one, nor for a list.
+            with self.assertRaisesRegex(TypeError, "Ambiguous"):
+                obj.boxed(2**64)
+        with self.assertRaisesRegex(TypeError, "Ambiguous"):
+            obj.names(['a'])
+
+    @common.requireNumpy
+    def testNumpyValue(self):
+        # A numpy scalar has the type of its size.
+        import numpy as np
+        obj = self.DT.ValueSub()
+        self.assertEqual([obj.single(np.float32(1.5)), obj.whole(np.int64(1)), obj.whole(np.int64(2**40)),
+                          obj.boxed(np.int32(1))], list(self.DT.javaValue())[:4])
+        for call in (lambda: obj.flag(np.bool_(True)), lambda: obj.single(np.float64(1.5)),
+                     lambda: obj.whole(np.int32(1)), lambda: obj.boxed(np.int64(1)),
+                     lambda: obj.boxed(np.int64(2**40)), lambda: obj.boxed(np.array([1]))):
+            with self.assertRaisesRegex(TypeError, "Ambiguous"):
+                call()
+
+    def testGeneralMethod(self):
+        # Java runs general(Number).  If JPype can not tell it from
+        # general(int...) then an error is better than the more general method
+        # of the subclass.
+        obj = self.DT.PackedObject()
+        try:
+            self.assertEqual(obj.general(self.integer), "PackedNumber.general(Number)")
+        except TypeError:
+            pass
+        self.assertEqual(obj.general(self.string), "PackedObject.general(Object)")
+
+    def testSubclassConversion(self):
+        # A subclass may choose a conversion that only JPype has.
+        self.assertEqual(self.DT.Sub().narrow(JChar('a')), "Sub.narrow(short)")
+
+    def testManyOverloads(self):
+        obj = self.DT.ManySub()
+        jutil = jpype.java.util
+        args = [self.builder, self.string, jpype.java.lang.Thread(), jutil.ArrayList(),
+                jutil.HashMap(), jutil.Random(), jutil.Date(), jutil.BitSet(),
+                jutil.Locale.ROOT, jutil.UUID(1, 1)]
+        self.assertEqual([obj.many(arg) for arg in args],
+                         ["Many.many(%s)" % JObject(arg).getClass().getSimpleName() for arg in args])
+        self.assertEqual(obj.many(self.integer), "ManySub.many(Object)")
+
+    def testStatic(self):
+        # In a call on the class the object is an argument of the static method.
+        self.assertEqual(self.DT.Static.self(self.DT.StaticSub()), self.DT.javaStatic())
+        StaticArray = self.DT.StaticArray
+        self.assertEqual(StaticArray.self(StaticArray()), self.DT.javaStaticArray())
+
+    @common.skipOnAndroid("defines a class from class file bytes")
+    def testMissingClassInSignature(self):
+        name = 'jpype.overloads.MissingType$'
+        loader = self.DT.PartialLoader()
+        with self.assertRaises(JClass('java.lang.ClassNotFoundException')):
+            loader.loadClass(name + 'Absent')
+        obj = JClass(name + 'PartialSub', loader=loader)()
+        self.assertEqual(obj.list(self.string), "PartialSub.list(Object)")
+
+
 class DispatchCacheHierarchyTestCase(common.JPypeTestCase):
     """The overload cache belongs to each class's dispatch.  A method is
     shared by the dispatches of its class and its subclasses, which have

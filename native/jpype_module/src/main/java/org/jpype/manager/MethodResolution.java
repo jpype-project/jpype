@@ -16,9 +16,14 @@
 package org.jpype.manager;
 
 import java.lang.reflect.Executable;
+import java.lang.reflect.GenericArrayType;
+import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
+import java.lang.reflect.Type;
+import java.lang.reflect.TypeVariable;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.BitSet;
 import java.util.HashMap;
 import java.util.LinkedList;
 import java.util.List;
@@ -41,6 +46,7 @@ public class MethodResolution
   boolean covered = false;
   Executable executable;
   List<MethodResolution> children = new ArrayList<>();
+  private int index = -1;
 
   MethodResolution(Executable method)
   {
@@ -83,7 +89,8 @@ public class MethodResolution
           continue;
 
         if (isMoreSpecificThan(m1.executable, m2.executable)
-                && !isMoreSpecificThan(m2.executable, m1.executable))
+                && !isMoreSpecificThan(m2.executable, m1.executable)
+                && isComparable(m1.executable, m2.executable))
         {
           m1.children.add(m2);
         }
@@ -110,6 +117,89 @@ public class MethodResolution
       }
     }
     return out;
+  }
+
+  /**
+   * Get which overloads are more specific than which others.
+   * <p>
+   * This belongs to the class the methods are called on, as an inherited
+   * method does not know the overloads that a subclass adds.
+   *
+   * @param overloads is a sorted list, from least to most specific. Methods
+   * may have been left out since it was sorted.
+   * @return null if there is nothing to choose, or a set of bits. With n
+   * overloads numbered from most to least specific, the bit i*n+j is set if i
+   * is more specific than j.
+   */
+  static long[] getPrecedence(List<MethodResolution> overloads)
+  {
+    int n = overloads.size();
+    if (n < 2)
+      return null;
+    int i = n;
+    for (MethodResolution ov : overloads)
+      ov.index = --i;
+    BitSet bits = new BitSet(n * n);
+    for (MethodResolution ov : overloads)
+    {
+      for (MethodResolution ch : ov.children)
+      {
+        // One that was left out of the list has no number.
+        if (ch.index >= 0)
+          bits.set(ov.index * n + ch.index);
+      }
+    }
+    return bits.toLongArray();
+  }
+
+  /**
+   * Check if the first method may go before the second one, if its parameters
+   * are more specific.
+   * <p>
+   * Java never puts a variable arity method before a fixed one, it compares
+   * the type that a type variable stands for, and in a call on the class it
+   * takes only static methods. isMoreSpecificThan does not know this, so do
+   * not let such a method go before one that a subclass or an unrelated type
+   * declares.
+   */
+  private static boolean isComparable(Executable method1, Executable method2)
+  {
+    return method2.getDeclaringClass().isAssignableFrom(method1.getDeclaringClass())
+            || !((method1.isVarArgs() && !method2.isVarArgs())
+            || isStatic(method1) != isStatic(method2)
+            || isErased(method1) || isErased(method2));
+  }
+
+  private static boolean isStatic(Executable method)
+  {
+    return Modifier.isStatic(method.getModifiers());
+  }
+
+  /**
+   * Check if a method takes more than it does in Java source, where a type
+   * variable of the class stands for the type that a subclass gives it.
+   */
+  private static boolean isErased(Executable method)
+  {
+    if (method instanceof Method && ((Method) method).isBridge())
+      return true;
+    try
+    {
+      for (Type type : method.getGenericParameterTypes())
+      {
+        while (type instanceof GenericArrayType)
+          type = ((GenericArrayType) type).getGenericComponentType();
+        if (type instanceof TypeVariable
+                && ((TypeVariable<?>) type).getGenericDeclaration() instanceof Class)
+          return true;
+      }
+      return false;
+    } catch (RuntimeException | LinkageError ex)
+    {
+      // The signature names a class that is missing, or is malformed. The
+      // method itself can still be called.
+      return true;
+    }
   }
 
   // Table for primitive rules
@@ -163,6 +253,11 @@ public class MethodResolution
   /**
    * Determine is a executable is more specific than another.
    * <p>
+   * Of two instance methods only the parameters count, as in Java (JLS
+   * 15.12.2.5), and not the classes that declare them. A static method is
+   * compared with the object as the first parameter of the instance method,
+   * as in a call on the class.
+   * <p>
    * This is public so that we can debug from within jpype.
    *
    * @param method1
@@ -174,10 +269,13 @@ public class MethodResolution
     List<Class<?>> param1 = new ArrayList<>(Arrays.asList(method1.getParameterTypes()));
     List<Class<?>> param2 = new ArrayList<>(Arrays.asList(method2.getParameterTypes()));
 
-    if (!Modifier.isStatic(method1.getModifiers()))
-      param1.add(0, method1.getDeclaringClass());
-    if (!Modifier.isStatic(method2.getModifiers()))
-      param2.add(0, method2.getDeclaringClass());
+    if (isStatic(method1) != isStatic(method2))
+    {
+      if (!isStatic(method1))
+        param1.add(0, method1.getDeclaringClass());
+      if (!isStatic(method2))
+        param2.add(0, method2.getDeclaringClass());
+    }
 
     // Special handling is needed for varargs as it may chop or expand.
     // we have 4 cases for a varargs methods
@@ -301,8 +399,6 @@ public class MethodResolution
 
   public static boolean isMoreSpecificThan(List<Class<?>> param1, List<Class<?>> param2)
   {
-    // FIXME need to consider resolving mixing of static and non-static
-    // Methods here.
     if (param1.size() != param2.size())
       return false;
 

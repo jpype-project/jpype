@@ -122,6 +122,7 @@ JNIEXPORT jlong JNICALL Java_org_jpype_manager_TypeFactoryNative_defineMethodDis
 		jlong clsPtr,
 		jstring name,
 		jlongArray overloadPtrs,
+		jlongArray precedence,
 		jint modifiers)
 {
 	JPJavaFrame frame = JPJavaFrame::external(env);
@@ -129,9 +130,13 @@ JNIEXPORT jlong JNICALL Java_org_jpype_manager_TypeFactoryNative_defineMethodDis
 	auto* cls = (JPClass*) clsPtr;
 	JPMethodList overloadList;
 	convert(frame, overloadPtrs, overloadList);
+	vector<uint64_t> precedenceBits;
+	if (precedence != nullptr)
+		convert(frame, precedence, precedenceBits);
 	string cname = frame.toStringUTF8(name);
 	JP_TRACE(cname);
-	auto* dispatch = new JPMethodDispatch(cls, cname, overloadList, modifiers);
+	auto* dispatch = new JPMethodDispatch(cls, cname, overloadList,
+			std::move(precedenceBits), modifiers);
 	return (jlong) dispatch;
 	JP_JAVA_CATCH(0);  // GCOVR_EXCL_LINE
 }
@@ -407,13 +412,11 @@ JNIEXPORT jlong JNICALL Java_org_jpype_manager_TypeFactoryNative_defineMethod(
 		JNIEnv *env, jobject self, jlong contextPtr,
 		jlong cls, jstring name,
 		jobject method,
-		jlongArray overloadList, jint modifiers)
+		jint modifiers)
 {
 	JPJavaFrame frame = JPJavaFrame::external(env);
 	JP_JAVA_TRY("JPTypeFactory_defineMethod");
 	jmethodID mid = frame.FromReflectedMethod(method);
-	JPMethodList cover;
-	convert(frame, overloadList, cover);
 	string cname = frame.toStringUTF8(name);
 	JP_TRACE(cname);
 	return (jlong) (new JPMethod(
@@ -421,7 +424,6 @@ JNIEXPORT jlong JNICALL Java_org_jpype_manager_TypeFactoryNative_defineMethod(
 			(JPClass*) cls,
 			cname,
 			method, mid,
-			cover,
 			modifiers));
 	JP_JAVA_CATCH(0);
 }

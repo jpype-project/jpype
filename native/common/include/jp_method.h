@@ -29,7 +29,6 @@ public:
 			const string& name,
 			jobject mth,
 			jmethodID mid,
-			JPMethodList& moreSpecific,
 			jint modifiers);
 
 	~JPMethod() override;
@@ -60,10 +59,26 @@ public:
 	 *
 	 */
 	JPMatch::Type matches(JPJavaFrame &frame, JPMethodMatch& match, bool isInstance, JPPyObjectVector& args);
+
+	/** The phases in which Java looks for a method (JLS 15.12.2), the first
+	 * one highest. */
+	enum Invocation
+	{
+		_variable = 0, // by packing arguments into a variable arity array
+		_loose = 1, // with boxing or unboxing
+		_strict = 2 // by subtyping and widening alone
+	} ;
+
 	JPPyObject invoke(JPJavaFrame &frame, JPMethodMatch& match, JPPyObjectVector& arg, bool instance);
 	JPPyObject invokeCallerSensitive(JPMethodMatch& match, JPPyObjectVector& arg, bool instance);
 	jobject getReceiver(JPJavaFrame& frame, JPMethodMatch& match);
 	JPValue invokeConstructor(JPJavaFrame &frame, JPMethodMatch& match, JPPyObjectVector& arg);
+
+	/** The class that declares this method. */
+	JPClass* getClass() const
+	{
+		return m_Class;
+	}
 
 	bool isAbstract() const
 	{
@@ -105,10 +120,22 @@ public:
 		return JPModifier::isCallerSensitive(m_Modifiers);
 	}
 
+	/** Check if Java takes the arguments of a match as this method does, and
+	 * in no later phase (JLS 15.12.2) than the method of another match.
+	 *
+	 * JPype converts more than Java does, such as an int to a Long.  An int,
+	 * float, bool or str has the type that the same literal has in Java, and a
+	 * numpy scalar that of its size.
+	 */
+	bool isJavaCall(JPJavaFrame &frame, JPMethodMatch& match, JPMethodMatch& otherMatch) const;
+
+	/** The phase in which Java finds this method for the arguments of a match,
+	 * 1 to 3, or 0 if Java does not take them. */
+	int getJavaPhase(JPJavaFrame &frame, JPMethodMatch& match) const;
+
 	string toString() const;
 
 	string matchReport(JPPyObjectVector& args);
-	bool checkMoreSpecificThan(JPMethod* other) const;
 
 	jobject getJava()
 	{
@@ -131,7 +158,6 @@ private:
 	JPClass*                 m_ReturnType{};
 	JPClassList              m_ParameterTypes;
 	std::atomic<bool>        m_ParametersReady{false};
-	JPMethodList             m_MoreSpecificOverloads;
 	jint                     m_Modifiers{};
 } ;
 

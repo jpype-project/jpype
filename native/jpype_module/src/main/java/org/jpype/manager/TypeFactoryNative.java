@@ -81,7 +81,6 @@ public class TypeFactoryNative implements TypeFactory
           long cls,
           String name,
           Executable method,
-          long[] overloadList,
           int modifiers);
 
   @Override
@@ -97,6 +96,7 @@ public class TypeFactoryNative implements TypeFactory
           long cls,
           String name,
           long[] overloadList,
+          long[] precedence,
           int modifiers);
 
   @Override
