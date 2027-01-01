@@ -21,10 +21,13 @@ import java.lang.reflect.Array;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Executable;
 import java.lang.reflect.Field;
+import java.lang.reflect.GenericArrayType;
 import java.lang.reflect.Member;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.lang.reflect.Proxy;
+import java.lang.reflect.Type;
+import java.lang.reflect.TypeVariable;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.nio.Buffer;
@@ -899,6 +902,8 @@ public class TypeManager
       }
       if (isCallerSensitive(target))
         modifiers |= ModifierCode.CALLER_SENSITIVE.value;
+      if (method.isBridge() ? hasBridged(method, overloads) : hasTypeVariable(method))
+        modifiers |= ModifierCode.ERASED.value;
 
       ov.ptr = typeFactory.defineMethod(context,
               desc.classPtr,
@@ -912,6 +917,51 @@ public class TypeManager
       desc.methodCounter++;
     }
     return overloadPtrs;
+  }
+
+  /**
+   * Check if a parameter has the type of a type variable of the class. A
+   * subclass may give it a type, and then Java takes less than the method does.
+   */
+  private static boolean hasTypeVariable(Method method)
+  {
+    try
+    {
+      for (Type type : method.getGenericParameterTypes())
+      {
+        while (type instanceof GenericArrayType)
+          type = ((GenericArrayType) type).getGenericComponentType();
+        if (type instanceof TypeVariable
+                && ((TypeVariable<?>) type).getGenericDeclaration() instanceof Class)
+          return true;
+      }
+      return false;
+    } catch (RuntimeException | LinkageError ex)
+    {
+      // The signature names a class that is missing, or is malformed. The
+      // method itself can still be called.
+      return true;
+    }
+  }
+
+  /**
+   * Check if a bridge method calls one with narrower parameters, which Java
+   * uses in its place. A bridge that only makes the method of a class that is
+   * not public accessible does not.
+   */
+  private static boolean hasBridged(Method bridge, List<MethodResolution> overloads)
+  {
+    Class<?>[] wide = bridge.getParameterTypes();
+    for (MethodResolution ov : overloads)
+    {
+      Class<?>[] narrow = ov.executable.getParameterTypes();
+      boolean found = !((Method) ov.executable).isBridge() && narrow.length == wide.length;
+      for (int i = 0; found && i < wide.length; i++)
+        found = wide[i].isAssignableFrom(narrow[i]);
+      if (found)
+        return true;
+    }
+    return false;
   }
 
   static boolean hasCallerSensitive = false;

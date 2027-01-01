@@ -75,7 +75,7 @@ public:
 	 *
 	 * JPype converts more than Java does, such as an int to a byte.  Such a
 	 * match gives _variable.  An int, float, bool or str has the type that
-	 * the same literal has in Java.
+	 * the same literal has in Java, and a numpy scalar that of its size.
 	 */
 	Invocation getInvocation(JPJavaFrame &frame, JPMethodMatch& match);
 
@@ -131,6 +131,17 @@ public:
 	bool isCallerSensitive() const
 	{
 		return JPModifier::isCallerSensitive(m_Modifiers);
+	}
+
+	/** True if the parameters may take more than they do in Java. */
+	bool isErased() const
+	{
+		return JPModifier::isErased(m_Modifiers);
+	}
+
+	bool isBridge() const
+	{
+		return JPModifier::isBridge(m_Modifiers);
 	}
 
 	string toString() const;

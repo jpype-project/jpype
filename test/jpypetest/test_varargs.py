@@ -133,6 +133,9 @@ class VarArgsTestCase(common.JPypeTestCase):
             lambda: o.mixed(s), lambda: o.mixed(s, s),
             lambda: F(s).made, lambda: F(s, s).made,
             lambda: F.onClass(o, i), lambda: o.onClass(i),
+            lambda: F.single(jpype.JFloat(1.5)), lambda: F.single(jpype.JDouble(1.5)),
+            lambda: o.whole(jpype.JLong(5)), lambda: o.whole(i), lambda: o.whole(jpype.JShort(5)),
+            lambda: o.whole(jpype.JByte(5)), lambda: o.huge(i),
         ]
         expected = [str(x) for x in F.javaChoices()]
         self.assertEqual(len(calls), len(expected))
@@ -170,9 +173,20 @@ class VarArgsTestCase(common.JPypeTestCase):
         import numpy as np
         F = jpype.JClass('jpype.varargs.FixedFirst')
         self.assertEqual(F.real(np.float64(1e300)), 'double 1.0E300')
-        self.assertEqual(F.real(np.float32(1.5)), 'double 1.5')
+        self.assertEqual(F.real(np.float32(1.5)), 'float 1.5')
         self.assertEqual(F.widen(np.int32(5)), 'long')
         self.assertEqual(F.flag(np.bool_(True)), 'boolean')
+        # Java does not take a float for a Double, nor a long for an Integer.
+        self.assertEqual(F.single(np.float32(1.5)), 'double...')
+        self.assertEqual(F.single(np.float16(1.5)), 'double...')
+        self.assertEqual(F.single(np.float64(1.5)), 'Double')
+        for kind in (np.int64, np.uint32, np.int8, np.uint16):
+            with self.subTest(kind=kind):
+                self.assertEqual(F().whole(kind(5)), 'Integer' if kind is np.uint16 else 'long...')
+        self.assertEqual(F().whole(np.int32(5)), 'Integer')
+        # An array has the methods of a number, but is none.
+        self.assertEqual(F().whole(np.array([5, 6])), 'long...')
+        self.assertEqual(F().flags(np.array([1.5]), 1), 'boolean,int...')
 
     def testFixedFirstIntSize(self):
         """ The choice for a small int is not used for one that needs a
@@ -184,12 +198,38 @@ class VarArgsTestCase(common.JPypeTestCase):
                 F.box(2**40)
             with self.assertRaises(TypeError):
                 F.small(5)
+            self.assertEqual(F().huge(5), 'Number')
+            self.assertEqual(F().huge(2**64), 'double...')
 
     def testFixedFirstUndecided(self):
         """ If Java could not choose among the fixed methods, the one of
         variable arity is still called. """
         F = jpype.JClass('jpype.varargs.FixedFirst')
         self.assertEqual(F.tie(jpype.JInt(1), jpype.JInt(2)), 'int,int...')
+
+    def testFixedFirstTypeVariable(self):
+        """ A method is not put first because of what its type variable is
+        erased to, as a subclass may give it a type that does not fit. """
+        G = jpype.JClass('jpype.varargs.FixedFirstGeneric')
+        o = G.OfInteger()
+        bounded = G.BoundedInteger()
+        i = self.Integer(1)
+        s = jpype.JString('a')
+        null = jpype.JObject(None, jpype.JString)
+        calls = [
+            (o, 'plain', s), (o, 'plain', i), (o, 'replaced', s),
+            (o, 'replaced', null), (o, 'replaced', i), (G.OfNumber(), 'narrow', i),
+            (o, 'array', self.StringA([])), (o, 'array', jpype.JArray(self.Integer)([])),
+            (o, 'ofMethod', s), (bounded, 'bounded', s), (bounded, 'bounded', i),
+            (G.Visible(), 'visible', jpype.JInt(1)),
+        ]
+        expected = [str(x) for x in G.javaChoices()]
+        self.assertEqual([str(getattr(obj, name)(arg)) for obj, name, arg in calls],
+                         expected)
+        self.assertEqual([str(getattr(type(obj), name)(obj, arg)) for obj, name, arg in calls],
+                         expected)
+        self.assertEqual(o.plain('a'), 'String...')
+        self.assertEqual(o.replaced('a'), 'String...')
 
     def testVariableOnPurpose(self):
         """ An array of the element type calls the varargs method. """
