@@ -1,0 +1,2 @@
+The tracer (built with ``ENABLE_TRACING``) is now safe to use from several threads, with a per-thread indent and one line per event giving the thread number, time, depth and a kind letter.
+``project/tracetools/trace_summary.py`` summarises the resulting traces.

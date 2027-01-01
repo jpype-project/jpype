@@ -955,6 +955,32 @@ the fault to specific location where it failed.
 To use the logger in a function start the ``JP_TRACE_IN(function_name)`` which will
 open a ``try catch`` block.
 
+Each event is written as one line, safe to use with several threads. The
+leading fields are separated by single spaces, so a script can split them
+without parsing the free text::
+
+    <thread> <seconds> <depth> <kind> <indent><name> [id=<ptr>] [key=value ...] [msg=<text>]
+
+* ``thread``: small per-thread number, in order of first trace output.
+* ``seconds``: monotonic time with microseconds.
+* ``depth``: the nesting level of the calling thread. The name is indented
+  two spaces per level so the call tree reads naturally.
+* ``kind``: ``E`` enter, ``X`` exit, ``R`` exit by exception, ``J`` JNI,
+  ``P`` Python object, ``L`` lock, ``N`` note.
+* ``msg=`` is always last and holds the rest of the line, such as the
+  exception text of an ``R`` line. In ``msg=`` a backslash is written as
+  ``\\``, a newline as ``\n`` and a carriage return as ``\r``. Spaces (and
+  tabs) in names are replaced by ``_``.
+
+For example::
+
+    2 0.512300 1 E   JPClass::newInstance id=0x7f1c0c001a30
+    2 0.512411 2 J     NewObject id=0x7f1c0c002b10
+    2 0.512502 1 X   JPClass::newInstance
+
+The script ``project/tracetools/trace_summary.py`` summarizes a trace per
+thread (open calls, last events), which is useful for hangs and crashes.
+
 The JPype tracer can be augmented with the Python tracing module to give
 a very good picture of both JPype and Python states at the time of the crash.
 To use the Python tracing, start Python with... ::
