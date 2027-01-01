@@ -16,6 +16,8 @@
 #ifndef JP_MATCH_H
 #define JP_MATCH_H
 
+#include <memory>
+
 class JPConversion;
 
 class JPMatch
@@ -62,10 +64,17 @@ private:
 
 public:
 	JPMatch::Type type;
+	// Set by a conversion that looked at this object's contents (length,
+	// elements, attributes, ...) rather than only its type.  A match
+	// depending on contents must not be cached by type.
+	bool contentDependent{false};
 	JPConversion *conversion;
 	JPJavaFrame *frame;
 	PyObject *object;
 	void *closure;
+	// The int that __index__ gives.  The copies of a match share it, so that
+	// the choice between overloads runs this user code only once.
+	std::shared_ptr<JPPyObject> index;
 
 private:
 	bool m_SlotResolved;
@@ -92,10 +101,39 @@ public:
 	std::vector<JPMatch> m_Arguments;
 	JPMatch::Type m_Type;
 	bool m_IsVarIndirect;
+	// Each argument is exactly of the type of its parameter.  The object that
+	// an instance method is called on does not count.
+	bool m_IsExactArguments{false};
 	char m_Offset;
 	char m_Skip;
 	long m_Hash{-1};
 	JPMethod* m_Overload{nullptr};
+
+	/** True if no conversion tried so far depended on an argument's
+	 * contents, so the result is decided by the argument types. */
+	bool isCacheable() const
+	{
+		for (const auto& arg : m_Arguments)
+			if (arg.contentDependent)
+				return false;
+		return true;
+	}
+
+	/** Take over what another copy of this match found to depend on the
+	 * contents of an argument. */
+	void addContentDependent(const JPMethodMatch& other)
+	{
+		for (size_t i = 0; i < m_Arguments.size(); i++)
+			m_Arguments[i].contentDependent |= other.m_Arguments[i].contentDependent;
+	}
+
+	/** Become a copy of another match.  Both keep what either of them found to
+	 * depend on the contents of an argument. */
+	void take(JPMethodMatch& other)
+	{
+		other.addContentDependent(*this);
+		*this = other;
+	}
 } ;
 
 #endif /* JP_MATCH_H */

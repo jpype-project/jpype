@@ -172,6 +172,13 @@ inline bool isProxy(jlong modifier)
 	return (modifier & 0x02000000) == 0x02000000;
 }
 
+// A method that may take more than it does in Java, for which the type of a
+// parameter comes from a type variable
+inline bool isErased(jlong modifier)
+{
+	return (modifier & 0x04000000) == 0x04000000;
+}
+
 inline bool isConstructor(jlong modifier)
 {
 	return (modifier & 0x10000000) == 0x10000000;

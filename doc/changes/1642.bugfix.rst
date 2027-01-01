@@ -1,0 +1,13 @@
+Fixed the overload chosen for a call depending on earlier calls when the
+choice depends on an argument's contents rather than its type: the
+elements of a list, tuple, numpy array or other buffer, the length of a
+string (only a one character string converts to ``char``), the interfaces
+of a ``JProxy``, the defaults of a Python function, an attribute checked by
+a ``JConversion``, or a ``JConversion`` ``isinstance`` check that looks at
+the object, such as a runtime checkable ``typing.Protocol``.  For example,
+after ``h([1.5])`` had chosen ``h(double[])``, ``h([1, 2])`` reused it
+instead of reporting the ambiguity with ``h(long[])``.  Calls that depend
+on contents are no longer served from the cache, or are cached under the
+deciding property (string length, proxy interfaces, function defaults);
+calls whose overload depends only on the argument types are cached as
+before.

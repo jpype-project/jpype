@@ -29,7 +29,6 @@ public:
 			const string& name,
 			jobject mth,
 			jmethodID mid,
-			JPMethodList& moreSpecific,
 			jint modifiers);
 
 	~JPMethod() override;
@@ -60,10 +59,53 @@ public:
 	 *
 	 */
 	JPMatch::Type matches(JPJavaFrame &frame, JPMethodMatch& match, bool isInstance, JPPyObjectVector& args);
+
+	/** The phases in which Java looks for a method (JLS 15.12.2), the first
+	 * one highest. */
+	enum Invocation
+	{
+		_variable = 0, // by packing arguments into a variable arity array
+		_loose = 1, // with boxing or unboxing
+		_strict = 2 // by subtyping and widening alone
+	} ;
+
+	/** Get the phase in which Java finds this method for the arguments of a
+	 * successful match.
+	 *
+	 * JPype converts more than Java does, such as an int to a byte.  Such a
+	 * match gives _variable.  An int, float, bool or str has the type that
+	 * the same literal has in Java, and a numpy scalar that of its size.  An
+	 * int of either has none if it does not fit in a long, or would lose digits.
+	 */
+	Invocation getInvocation(JPJavaFrame &frame, JPMethodMatch& match);
+
+	/** Check that every parameter of this method could be passed on to
+	 * another method with as many. */
+	bool isMoreSpecificInvocation(JPJavaFrame &frame, JPMethod* other);
+
+	/** Check if a match rounds an int from Python to a float or double.
+	 *
+	 * @param record is the working copy, which records that this depends on
+	 * the value.
+	 */
+	bool isRounding(JPMethodMatch& match, JPMethodMatch& record);
+
+	/** Check if a match makes Infinity of a Python number that is too large
+	 * for a float. */
+	bool isInfinite(JPMethodMatch& match);
+
+	/** Check if a match turns an int from Python into a boolean. */
+	bool isIntToBoolean(JPMethodMatch& match);
 	JPPyObject invoke(JPJavaFrame &frame, JPMethodMatch& match, JPPyObjectVector& arg, bool instance);
 	JPPyObject invokeCallerSensitive(JPMethodMatch& match, JPPyObjectVector& arg, bool instance);
 	jobject getReceiver(JPJavaFrame& frame, JPMethodMatch& match);
 	JPValue invokeConstructor(JPJavaFrame &frame, JPMethodMatch& match, JPPyObjectVector& arg);
+
+	/** The class that declares this method. */
+	JPClass* getClass() const
+	{
+		return m_Class;
+	}
 
 	bool isAbstract() const
 	{
@@ -105,10 +147,33 @@ public:
 		return JPModifier::isCallerSensitive(m_Modifiers);
 	}
 
+	/** True if the parameters may take more than they do in Java. */
+	bool isErased() const
+	{
+		return JPModifier::isErased(m_Modifiers);
+	}
+
+	bool isBridge() const
+	{
+		return JPModifier::isBridge(m_Modifiers);
+	}
+
+	/** Check if Java takes the arguments of a match as this method does, and
+	 * in no later phase (JLS 15.12.2) than the method of another match.
+	 *
+	 * JPype converts more than Java does, such as an int to a Long.  An int,
+	 * float, bool or str has the type that the same literal has in Java, and a
+	 * numpy scalar that of its size.
+	 */
+	bool isJavaCall(JPJavaFrame &frame, JPMethodMatch& match, JPMethodMatch& otherMatch) const;
+
+	/** The phase in which Java finds this method for the arguments of a match,
+	 * 1 to 3, or 0 if Java does not take them. */
+	int getJavaPhase(JPJavaFrame &frame, JPMethodMatch& match) const;
+
 	string toString() const;
 
 	string matchReport(JPPyObjectVector& args);
-	bool checkMoreSpecificThan(JPMethod* other) const;
 
 	jobject getJava()
 	{
@@ -128,10 +193,13 @@ private:
 	string                   m_Name;
 	JPObjectRef              m_Method;
 	jmethodID                m_MethodID{};
+	/** Get the type that an argument of a match converts to, or the primitive
+	 * type if that is a boxed one. */
+	JPClass* getUnboxedType(JPMethodMatch& match, size_t i) const;
+
 	JPClass*                 m_ReturnType{};
 	JPClassList              m_ParameterTypes;
 	std::atomic<bool>        m_ParametersReady{false};
-	JPMethodList             m_MoreSpecificOverloads;
 	jint                     m_Modifiers{};
 } ;
 
