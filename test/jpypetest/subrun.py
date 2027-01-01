@@ -232,12 +232,16 @@ def _prepare(orig, individual=False):
             self.name = name
             self.__name__ = name
             self.__qualname__ = "%s.%s" % (clsname, name)
+            self.__globals__ = globals()
 
         def __call__(self):
             ProxyClass._client.execute(_hook, filename, clsname, self.name)
 
     for k, v in orig.__dict__.items():
-        if k.startswith("test"):
+        # Only wrap what unittest would collect.  A test disabled with
+        # @unittest.SkipTest is an exception instance, not a function, and
+        # must stay uncollected here too.
+        if k.startswith("test") and callable(v):
             test = ProxyMethod("_" + k)
             test.__name__ = k
             type.__setattr__(ProxyClass, k, test)
@@ -247,5 +251,10 @@ def _prepare(orig, individual=False):
     type.__setattr__(ProxyClass, "_setUpClass", orig.setUpClass)
     type.__setattr__(ProxyClass, "_tearDown", orig.tearDown)
     type.__setattr__(ProxyClass, "_tearDownClass", orig.tearDownClass)
+
+    # All tests of the class share one subprocess (ProxyClass._client) and its
+    # IPC queues, so they must not be run concurrently by pytest-run-parallel.
+    # threadUnsafe is a no-op when the plugin or pytest is unavailable.
+    common.threadUnsafe(ProxyClass)
 
     return ProxyClass

@@ -14,6 +14,7 @@
    See NOTICE file for details.
  *****************************************************************************/
 #include <algorithm>
+#include <atomic>
 #include <cstddef>
 #include <Python.h>
 #include <frameobject.h>
@@ -88,7 +89,9 @@ struct PyJPClass
 	// same reason (see those field comments): it's a permanent, JVM-lifetime
 	// edge that must stay invisible to the cyclic GC rather than become an
 	// uncollectable 2-node cycle tp_clear can never actually break.
-	PyObject *nullBoxed;
+	// Published once with a compare-and-swap and never replaced: null-ness
+	// is recognised by identity with this object.
+	std::atomic<PyObject*> nullBoxed{nullptr};
 } ;
 
 PyObject* PyJPClassMagic = nullptr;
@@ -164,16 +167,35 @@ PyObject* PyJPClass_GetNullBoxed(PyTypeObject* type)
 {
 	if (type == nullptr || Py_TYPE(type) != (PyTypeObject*) PyJPClass_Type)
 		return nullptr;
-	return ((PyJPClass*) type)->nullBoxed;
+	return ((PyJPClass*) type)->nullBoxed.load(std::memory_order_acquire);
 }
 
-void PyJPClass_SetNullBoxed(PyTypeObject* type, PyObject* obj)
+// Returns a new reference to the null singleton of "type": the one another
+// thread published first, otherwise "obj", which is then cached.  A new
+// reference, so the result stays valid after the caller drops its own
+// reference to "obj".  Without a wrapper type there is no cache, and "obj"
+// itself is returned.
+PyObject* PyJPClass_GetOrSetNullBoxed(PyTypeObject* type, PyObject* obj)
 {
+	Py_XINCREF(obj); // the caller's reference
 	if (type == nullptr || Py_TYPE(type) != (PyTypeObject*) PyJPClass_Type)
-		return;
-	Py_XINCREF(obj);
-	Py_XDECREF(((PyJPClass*) type)->nullBoxed);
-	((PyJPClass*) type)->nullBoxed = obj;
+		return obj;
+	// Keep the first singleton that wins.  Replacing it would leave any
+	// instance already handed out no longer identical to the cached one,
+	// which is how null-ness is recognised for the reconstructing boxed
+	// families (Long/Short/Byte/Boolean/Character), and would free an object
+	// a concurrent reader may still use.
+	Py_XINCREF(obj); // the cache's reference, if we win
+	PyObject *expected = nullptr;
+	if (((PyJPClass*) type)->nullBoxed.compare_exchange_strong(
+			expected, obj, std::memory_order_acq_rel))
+		return obj;
+	// Lost: drop both references to ours and return the published one.  The
+	// cache keeps it for the life of the type.
+	Py_XDECREF(obj);
+	Py_XDECREF(obj);
+	Py_INCREF(expected);
+	return expected;
 }
 
 /**
@@ -211,9 +233,13 @@ static int PyJPClass_traverse(PyJPClass *self, visitproc visit, void *arg)
 	// outgoing edges from this object while other objects (e.g. the
 	// wrapper_descriptors in tp_dict) still count their incoming edge to
 	// us - causing a gc refcount underflow assertion at shutdown.
-	if (PyType_Type.tp_traverse((PyObject*) self, visit, arg) != 0)
-		return -1; // GCOVR_EXCL_LINE
-	Py_VISIT(self->m_Doc);
+	// tp_traverse must hand the visitor's own result back, not a fixed -1.
+	int r = PyType_Type.tp_traverse((PyObject*) self, visit, arg);
+	if (r != 0)
+		return r; // GCOVR_EXCL_LINE
+	r = PyJPSlot_visit((PyObject*) self, &self->m_Doc, visit, arg);
+	if (r != 0)
+		return r; // GCOVR_EXCL_LINE
 	// self->tp_concrete is the one genuinely OWNED edge in the abstract/
 	// concrete pair (see the struct PyJPClass field comments) -- but is
 	// deliberately not visited here anyway: it is a permanent, JVM-lifetime
@@ -240,7 +266,8 @@ static int PyJPClass_traverse(PyJPClass *self, visitproc visit, void *arg)
 static int PyJPClass_clear(PyJPClass *self)
 {
 	PyType_Type.tp_clear((PyObject*) self);
-	Py_CLEAR(self->m_Doc);
+	PyObject *doc = PyJPSlot_take((PyObject*) self, &self->m_Doc);
+	Py_XDECREF(doc);
 	return 0;
 }
 
@@ -461,7 +488,7 @@ PyObject* PyJPClass_FromSpecWithBases(PyType_Spec *spec, PyObject *bases, Py_ssi
 	((PyJPClass*) type)->tp_concrete = nullptr;
 	((PyJPClass*) type)->tp_abstract = nullptr;
 	((PyJPClass*) type)->tp_jvalue = nullptr;
-	((PyJPClass*) type)->nullBoxed = nullptr;
+	((PyJPClass*) type)->nullBoxed.store(nullptr, std::memory_order_relaxed);
 
 	PyType_Ready(type);
 	PyDict_SetItemString(type->tp_dict, "__module__", PyUnicode_FromString("_jpype"));
@@ -635,7 +662,7 @@ int PyJPClass_init(PyObject *self, PyObject *args, PyObject *kwargs)
 	((PyJPClass*) self)->tp_concrete = nullptr;
 	((PyJPClass*) self)->tp_abstract = nullptr;
 	((PyJPClass*) self)->tp_jvalue = nullptr;
-	((PyJPClass*) self)->nullBoxed = nullptr;
+	((PyJPClass*) self)->nullBoxed.store(nullptr, std::memory_order_relaxed);
 
 	// Call the type init
 	int rc = PyType_Type.tp_init(self, args, nullptr);
@@ -809,9 +836,15 @@ static bool PyJPClass_hasMetaDataDescriptor(PyTypeObject *meta, PyObject *name)
 		PyObject *dict = ((PyTypeObject*) PyTuple_GetItem(mro, i))->tp_dict;
 		if (dict == nullptr)
 			continue;
-		PyObject *attr = PyDict_GetItem(dict, name);
+		PyObject *attr = nullptr;
+		if (PyDict_GetItemRef(dict, name, &attr) < 0)
+			PyErr_Clear(); // GCOVR_EXCL_LINE
 		if (attr != nullptr)
-			return Py_TYPE(attr)->tp_descr_set != nullptr;
+		{
+			bool data = Py_TYPE(attr)->tp_descr_set != nullptr;
+			Py_DECREF(attr);
+			return data;
+		}
 	}
 	return false;
 }
@@ -1063,12 +1096,25 @@ static PyObject *PyJPClass_hints(PyJPClass *self, PyObject *closure)
 		return nullptr;
 	JPPyObject hints = JPPyObject::use(cls->getHints());
 	if (hints.get() == nullptr)
-		Py_RETURN_NONE; // GCOVR_EXCL_LINE only triggered if JClassPost failed
+		Py_RETURN_NONE; // not published yet, or the class failed to initialize
+	return hints.keep();
+	JP_PY_CATCH(nullptr);
+}
 
-	if (PyObject_HasAttrString((PyObject*) self, "returns") == 1)
-		return hints.keep();
-
-	// Copy in info.
+// Describe which Python types the conversion rules of this class accept and
+// return, sorted into six lists, as a types.SimpleNamespace.  It is built on
+// every call and shared with nobody, so concurrent callers and concurrent
+// JConversion registrations need no coordination.  Only introspection uses
+// it.  (The _hints getter used to store these lists on the shared hints
+// object, which raced with registrations and other readers.)
+static PyObject *PyJPClass_conversionInfo(PyJPClass *self, PyObject *)
+{
+	JP_PY_TRY("PyJPClass_conversionInfo");
+	self = PyJPClass_real((PyObject*) self);
+	PyJPModule_getContext();
+	JPClass *cls = PyJPClass_getJPClass(self);
+	if (cls == nullptr)
+		return nullptr;
 	JPConversionInfo info;
 	JPPyObject ret = JPPyObject::call(PyList_New(0));
 	JPPyObject implicit = JPPyObject::call(PyList_New(0));
@@ -1082,14 +1128,16 @@ static PyObject *PyJPClass_hints(PyJPClass *self, PyObject *closure)
 	info.exact = exact.get();
 	info.expl = expl.get();
 	info.none = none.get();
-	self->m_Class->getConversionInfo(info);
-	PyObject_SetAttrString(hints.get(), "returns", ret.get());
-	PyObject_SetAttrString(hints.get(), "implicit", implicit.get());
-	PyObject_SetAttrString(hints.get(), "exact", exact.get());
-	PyObject_SetAttrString(hints.get(), "explicit", expl.get());
-	PyObject_SetAttrString(hints.get(), "none", none.get());
-	PyObject_SetAttrString(hints.get(), "attributes", attribs.get());
-	return hints.keep();
+	cls->getConversionInfo(info);
+
+	JPPyObject kwargs = JPPyObject::call(Py_BuildValue("{sOsOsOsOsOsO}",
+			"returns", ret.get(), "implicit", implicit.get(),
+			"exact", exact.get(), "explicit", expl.get(),
+			"none", none.get(), "attributes", attribs.get()));
+	JPPyObject types = JPPyObject::call(PyImport_ImportModule("types"));
+	JPPyObject ns = JPPyObject::call(PyObject_GetAttrString(types.get(), "SimpleNamespace"));
+	JPPyObject args = JPPyObject::call(PyTuple_New(0));
+	return PyObject_Call(ns.get(), args.get(), kwargs.get());
 	JP_PY_CATCH(nullptr);
 }
 
@@ -1102,13 +1150,13 @@ static int PyJPClass_setHints(PyObject *self, PyObject *value, PyObject *closure
 	JPClass *cls = PyJPClass_getJPClass((PyJPClass*) self, PyExc_AttributeError);
 	if (cls == nullptr)
 		return -1;
-	PyObject *hints = cls->getHints();
-	if (hints != nullptr)
+	// Check and set in one step: two concurrent setters must not both succeed,
+	// the second would drop the hints the first one published.
+	if (!cls->setHints(value))
 	{
 		PyErr_SetString(PyExc_AttributeError, "_hints can't be set");
 		return -1;
 	}
-	cls->setHints(value);
 	return 0;
 	JP_PY_CATCH(-1);
 }
@@ -1443,20 +1491,20 @@ static PyObject *PyJPClass_getDoc(PyJPClass *self, void *ctxt)
 	JP_PY_TRY("PyJPMethod_getDoc");
 	self = PyJPClass_real((PyObject*) self);
 	JPJavaFrame frame = JPJavaFrame::outer();
-	if (self->m_Doc)
-	{
-		Py_INCREF(self->m_Doc);
-		return self->m_Doc;
-	}
+	PyObject *cached = PyJPSlot_peek((PyObject*) self, &self->m_Doc);
+	if (cached != nullptr)
+		return cached;
+
+	// Concurrent callers may each build the documentation; the first one published wins (see PyJPSlot_publish).
+	// Waiting for another builder could deadlock: _jclassDoc creates class wrappers (type factory monitor), and the
+	// monitor holder may be running a customizer that reads this __doc__.
 
 	// Pack the arguments
 	{
 		JP_TRACE("Pack arguments");
 		JPPyObject args = JPPyTuple_Pack(self);
 		JP_TRACE("Call Python");
-		self->m_Doc = PyObject_Call(_JClassDoc, args.get(), nullptr);
-		Py_XINCREF(self->m_Doc);
-		return self->m_Doc;
+		return PyJPSlot_publish((PyObject*) self, &self->m_Doc, PyObject_Call(_JClassDoc, args.get(), nullptr));
 	}
 	JP_PY_CATCH(nullptr);
 }
@@ -1465,9 +1513,7 @@ int PyJPClass_setDoc(PyJPClass *self, PyObject *obj, void *ctxt)
 {
 	JP_PY_TRY("PyJPClass_setDoc");
 	self = PyJPClass_real((PyObject*) self);
-	Py_CLEAR(self->m_Doc);
-	self->m_Doc = obj;
-	Py_XINCREF(self->m_Doc);
+	PyJPSlot_replace((PyObject*) self, &self->m_Doc, obj);
 	return 0;
 	JP_PY_CATCH(-1);
 }
@@ -1521,6 +1567,7 @@ static PyMethodDef classMethods[] = {
 	{"_convertToJava", (PyCFunction) PyJPClass_convertToJava, METH_O, ""},
 	{"_cast", (PyCFunction) PyJPClass_cast, METH_O, ""},
 	{"_canCast", (PyCFunction) PyJPClass_canCast, METH_O, ""},
+	{"_conversionInfo", (PyCFunction) PyJPClass_conversionInfo, METH_NOARGS, ""},
 	{"__getitem__", (PyCFunction) PyJPClass_array, METH_O | METH_COEXIST, ""},
 	{"_customize", (PyCFunction) PyJPClass_customize, METH_VARARGS, ""},
 	{nullptr},
@@ -1916,6 +1963,13 @@ void PyJPClass_hook(JPJavaFrame &frame, JPClass* cls)
 	self->m_Class = cls;
 	PyJPValue_assignJavaSlot(frame, (PyObject*) self, JPValue(context->_java_lang_Class,
 			(jobject) self->m_Class->getJavaClass()));
+
+	// Attach the hints before the wrapper is published.  Once setHost() has
+	// run, other threads find the class, and without its hints they would
+	// skip its user conversions and pick another overload.
+	JP_TRACE("set hints");
+	JPPyObject hints = JPPyObject::call(PyObject_Call(_JClassHints, args.get(), nullptr));
+	cls->setHints(hints.get());
 
 	// Attach the cache  (adds reference, thus wrapper lives to end of JVM)
 	JP_TRACE("set host");
