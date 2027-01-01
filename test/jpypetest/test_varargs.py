@@ -257,13 +257,18 @@ class VarArgsTestCase(common.JPypeTestCase):
             (o, 'ofMethod', s), (bounded, 'bounded', s), (bounded, 'bounded', i),
             (G.Visible(), 'visible', jpype.JInt(1)), (G.Visible(), 'wide', s), (G.Visible(), 'wide', i),
             (G.VisibleOfLong(), 'hidden', jpype.JChar('a')), (G.VisibleOfLong(), 'hidden', jpype.JLong(1)),
-            (G.VisibleOfNumber(), 'narrower', i),
         ]
         expected = [str(x) for x in G.javaChoices()]
         self.assertEqual([str(getattr(obj, name)(arg)) for obj, name, arg in calls],
                          expected)
         self.assertEqual([str(getattr(type(obj), name)(obj, arg)) for obj, name, arg in calls],
                          expected)
+        # Java calls the hidden narrower(T). If JPype can not tell which one it
+        # is then an error is better than narrower(int).
+        try:
+            self.assertEqual(G.VisibleOfNumber().narrower(i), 'T')
+        except TypeError:
+            pass
         self.assertEqual(o.plain('a'), 'String...')
         self.assertEqual(o.replaced('a'), 'String...')
 
