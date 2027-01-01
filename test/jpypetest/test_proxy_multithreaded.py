@@ -19,6 +19,7 @@ from jpype import *
 import common
 import time
 
+pytestmark = common.threadUnsafeMark
 
 class C:
     def testMethodInt(self):

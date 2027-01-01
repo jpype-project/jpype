@@ -1,0 +1,1 @@
+CI runs the test suite on free-threaded CPython 3.14t without the global interpreter lock, three times in random order, as a non-blocking leg.

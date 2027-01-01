@@ -15,7 +15,11 @@
  *****************************************************************************/
 #ifndef JP_CLASSHINTS_H
 #define JP_CLASSHINTS_H
+
 #include <atomic>
+#include <memory>
+#include <mutex>
+#include <vector>
 
 class JPConversion
 {
@@ -99,13 +103,59 @@ public:
 
 	void getInfo(JPClass *cls, JPConversionInfo &info);
 
-	bool m_ConvertJava;
+	std::atomic<bool> m_ConvertJava{false};
 
 	/** Changed whenever a conversion is added to any class, so an overload
 	 * chosen before can be chosen again. */
 	static std::atomic<long> s_Generation;
+
 private:
-	std::list<JPConversion*> conversions;
+	/** An append-only array of conversions that readers walk without a lock.
+	 *
+	 * The list is read on every overload resolution, possibly while another
+	 * thread registers a JConversion.  A reader loads the current block and
+	 * its size with acquire loads and reads the first size entries; those
+	 * entries are never written again.  A writer holds m_Lock, stores the new
+	 * entry past the end and then publishes the larger size.  When a block is
+	 * full it copies it into one of twice the capacity and publishes that.
+	 *
+	 * A reader may still walk a replaced block, so blocks are only freed with
+	 * the hints.  Their capacities double, so all blocks together take at
+	 * most twice the final one: memory stays linear in the number of
+	 * registrations.  The conversions live as long as the hints too
+	 * (m_Owned), so every pointer in an old block stays valid.
+	 */
+	struct Block
+	{
+		explicit Block(size_t capacity)
+		: m_Capacity(capacity), m_Items(new JPConversion*[capacity])
+		{
+		}
+		const size_t m_Capacity;
+		std::atomic<size_t> m_Size{0};
+		std::unique_ptr<JPConversion*[]> m_Items;
+	} ;
+
+	struct Lane
+	{
+		std::atomic<Block*> m_Current{nullptr};    // the published block, one of m_Blocks
+		std::vector<std::unique_ptr<Block>> m_Blocks; // every block, guarded by m_Lock
+	} ;
+
+	/** Append a conversion to a lane and take ownership of it. */
+	void append(Lane &lane, JPConversion *conversion);
+
+	/** Visit the conversions in match order: exclusions first, newest first,
+	 * then the other conversions in registration order.  Stops when visit
+	 * returns true.
+	 */
+	template <class Visit>
+	void forEach(Visit visit) const;
+
+	JPMutex m_Lock;
+	std::vector<std::unique_ptr<JPConversion>> m_Owned; // owns every conversion, guarded by m_Lock
+	Lane m_Excludes;    // excludeConversion, matched before all others
+	Lane m_Conversions; // type and attribute conversions
 } ;
 
 extern JPConversion *hintsConversion;
