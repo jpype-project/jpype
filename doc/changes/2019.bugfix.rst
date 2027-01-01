@@ -1,0 +1,3 @@
+Fixed the macOS ``/usr/libexec/java_home`` fallback returning the Java home
+folder as :obj:`bytes` instead of the path of the JVM library, and letting an
+error escape when the command failed or was missing.
