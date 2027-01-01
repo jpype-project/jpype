@@ -97,12 +97,14 @@ static jobject getPackage(JPJavaFrame &frame, PyObject *self)
 
 	// The name is NULL with an exception set if __name__ was deleted or
 	// replaced by a non-string.
-	const char *name = PyModule_GetName(self);
-	if (name == nullptr)
+	const char *utf8 = PyModule_GetName(self);
+	if (utf8 == nullptr)
 	{
 		PyErr_SetString(PyExc_AttributeError, "Java package has no valid __name__");
 		return nullptr;
 	}
+	// Another thread can replace __name__ during the call.
+	string name = utf8;
 	// Attempt to load the object.
 	jo =	frame.getPackage(name);
 
@@ -117,7 +119,7 @@ static jobject getPackage(JPJavaFrame &frame, PyObject *self)
 	}
 
 	// Otherwise, this is a bad package.
-	PyErr_Format(PyExc_AttributeError, "Java package '%s' is not valid", name);
+	PyErr_Format(PyExc_AttributeError, "Java package '%s' is not valid", name.c_str());
 	return nullptr;
 }
 

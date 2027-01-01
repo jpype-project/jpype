@@ -1,0 +1,1 @@
+Fixed a deadlock between two threads that look up Java packages, by ``import``, ``dir()`` or an attribute of a ``JPackage``, when a class loader takes a lock of its own.

@@ -120,11 +120,13 @@ public class JPypePackage
    */
   public String[] getContents()
   {
+    // This may call the class loaders, so it can't be under the lock.
+    Map<String, URI> contents = checkCache();
+
     // Paths into a jar file system are only valid while that file system is
     // open, and another thread may close it to make room for its own.
     synchronized (JPypePackageManager.FS_LOCK)
     {
-      checkCache();
       ArrayList<String> out = new ArrayList<>();
       for (String key : contents.keySet())
       {
@@ -290,13 +292,29 @@ public class JPypePackage
     }
   }
 
-  void checkCache()
+  /**
+   * Scan the package again if the class path has changed since the last scan.
+   *
+   * The lock covers only the two fields, so that no thread can see the new
+   * code with the old contents.  Two threads may both scan.
+   *
+   * @return the current contents, which are never modified.
+   */
+  Map<String, URI> checkCache()
   {
     int current = classLoader.getCode();
-    if (this.code == current)
-      return;
-    this.code = current;
-    this.contents = JPypePackageManager.getContentMap(pkg);
+    synchronized (JPypePackageManager.FS_LOCK)
+    {
+      if (this.code == current)
+        return this.contents;
+    }
+    Map<String, URI> scanned = JPypePackageManager.getContentMap(pkg);
+    synchronized (JPypePackageManager.FS_LOCK)
+    {
+      this.code = current;
+      this.contents = scanned;
+    }
+    return scanned;
   }
 
 }
