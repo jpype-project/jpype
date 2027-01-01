@@ -88,6 +88,9 @@ JNIEXPORT void JNICALL Java_org_jpype_ref_JPypeReferenceNative_wake
 	try
 	{
 		JPContext* context = JPContext_global;
+		// Java just collected.  Python may not call Java again for a long
+		// time, so free here what the next Java collection can take.
+		context->releasePending(env);
 		context->m_GC->triggered();
 	} catch (...) // GCOVR_EXCL_LINE
 	{

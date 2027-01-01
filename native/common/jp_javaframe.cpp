@@ -49,6 +49,7 @@ JPJavaFrame::JPJavaFrame(JNIEnv* p_env, int size, bool outer)
 			assertJVMRunning((JPContext*)context, JP_STACKINFO());
 		}
 		m_Env = context->getEnv();
+		context->releasePending(m_Env);
 	}
 
 	// Create a memory management frame to live in

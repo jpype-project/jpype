@@ -1,0 +1,3 @@
+Fixed a leak: a Java object whose last Python reference was dropped, or
+collected, on a thread that had not used Java was never freed.  The thread is
+still not attached to the JVM for it.

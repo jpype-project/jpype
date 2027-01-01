@@ -16,6 +16,7 @@
 #ifndef JP_CONTEXT_H
 #define JP_CONTEXT_H
 #include <jpype.h>
+#include <atomic>
 #include <list>
 
 /** JPClass is a bit heavy when we just need to hold a
@@ -151,6 +152,16 @@ public:
 	void ReleaseGlobalRef(jobject obj);
 	void ReleaseWeakGlobalRef(jweak obj);
 
+	/** Delete the references that threads without a JNIEnv left behind.
+	 *
+	 * Must be called from a thread attached to the JVM.
+	 */
+	void releasePending(JNIEnv* env)
+	{
+		if (m_Pending.load(std::memory_order_relaxed) != nullptr)
+			deletePending(env);
+	}
+
 	// JPype services
 
 	JPTypeManager* getTypeManager()
@@ -200,6 +211,7 @@ public:
 private:
 
 	void loadEntryPoints(const string& path);
+	void deletePending(JNIEnv* env);
 
 	jint(JNICALL * CreateJVM_Method)(JavaVM **pvm, void **penv, void *args){};
 	jint(JNICALL * GetCreatedJVMs_Method)(JavaVM **pvm, jsize size, jsize * nVms){};
@@ -210,6 +222,14 @@ private:
 	JavaVM *m_JavaVM{};
 	// Set once DestroyJavaVM has run; a later shutdown has nothing to do.
 	bool m_Destroyed = false;
+
+	// References released by threads that are not attached, newest first.
+	struct PendingRef
+	{
+		jobject ref;
+		PendingRef* next;
+	} ;
+	std::atomic<PendingRef*> m_Pending{nullptr};
 
 	// Java half
 	JPObjectRef m_JavaContext;

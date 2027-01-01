@@ -22,6 +22,7 @@
 #include "jp_platform.h"
 #include "jp_gc.h"
 #include <atomic>
+#include <new>
 #include <thread>
 
 #ifdef WIN32
@@ -572,13 +573,41 @@ void JPContext::ReleaseGlobalRef(jobject obj)
 		return;
 
 	// Get the environment and release the resource if we can.
-	// Do not attach the thread if called from an unattached thread it is
-	// likely a shutdown anyway.
+	// Do not attach the thread if called from an unattached thread.  This
+	// runs from destructors on any thread that runs the garbage collector,
+	// during a shutdown too, and a thread that the user detached must stay
+	// detached.  Leave the reference for a thread that is attached instead.
 	JNIEnv* env;
 	jint res = m_JavaVM->functions->GetEnv(m_JavaVM, (void**) &env, USE_JNI_VERSION);
 	if (res != JNI_EDETACHED)
+	{
 		env->functions->DeleteGlobalRef(env, obj);
+		return;
+	}
+
+	// After a shutdown the references are gone, and nobody would take it.
+	if (!isRunning())
+		return;
+	auto* pending = new (std::nothrow) PendingRef{obj, m_Pending.load(std::memory_order_relaxed)};
+	if (pending == nullptr)
+		return;  // GCOVR_EXCL_LINE
+	while (!m_Pending.compare_exchange_weak(pending->next, pending,
+			std::memory_order_release, std::memory_order_relaxed))
+		;
 	JP_TRACE_OUT;
+}
+
+void JPContext::deletePending(JNIEnv* env)
+{
+	// Taking the whole list at once gives each reference to one thread only.
+	PendingRef* pending = m_Pending.exchange(nullptr, std::memory_order_acquire);
+	while (pending != nullptr)
+	{
+		PendingRef* next = pending->next;
+		env->DeleteGlobalRef(pending->ref);
+		delete pending;
+		pending = next;
+	}
 }
 
 void JPContext::ReleaseWeakGlobalRef(jweak obj)
