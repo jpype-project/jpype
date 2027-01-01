@@ -132,22 +132,88 @@ public class BoxedOverload
     }
   }
 
-  // The last two methods make a boolean of an int.
-  public static class Truth
+  public static class AnyTruth<T>
   {
-    public static String f(long a, Object b)
+    public String f(Boolean a, T b)
     {
-      return "long, Object";
+      return "Boolean, T";
+    }
+  }
+
+  public static class ObjectTruth extends AnyTruth<Comparable>
+  {
+    public String f(Object a, Boolean b)
+    {
+      return "Object, Boolean";
     }
 
-    public static String f(boolean a, Long b)
+    public String f(Object... a)
     {
-      return "boolean, Long";
+      return "Object...";
     }
 
-    public static String f(boolean a, Object b)
+    public String f(Comparable a, Object... b)
     {
-      return "boolean, Object";
+      return "Comparable, Object...";
+    }
+  }
+
+  // The last method makes a boolean of an int.
+  public static class Truth extends ObjectTruth
+  {
+    public String f(Comparable a, Comparable b)
+    {
+      return "Comparable, Comparable";
+    }
+
+    public String f(Boolean a, Comparable b)
+    {
+      return "Boolean, Comparable";
+    }
+  }
+
+  public static class Second
+  {
+    public static String f(Long a, Long b)
+    {
+      return "Long, Long";
+    }
+
+    public static String f(Long a, Object b)
+    {
+      return "Long, Object";
+    }
+  }
+
+  // Java takes an int for neither of these.
+  public static class Neither
+  {
+    public static String f(Long a, Long b)
+    {
+      return "Long, Long";
+    }
+
+    public static String f(Number a, Long b)
+    {
+      return "Number, Long";
+    }
+  }
+
+  public static class Order
+  {
+    public static String f(Object a, CharSequence b)
+    {
+      return "Object, CharSequence";
+    }
+
+    public static String f(Long a, Object b)
+    {
+      return "Long, Object";
+    }
+
+    public static String f(Object a, Object b)
+    {
+      return "Object, Object";
     }
   }
 

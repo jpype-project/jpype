@@ -97,9 +97,31 @@ class BoxedOverloadTestCase(common.JPypeTestCase):
                 pass
 
     def testNotBoolean(self):
-        for args in ((5, 1), (2**63, 1)):
-            with self.subTest(args=args), self.assertRaises((TypeError, OverflowError)):
-                self.cls.Truth.f(*args)
+        """An error is better than a boolean."""
+        with self.assertRaises((TypeError, OverflowError)):
+            self.cls.Truth().f(2**63, 2**31)
+
+    @common.requireNumpy
+    def testNotKnown(self):
+        """Java has no unsigned byte, so the call stays as it is."""
+        import numpy as np
+        self.assertEqual(self.cls.Second.f(1, 1), "Long, Long")
+        self.assertEqual(self.cls.Second.f(JLong(1), 1), "Long, Object")
+        self.assertEqual(self.cls.Second.f(np.uint8(200), 1), "Long, Long")
+
+    def testNoneInJava(self):
+        self.assertEqual(self.cls.Neither.f(1, 1), "Long, Long")
+
+    def testOrder(self):
+        """A call does not depend on the one before it."""
+        def call():
+            try:
+                return str(self.cls.Order.f(2**40, "a"))
+            except TypeError:
+                return "ambiguous"
+        first = call()
+        self.assertEqual(self.cls.Order.f(1, "a"), "Object, CharSequence")
+        self.assertEqual(call(), first)
 
     def testTypeVariable(self):
         """The other method may not take the value in Java."""
