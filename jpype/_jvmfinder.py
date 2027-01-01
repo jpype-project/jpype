@@ -358,6 +358,7 @@ class WindowsJVMFinder(JVMFinder):
     """
     reg_keys = [r"SOFTWARE\JavaSoft\Java Runtime Environment",
                 r"SOFTWARE\JavaSoft\JRE",
+                r"SOFTWARE\JavaSoft\JDK",
                 ]
     # Library file name
     _libfile = "jvm.dll"
@@ -388,15 +389,16 @@ class WindowsJVMFinder(JVMFinder):
 
         for location in WindowsJVMFinder.reg_keys:
             try:
-                jreKey = winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, location)
-                cv = winreg.QueryValueEx(jreKey, "CurrentVersion")
-                versionKey = winreg.OpenKey(jreKey, cv[0])
-                winreg.CloseKey(jreKey)
-
-                cv = winreg.QueryValueEx(versionKey, "RuntimeLib")
-                winreg.CloseKey(versionKey)
-
-                return cv[0]
+                with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, location) as key:
+                    version = winreg.QueryValueEx(key, "CurrentVersion")[0]
+                    with winreg.OpenKey(key, version) as versionKey:
+                        try:
+                            return winreg.QueryValueEx(versionKey, "RuntimeLib")[0]
+                        except FileNotFoundError:
+                            home = winreg.QueryValueEx(versionKey, "JavaHome")[0]
+                            dll = os.path.join(home, "bin", "server", "jvm.dll")
+                            if os.path.isfile(dll):
+                                return dll
             except OSError:
                 pass
         return None

@@ -1,0 +1,2 @@
+find windows jdk installations registered under ``JavaSoft\JDK`` when
+``JAVA_HOME`` is unset and no jre registry entry is available.

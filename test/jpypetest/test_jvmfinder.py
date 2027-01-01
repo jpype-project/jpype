@@ -33,7 +33,6 @@ import common
 class JVMFinderTest(unittest.TestCase):
     """
     test some methods to obtain a jvm.
-    TODO: add windows (need to mock registry)
     """
 
     def test_find_libjvm(self):
@@ -163,6 +162,40 @@ class JVMFinderTest(unittest.TestCase):
             finder._get_from_bin()
             self.assertEqual(
                 pathmock.dirname.mock_calls[0][1], (finder._java,))
+
+    def test_windows_jdk_registry(self):
+        registry = mock.MagicMock()
+        keys = {r"SOFTWARE\JavaSoft\JDK": {"CurrentVersion": "17"},
+                "17": {"RuntimeLib": "jdk.dll"}}
+
+        def open_key(parent, name):
+            if name not in keys:
+                raise FileNotFoundError(name)
+            key = mock.MagicMock()
+            key.__enter__.return_value = key
+            key.values = keys[name]
+            return key
+
+        def query(key, name):
+            if name not in key.values:
+                raise FileNotFoundError(name)
+            return key.values[name], 1
+
+        registry.OpenKey.side_effect = open_key
+        registry.QueryValueEx.side_effect = query
+        with mock.patch.dict(sys.modules, {"winreg": registry}):
+            find = WindowsJVMFinder._get_from_registry
+            self.assertEqual(find(), "jdk.dll")
+            with tempfile.TemporaryDirectory() as home:
+                dll = pathlib.Path(home, "bin", "server", "jvm.dll")
+                dll.parent.mkdir(parents=True)
+                keys["17"] = {"JavaHome": home}
+                self.assertIsNone(find())
+                dll.touch()
+                self.assertEqual(find(), str(dll))
+                keys[r"SOFTWARE\JavaSoft\JRE"] = {"CurrentVersion": "8"}
+                keys["8"] = {"RuntimeLib": "jre.dll"}
+                self.assertEqual(find(), "jre.dll")
 
     @unittest.skipIf(sys.platform != "win", "only on windows")
     def testWindowsRegistry(self):
