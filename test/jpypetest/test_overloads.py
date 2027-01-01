@@ -585,6 +585,26 @@ class ObjectOverloadsTestCase(common.JPypeTestCase):
             with self.assertRaises(TypeError):
                 JArray(Number)([value])
 
+    def testLargeInt(self):
+        """An int is not rounded to a double where Object's method is there."""
+        impl = JClass('jpype.overloads.ObjectOverloads$OfDoubleImpl')()
+        interface = JClass('jpype.overloads.ObjectOverloads$OfDouble')
+        for obj in (impl, JObject(impl, interface)):
+            for _ in range(2):
+                for value in (1, 2**53):
+                    self.assertEqual(obj.equals(value), "OfDouble.equals(Double) %d" % value)
+                for value in (2**53 + 1, 2**64 + 1):
+                    with self.subTest(cls=type(obj), value=value):
+                        with self.assertRaisesRegex(TypeError, "Ambiguous"):
+                            obj.equals(value)
+        impl = JClass('jpype.overloads.ObjectOverloads$OfDoublesImpl')()
+        interface = JClass('jpype.overloads.ObjectOverloads$OfDoubles')
+        for obj in (impl, JObject(impl, interface)):
+            with self.subTest(cls=type(obj)):
+                self.assertIs(obj.equals(2**53 + 1), False)
+                with self.assertRaises((TypeError, OverflowError)):
+                    obj.equals(2**64 + 1)
+
     def testDeclaredAgain(self):
         """An interface that overloads nothing keeps Object's methods."""
         obj = JObject(self.impl, self.Same)

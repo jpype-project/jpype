@@ -82,6 +82,13 @@ public:
 	/** Check that every parameter of this method could be passed on to
 	 * another method with as many. */
 	bool isMoreSpecificInvocation(JPJavaFrame &frame, JPMethod* other);
+
+	/** Check if a match rounds a Python int to a float or double.
+	 *
+	 * @param record is the working copy, which records that this depends on
+	 * the value.
+	 */
+	bool isRounding(JPMethodMatch& match, JPMethodMatch& record);
 	JPPyObject invoke(JPJavaFrame &frame, JPMethodMatch& match, JPPyObjectVector& arg, bool instance);
 	JPPyObject invokeCallerSensitive(JPMethodMatch& match, JPPyObjectVector& arg, bool instance);
 	jobject getReceiver(JPJavaFrame& frame, JPMethodMatch& match);

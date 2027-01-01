@@ -134,6 +134,30 @@ public class ObjectOverloads
     }
   }
 
+  public interface OfDouble
+  {
+    default String equals(Double a)
+    {
+      return "OfDouble.equals(Double) " + a.longValue();
+    }
+  }
+
+  public static class OfDoubleImpl implements OfDouble
+  {
+  }
+
+  public interface OfDoubles
+  {
+    default String equals(double... a)
+    {
+      return "OfDoubles.equals(double...)";
+    }
+  }
+
+  public static class OfDoublesImpl implements OfDoubles
+  {
+  }
+
   public static class OfNumberImpl implements OfNumber
   {
   }

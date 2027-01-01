@@ -66,8 +66,11 @@ bool JPMethodDispatch::isMoreSpecific(JPJavaFrame& frame, JPMethodMatch& match, 
 
 	// The order is Java's only for arguments that Java takes.  Within a class
 	// and its bases it counts for the others too, but it must not choose
-	// between types that do not know each other.
-	return (!mixed && method->getClass()->isAssignableFrom(frame, other->getClass()))
+	// between types that do not know each other.  An overload of an interface
+	// does not hide the method of Object from an int that it would round.
+	return (!mixed && method->getClass()->isAssignableFrom(frame, other->getClass())
+			&& !(other->getClass() == JPContext_global->_java_lang_Object
+			&& method->getClass()->isInterface() && method->isRounding(match, otherMatch)))
 			|| method->isJavaCall(frame, match, otherMatch);
 }
 
