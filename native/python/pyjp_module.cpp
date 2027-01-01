@@ -83,6 +83,7 @@ PyObject* _JDeprecationWarning = nullptr;
 PyObject* _JClassPre = nullptr;
 PyObject* _JClassPost = nullptr;
 PyObject* _JClassFailed = nullptr;
+PyObject* _JClassHints = nullptr;
 PyObject* _JClassDoc = nullptr;
 PyObject* _JMethodDoc = nullptr;
 PyObject* _JMethodAnnotations = nullptr;
@@ -131,6 +132,9 @@ void PyJPModule_loadResources(PyObject* module)
 		_JClassFailed = PyObject_GetAttrString(module, "_jclassFailed");
 		JP_PY_CHECK();
 		Py_INCREF(_JClassFailed);
+		_JClassHints = PyObject_GetAttrString(module, "_jclassHints");
+		JP_PY_CHECK();
+		Py_INCREF(_JClassHints);
 		JP_PY_CHECK();
 		_JClassDoc = PyObject_GetAttrString(module, "_jclassDoc");
 		JP_PY_CHECK();
@@ -219,22 +223,20 @@ PyObject* PyJP_GetAttrDescriptor(PyTypeObject *type, PyObject *attr_name)
 		if (type2->tp_dict == NULL)
 			continue;
 
-		PyObject *res = PyDict_GetItem(type2->tp_dict, attr_name);
+		PyObject *res = nullptr;
+		if (PyDict_GetItemRef(type2->tp_dict, attr_name, &res) < 0)
+			return nullptr;
 		if (res)
-		{
-			Py_INCREF(res);
 			return res;
-		}
 	}
 
 	// Last check is id in the parent
 	{
-		PyObject *res = PyDict_GetItem(Py_TYPE(type)->tp_dict, attr_name);
+		PyObject *res = nullptr;
+		if (PyDict_GetItemRef(Py_TYPE(type)->tp_dict, attr_name, &res) < 0)
+			return nullptr;
 		if (res)
-		{
-			Py_INCREF(res);
 			return res;
-		}
 	}
 
 	return nullptr;

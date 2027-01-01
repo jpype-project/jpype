@@ -1,0 +1,1 @@
+Fixed a race on free-threaded Python in which a thread could see a Java method without its parameter types on first use and report "No matching overloads" for a method that exists.
