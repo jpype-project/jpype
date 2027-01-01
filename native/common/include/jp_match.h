@@ -16,6 +16,8 @@
 #ifndef JP_MATCH_H
 #define JP_MATCH_H
 
+#include <memory>
+
 class JPConversion;
 
 class JPMatch
@@ -70,6 +72,9 @@ public:
 	JPJavaFrame *frame;
 	PyObject *object;
 	void *closure;
+	// The int that __index__ gives.  The copies of a match share it, so that
+	// the choice between overloads runs this user code only once.
+	std::shared_ptr<JPPyObject> index;
 
 private:
 	bool m_SlotResolved;

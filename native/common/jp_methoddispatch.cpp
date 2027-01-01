@@ -86,6 +86,12 @@ bool JPMethodDispatch::findOverload(JPJavaFrame& frame, JPMethodMatch &bestMatch
 	PyJPModuleFault_throw(compile_hash("JPMethodDispatch::findOverload::resolve"));
 #endif
 
+	for (auto & a : bestMatch.m_Arguments)
+	{
+		if (PyIndex_Check(a.object) && !PyLong_Check(a.object))
+			a.index = std::make_shared<JPPyObject>();
+	}
+
 	// We need two copies of the match.  One to hold the best match we have
 	// found, and one to hold the test of the next overload.
 	JPMethodMatch match = bestMatch;
