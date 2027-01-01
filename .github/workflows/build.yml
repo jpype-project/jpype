@@ -1,7 +1,12 @@
 # JPype CI: build and test (port of the Azure pipeline .azure/build.yml).
 #
 # - Python comes from .github/actions/setup-python: actions/setup-python for
-#   current versions and pre-releases, uv for 3.8 and 3.9.
+#   current versions and pre-releases, uv for 3.8 and 3.9 and for the
+#   free-threaded build (`freethreaded: true`, *_py3XXt_*).
+# - The free-threaded leg runs without the global interpreter lock
+#   (PYTHON_GIL=0), three times in random order.  It does not block a merge
+#   yet (continue-on-error): it shows whether the races fixed for #1515 stay
+#   fixed, while the rest of that work is still being merged.
 # - Every platform tests the oldest and the newest supported Python; Linux
 #   also covers the versions in between.
 # - macOS coverage is limited to the oldest and newest supported Python/JDK
@@ -119,28 +124,66 @@ jobs:
           name: documentation
           path: build/html
 
+  # Coverage runs on the oldest and the newest LTS JDK.  Code that only runs
+  # on one of them (a branch for JDK 21+, a JNI path only older JDKs take)
+  # is otherwise reported as uncovered.  A third run uses the free-threaded
+  # build without the global interpreter lock: the branches that only a lost
+  # race between threads takes never run under the lock.  Codecov merges the
+  # uploads.
   coverage:
-    name: Coverage
+    name: Coverage (JDK ${{ matrix.java }}${{ matrix.freethreaded && ', free-threaded' || '' }})
     needs: deps
     runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        java: ["11", "25"]
+        include:
+          - {java: "17", python: "3.14", freethreaded: true}
     permissions:
       contents: read
       id-token: write  # Codecov upload (OIDC)
     # A hung test must not hold the run for the default 6 h.
     timeout-minutes: 60
+    # Like the free-threaded test leg, it reports but does not fail the run.
+    continue-on-error: ${{ matrix.freethreaded == true }}
     steps:
       - uses: actions/checkout@v6
       - uses: ./.github/actions/setup-python
+        with:
+          version: ${{ matrix.python || '3.12' }}
+          freethreaded: ${{ matrix.freethreaded && 'true' || 'false' }}
+      # See the test job.
+      - name: Keep the global interpreter lock off
+        if: ${{ matrix.freethreaded }}
+        run: echo "PYTHON_GIL=0" >> "$GITHUB_ENV"
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
-          java-version: "11"
+          java-version: ${{ matrix.java }}
           cache: maven
       - uses: ./.github/actions/test-jars
+      # polars has no free-threaded wheel (see the test job).
       - name: Install requirements
-        run: uv pip install gcovr pytest-cov -r test-requirements.txt numpy
+        env:
+          FREETHREADED: ${{ matrix.freethreaded && 'true' || 'false' }}
+        run: |
+          if [ "$FREETHREADED" = "true" ]; then
+            grep -v -E '^polars' test-requirements.txt > "$RUNNER_TEMP/requirements.txt"
+          else
+            cp test-requirements.txt "$RUNNER_TEMP/requirements.txt"
+          fi
+          uv pip install gcovr pytest-cov -r "$RUNNER_TEMP/requirements.txt" numpy
+      # Without the lock, threads bump the same coverage counters at once and
+      # lose increments (gcovr then reports negative hits); atomic updates
+      # keep the counts exact.
       - name: Build
+        env:
+          CXXFLAGS: ${{ matrix.freethreaded && '-fprofile-update=atomic' || '' }}
         run: pip install -e . --config-setting cmake.args="-DENABLE_COVERAGE=ON" -vv
+      - name: Check that the global interpreter lock stays off
+        if: ${{ matrix.freethreaded }}
+        run: python -c "import sys, jpype; assert not sys._is_gil_enabled(), 'global interpreter lock is enabled'"
       - name: Build java tests
         run: ant -f test
       - name: Test
@@ -191,7 +234,7 @@ jobs:
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v7
         with:
-          name: Test Results (coverage)
+          name: Test Results (coverage, JDK ${{ matrix.java }}${{ matrix.freethreaded && ', free-threaded' || '' }})
           path: test_coverage.xml
           if-no-files-found: ignore
 
@@ -212,6 +255,8 @@ jobs:
       id-token: write  # Codecov upload (OIDC)
     runs-on: ${{ matrix.os || 'ubuntu-24.04' }}
     timeout-minutes: 60
+    # The free-threaded leg reports its result but does not fail the run.
+    continue-on-error: ${{ matrix.freethreaded == true }}
     strategy:
       fail-fast: false
       matrix:
@@ -227,6 +272,8 @@ jobs:
           - {name: linux_py314_jdk11, python: "3.14", jdk: "11"}
           - {name: linux_py313_jdk25, python: "3.13", jdk: "25"}
           - {name: linux_py315_jdk25, python: "3.15", jdk: "25"}
+          # Free-threaded, without the global interpreter lock
+          - {name: linux_py314t_jdk17, python: "3.14", freethreaded: true, jdk: "17"}
           # Windows
           - {name: windows_py38_jdk11, os: windows-2022, python: "3.8", jdk: "11"}
           - {name: windows_py311_jdk17, os: windows-2022, python: "3.11", jdk: "17", option_sets: "--interrupt=false;--jvm-arg=-Xrs;--jvm-arg=-Xint"}
@@ -237,13 +284,21 @@ jobs:
           - {name: mac_py315_jdk25, os: macos-15, arch: arm64, python: "3.15", jdk: "25", fast: true}
     env:
       # Codecov flags as on Azure ($(Agent.OS)), so the flag history continues.
-      CODECOV_FLAG: ${{ matrix.os == 'windows-2022' && 'Windows_NT' || startsWith(matrix.os, 'macos') && 'Darwin' || 'Linux' }}-py${{ matrix.python }}-jdk${{ matrix.jdk }}
+      CODECOV_FLAG: ${{ matrix.os == 'windows-2022' && 'Windows_NT' || startsWith(matrix.os, 'macos') && 'Darwin' || 'Linux' }}-py${{ matrix.python }}${{ matrix.freethreaded && 't' || '' }}-jdk${{ matrix.jdk }}
     steps:
       - uses: actions/checkout@v6
       - uses: ./.github/actions/setup-python
         with:
           version: ${{ matrix.python }}
           architecture: ${{ matrix.arch || 'x64' }}
+          freethreaded: ${{ matrix.freethreaded && 'true' || 'false' }}
+      # _jpype does not declare yet that it runs without the global
+      # interpreter lock, so importing it would turn the lock back on.
+      # PYTHON_GIL=0 keeps it off for every later step and the test
+      # subprocesses.
+      - name: Keep the global interpreter lock off
+        if: ${{ matrix.freethreaded }}
+        run: echo "PYTHON_GIL=0" >> "$GITHUB_ENV"
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
@@ -263,16 +318,31 @@ jobs:
           python -c "import glob, subprocess, sys; subprocess.check_call([sys.executable, '-m', 'uv', 'pip', 'install', '-v', glob.glob('dist/*.tar.gz')[0]])"
           cd ..
           python -c "import jpype"
-      # Without numpy (and anything that hard-depends on it, e.g. pandas) on
-      # the skip_numpy leg, so it actually exercises jpype's numpy-optional
-      # code paths.
+      - name: Check that the global interpreter lock stays off
+        if: ${{ matrix.freethreaded }}
+        working-directory: ${{ runner.temp }}
+        run: python -c "import sys, jpype; assert not sys._is_gil_enabled(), 'global interpreter lock is enabled'"
+      # Without the packages that cannot be installed on this leg:
+      # - skip_numpy: numpy and anything that hard-depends on it (e.g.
+      #   pandas), so this leg actually exercises jpype's numpy-optional code
+      #   paths.
+      # - free-threaded: polars, which has no wheel for it and does not
+      #   build from source there.  numpy and pandas ship free-threaded
+      #   wheels and stay.
       - name: Install test requirements
         env:
           SKIP_NUMPY: ${{ matrix.skip_numpy && 'true' || 'false' }}
+          FREETHREADED: ${{ matrix.freethreaded && 'true' || 'false' }}
         run: |
-          if [ "$SKIP_NUMPY" == "true" ]; then
-            grep -vE "^(numpy|pandas)$" test-requirements.txt > test-requirements-no-numpy.txt
-            uv pip install -r test-requirements-no-numpy.txt
+          EXCLUDE=""
+          if [ "$SKIP_NUMPY" = "true" ]; then
+            EXCLUDE="numpy|pandas"
+          elif [ "$FREETHREADED" = "true" ]; then
+            EXCLUDE="polars"
+          fi
+          if [ -n "$EXCLUDE" ]; then
+            grep -vE "^($EXCLUDE)$" test-requirements.txt > test-requirements-filtered.txt
+            uv pip install -r test-requirements-filtered.txt
           else
             uv pip install -r test-requirements.txt
           fi
@@ -286,12 +356,19 @@ jobs:
           sudo apt-get update && sudo apt-get install -y gdb
           echo "core.%e.%p" | sudo tee /proc/sys/kernel/core_pattern
       # cd to test first, so avoid to import jpype from the project working dir.
-      - name: Test JDK ${{ matrix.jdk }} and Python ${{ matrix.python }}
+      - name: Test JDK ${{ matrix.jdk }} and Python ${{ matrix.python }}${{ matrix.freethreaded && 't' || '' }}
         if: ${{ !matrix.fast }}
+        env:
+          # Races are found by chance: the free-threaded leg runs the suite
+          # three times, each in another random order.
+          RUNS: ${{ matrix.freethreaded && '3' || '1' }}
         run: |
           [ "$RUNNER_OS" = "Linux" ] && ulimit -c unlimited
           cd test
-          python -m pytest -v --junit-xml=test.xml jpypetest --checkjni -n2 --dist loadfile
+          for run in $(seq 1 "$RUNS"); do
+            echo "=== pytest run $run/$RUNS ==="
+            python -m pytest -v --junit-xml=test.xml jpypetest --checkjni -n2 --dist loadfile || exit $?
+          done
       - name: Test JDK ${{ matrix.jdk }} and Python ${{ matrix.python }} (fast)
         if: ${{ matrix.fast }}
         run: |

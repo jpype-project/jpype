@@ -21,6 +21,10 @@ from jpype.types import *
 from jpype import java
 import common
 import gc
+from concurrent.futures import ThreadPoolExecutor
+from threading import Event
+from unittest.mock import patch
+import pathlib
 import subrun
 import unittest
 try:
@@ -34,6 +38,7 @@ class CustomizerTestCase(common.JPypeTestCase):
         common.JPypeTestCase.setUp(self)
         self.fixture = JClass('jpype.common.Fixture')()
 
+    @common.threadUnsafe
     def testSticky(self):
         @jpype.JImplementationFor("jpype.override.A")
         class _A:
@@ -48,6 +53,7 @@ class CustomizerTestCase(common.JPypeTestCase):
         self.assertEqual(str(A.remove_), "jpype.override.A.remove")
         self.assertEqual(str(B.remove_), "jpype.override.B.remove")
 
+    @common.threadUnsafe
     def testStickyInheritanceAndInterfaceDepth(self):
         # General correctness coverage for sticky methods across an
         # inheritance chain and an interface extended farther down than
@@ -122,6 +128,7 @@ class CustomizerTestCase(common.JPypeTestCase):
         self.assertEqual(ISubOverride().remove(None), 100002)
         self.assertEqual(str(ISubOverride.remove_), "jpype.override.Overrides.ISubOverride.remove")
 
+    @common.threadUnsafe
     def testStickyMismatchedRenameStack(self):
         # Three sticky customizers stacked on the same target, the last
         # using a *different* rename than the first two. The first two
@@ -162,6 +169,7 @@ class CustomizerTestCase(common.JPypeTestCase):
         with self.assertRaises(AttributeError):
             IStackImpl().remove(None)
 
+    @common.threadUnsafe
     def testRetroactiveCustomizerComposition(self):
         # https://github.com/jpype-project/jpype/issues/1476
         #
@@ -358,6 +366,9 @@ class CustomizerTestCase(common.JPypeTestCase):
         self.assertEqual(cls.__dict__["_issue1637"], 1637)
         self.assertNotIn("_issue1637", comp.__dict__)
 
+    # Registers a customizer for java.lang.Number, which is process wide;
+    # each thread would also see the other threads' PythonDefined classes.
+    @common.threadUnsafe
     def testRetroactiveClassInitSeesNoCompanion(self):
         # A __jclass_init__ registered after the JVM started is applied to
         # the existing subclasses, and none of them is a hidden companion
@@ -427,3 +438,151 @@ class CustomizerFreshJVMTestCase(unittest.TestCase):
         ArrayDeque = jpype.JClass("java.util.ArrayDeque")
         self.assertIn(ArrayDeque, seen)
         self.assertEqual(failed, [])
+
+
+@subrun.TestCase(individual=True)
+class CustomizerRegistrationTestCase(unittest.TestCase):
+    def testRegistrationAfterPreHookIsApplied(self):
+        jpype.startJVM()
+        name = "java.util.concurrent.Exchanger"
+        hints_type = jpype._jcustomizer.JClassHints
+        original = hints_type.applyInitializer
+        reached_post = Event()
+        resume = Event()
+        initialized = []
+
+        def wait_at_post(hints, cls):
+            if cls.__name__ == name:
+                reached_post.set()
+                self.assertTrue(resume.wait(5), "class creation did not resume")
+            return original(hints, cls)
+
+        def register():
+            @jpype.JImplementationFor(name)
+            class Late:
+                def lateMethod(self):
+                    return "late"
+
+                def __jclass_init__(cls):
+                    initialized.append(cls)
+
+                    @jpype.JImplementationFor(name)
+                    class FromInitializer:
+                        def anotherMethod(self):
+                            return "initialized"
+
+
+        with patch.object(hints_type, 'applyInitializer', wait_at_post):
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                future = pool.submit(jpype.JClass, name)
+                try:
+                    self.assertTrue(reached_post.wait(5), "post hook not reached")
+                    pool.submit(register).result(timeout=5)
+                finally:
+                    resume.set()
+                cls = future.result(timeout=5)
+
+        self.assertEqual(cls().lateMethod(), "late")
+        self.assertEqual(initialized, [cls])
+        self.assertEqual(cls().anotherMethod(), "initialized")
+
+
+@subrun.TestCase(individual=True)
+class CustomizerFailedInitTestCase(unittest.TestCase):
+    """ A class whose customizer fails stays failed for the life of the JVM,
+    so each test runs in a new JVM (the class would otherwise show up as a
+    failed subclass in tests that walk every class).
+    """
+
+    def setUp(self):
+        root = pathlib.Path(__file__).parent.resolve()
+        jpype.addClassPath(root / "../classes")
+        jpype.startJVM()
+
+    @staticmethod
+    def _frames(ex):
+        n, tb = 0, ex.__traceback__
+        while tb is not None:
+            n, tb = n + 1, tb.tb_next
+        return n
+
+    @staticmethod
+    def _names(ex):
+        names, tb = [], ex.__traceback__
+        while tb is not None:
+            names.append(tb.tb_frame.f_code.co_name)
+            tb = tb.tb_next
+        return names
+
+    def testFailedInitializerIsRaisedAgain(self):
+        # A class whose customizer raises is not left half-built: the first
+        # error is kept and raised again by every later lookup.
+        @jpype.JImplementationFor("jpype.customizer.FailedInit.Failing")
+        class _Failing:
+            def __jclass_init__(cls):
+                raise RuntimeError("customizer failed")
+
+        # Caught by hand: assertRaises drops the traceback.
+        errors = []
+        for _ in range(4):
+            try:
+                JClass("jpype.customizer.FailedInit$Failing")
+            except RuntimeError as ex:
+                errors.append(ex)
+        self.assertEqual(len(errors), 4)
+        first, later = errors[0], errors[1:]
+        for err in later:
+            self.assertIs(type(err), type(first))
+            self.assertEqual(str(err), "customizer failed")
+            # A copy, so the stored error's traceback doesn't grow with every
+            # lookup; it still shows the frames of the failed customizer.
+            self.assertIsNot(err, first)
+            self.assertIn("__jclass_init__", self._names(err))
+        self.assertIn("__jclass_init__", self._names(first))
+        self.assertEqual(len({self._frames(err) for err in later}), 1)
+
+    def testFailedInnerInitializerFailsTheOuterClass(self):
+        # The outer class attaches its inner classes, so it fails with the
+        # same error rather than being built without one of them.
+        @jpype.JImplementationFor("jpype.customizer.FailedInit.Parent.Child")
+        class _Child:
+            def __jclass_init__(cls):
+                raise ValueError("child failed")
+
+        with self.assertRaisesRegex(ValueError, "child failed") as first:
+            JClass("jpype.customizer.FailedInit$Parent")
+        with self.assertRaisesRegex(ValueError, "child failed"):
+            JClass("jpype.customizer.FailedInit$Parent")
+        with self.assertRaisesRegex(ValueError, "child failed"):
+            JClass("jpype.customizer.FailedInit$Parent$Child")
+
+    def testFailedInitializerNotCopyable(self):
+        # An error that can't be copied is raised as a RuntimeError chained
+        # to it.
+        class KeywordOnly(Exception):
+            def __init__(self, *, code):
+                Exception.__init__(self, "code %d" % code)
+
+        @jpype.JImplementationFor("jpype.customizer.FailedInit.Failing")
+        class _Failing:
+            def __jclass_init__(cls):
+                raise KeywordOnly(code=3)
+
+        with self.assertRaises(KeywordOnly) as first:
+            JClass("jpype.customizer.FailedInit$Failing")
+        with self.assertRaisesRegex(RuntimeError, "failed to initialize") as second:
+            JClass("jpype.customizer.FailedInit$Failing")
+        self.assertIs(second.exception.__cause__, first.exception)
+
+    def testFailedClassIsSkippedInOverloads(self):
+        # A failed class can't be converted to, so a call that matches another
+        # overload still works.
+        @jpype.JImplementationFor("jpype.customizer.FailedInit.Candidate")
+        class _Candidate:
+            def __jclass_init__(cls):
+                raise RuntimeError("candidate failed")
+
+        with self.assertRaisesRegex(RuntimeError, "candidate failed"):
+            JClass("jpype.customizer.FailedInit$Candidate")
+        User = JClass("jpype.customizer.FailedInitUser")
+        self.assertEqual(str(User.pick("x")), "object")

@@ -15,14 +15,16 @@
 #   See NOTICE file for details.
 #
 # *****************************************************************************
-import sys
-import _jpype
-import jpype
-from jpype.types import *
-import common
-import types
 import functools
 import inspect
+import sys
+import types
+
+import _jpype
+import common
+
+import jpype
+from jpype.types import JArray, JBoolean, JChar, JClass, JDouble, JInt, JString
 
 # Code from stackoverflow
 # Reference http://stackoverflow.com/questions/13503079/how-to-create-a-copy-of-a-python-function
@@ -37,11 +39,10 @@ def copy_func(f):
     g = functools.update_wrapper(g, f)
     return g
 
-
 class JMethodTestCase(common.JPypeTestCase):
     """ Test for methods of JMethod (_jpype._JMethod)
 
-    This should test how well the object matchs a Python3 function.
+    This should test how well the object matches a Python3 function.
      * __self__: should appear on a bound, None otherwise.
      * __name__: should be set
      * __qualname__: should be set
@@ -79,6 +80,8 @@ class JMethodTestCase(common.JPypeTestCase):
         self.assertEqual(self.obj.substring.__qualname__,
                          "java.lang.String.substring")
 
+    # Temporarily replaces the slot on the shared String.substring object.
+    @common.threadUnsafe
     def testMethodDoc(self):
         self.assertIsInstance(self.cls.substring.__doc__, str)
         self.assertIsInstance(self.obj.substring.__doc__, str)
@@ -93,6 +96,8 @@ class JMethodTestCase(common.JPypeTestCase):
         self.assertIsInstance(inspect.getdoc(self.obj.substring), str)
         self.assertIsInstance(inspect.getdoc(self.obj.format), str)
 
+    # Temporarily replaces the slot on the shared String.substring object.
+    @common.threadUnsafe
     def testMethodAnnotations(self):
         self.assertIsInstance(self.cls.substring.__annotations__, dict)
         self.assertIsNotNone(self.obj.substring.__annotations__)
@@ -174,6 +179,7 @@ class JMethodTestCase(common.JPypeTestCase):
         self.assertIsInstance(jpype.JString(
             "foo").substring.matchReport(), str)
 
+    @common.threadUnsafe
     def testMethodHelp(self):
         import io
         import contextlib
@@ -339,6 +345,9 @@ class JMethodTestCase(common.JPypeTestCase):
 
 class JMethodCodeTestCase(common.JPypeTestCase):
 
+    # The recursion limit is process wide; threads restoring each other's
+    # 150 would leave it there for later tests.
+    @common.threadUnsafe
     def testCodeAtRecursionLimit(self):
         # Building the code object can fail at the recursion limit; that
         # error is raised, and a later access works.

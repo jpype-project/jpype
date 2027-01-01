@@ -15,6 +15,8 @@
 #   See NOTICE file for details.
 #
 # *****************************************************************************
+import copy
+
 import _jpype
 from ._pykeywords import pysafe
 from . import _jcustomizer
@@ -138,10 +140,50 @@ def _jclassPre(name, bases, members):
     return name, tuple(bases), members
 
 
+# The first failure of each class whose post load step raised, by name.
+_failedClasses: "dict[str, BaseException]" = {}
+
+
+def _jclassHints(name, *args):
+    # Called by the native hook with the class's name; the hints are attached
+    # before the class becomes visible to other threads.
+    return _jcustomizer.getClassHints(name)
+
+
 def _jclassPost(res, *args):
+    try:
+        _jclassPostImpl(res)
+    except BaseException as ex:
+        # The class is cached and can't be withdrawn.  The native side marks
+        # it failed; keep the first error so every later lookup raises it.
+        _failedClasses.setdefault(res.__name__, ex)
+        raise
+
+
+def _jclassFailed(name):
+    # Called when a class that failed to complete is looked up again.
+    first = _failedClasses.get(name)
+    message = "Java class '%s' failed to initialize" % name
+    if first is None:
+        raise RuntimeError(message)
+    # Raise a copy of the first error with its traceback.  Raising the stored
+    # object again would add every lookup to its traceback, and threads
+    # looking the class up at once would all write that one object.
+    try:
+        err = copy.copy(first)
+    except Exception:
+        # Not copyable (e.g. keyword-only constructor arguments).
+        raise RuntimeError(message) from first
+    err.__cause__ = first.__cause__
+    err.__suppress_context__ = first.__suppress_context__
+    raise err.with_traceback(first.__traceback__)
+
+
+def _jclassPostImpl(res):
     # Post customizers
+    # The hints were attached by the native hook before the class was
+    # published (see _jclassHints).
     hints = _jcustomizer.getClassHints(res.__name__)
-    res._hints = hints
     hints.applyInitializer(res)
 
     # Attach public inner classes we find
@@ -252,3 +294,5 @@ _jpype.JInterface = JInterface
 _jpype._jclassDoc = _jclassDoc
 _jpype._jclassPre = _jclassPre
 _jpype._jclassPost = _jclassPost
+_jpype._jclassFailed = _jclassFailed
+_jpype._jclassHints = _jclassHints

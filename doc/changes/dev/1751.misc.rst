@@ -1,0 +1,3 @@
+Added test helpers for running the suite in several threads with
+``pytest-run-parallel`` (pinned to 0.10.0 on Python 3.10+), and tests using
+``unittest.subTest`` are now run in one thread when it is.

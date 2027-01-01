@@ -16,6 +16,7 @@
 #ifndef _JP_CLASS_H_
 #define _JP_CLASS_H_
 
+#include <atomic>
 #include "jp_modifier.h"
 
 class JPClass : public JPResource
@@ -38,7 +39,30 @@ public:
 		return (PyTypeObject*) m_Host.get();
 	}
 
-	void setHints(PyObject* host);
+	/** Mark the class as permanently failed.
+	 *
+	 * Called when the Python post-load step (customizers, inner classes)
+	 * raised.  The half-built wrapper stays alive, but it is never handed
+	 * out again and the class is skipped by overload resolution.
+	 */
+	void setHostFailed()
+	{
+		m_HostFailed.store(true, std::memory_order_release);
+	}
+
+	bool isHostFailed() const
+	{
+		return m_HostFailed.load(std::memory_order_acquire);
+	}
+
+	/** Publish the hints of this class.
+	 *
+	 * Hints are published once and never replaced: getHints() hands out a
+	 * borrowed pointer, and replacing the object would drop the reference a
+	 * concurrent reader is still using.  Returns false if hints were already
+	 * published.
+	 */
+	bool setHints(PyObject* hints);
 
 	PyObject* getHints();
 
@@ -209,6 +233,8 @@ protected:
 	jint                 m_Modifiers;
 	JPPyObject           m_Host;
 	JPPyObject           m_Hints;
+	std::atomic<PyObject*> m_HintsReady{nullptr}; // m_Hints once it is published
+	std::atomic<bool>    m_HostFailed{false};
 } ;
 
 #endif // _JPPOBJECTTYPE_H_
