@@ -289,6 +289,7 @@ class FieldsTestCase(common.JPypeTestCase):
                 del cls.class_
             self.assertEqual(cls.class_.getName(), name)
 
+    @common.threadUnsafe
     def testUnderscoreStaticField(self):
         # A Java field whose name starts with "_" is still the Java field.
         old = self.cls._underscore_static_field
@@ -332,6 +333,7 @@ class FieldsTestCase(common.JPypeTestCase):
         self.obj._underscore_int_field = 11
         self.assertEqual(self.obj.getUnderscoreInt(), 11)
 
+    @common.threadUnsafe
     def testUnderscorePythonAttribute(self):
         # Other "_" names are ordinary Python attributes of the class.
         try:
@@ -342,6 +344,7 @@ class FieldsTestCase(common.JPypeTestCase):
             del self.cls._underscore_test
         self.assertFalse(hasattr(self.cls, "_underscore_test"))
 
+    @common.threadUnsafe
     def testHotpatchDelete(self):
         field = getattr(self.cls, ".static_int_field")
         try:
@@ -352,6 +355,7 @@ class FieldsTestCase(common.JPypeTestCase):
         self.cls.static_int_field = 6
         self.assertEqual(self.cls.getStaticInt(), 6)
 
+    @common.threadUnsafe
     def testHotpatchReadsStoredValue(self):
         field = getattr(self.cls, ".static_int_field")
         self.assertIsInstance(field, _jpype._JField)
@@ -367,6 +371,7 @@ class FieldsTestCase(common.JPypeTestCase):
         finally:
             delattr(Object, "._hotpatch_probe")
 
+    @common.threadUnsafe
     def testHotpatchAlias(self):
         old = self.cls.static_long_field
         try:
@@ -379,6 +384,7 @@ class FieldsTestCase(common.JPypeTestCase):
             self.cls.static_long_field = old
         self.assertFalse(hasattr(self.cls, "alias"))
 
+    @common.threadUnsafe
     def testHotpatchReplacesField(self):
         # A "." name stores the value itself, even over a Java field.
         field = getattr(self.cls, ".static_int_field")
@@ -390,6 +396,7 @@ class FieldsTestCase(common.JPypeTestCase):
         self.cls.static_int_field = 4
         self.assertEqual(self.cls.getStaticInt(), 4)
 
+    @common.threadUnsafe
     def testHotpatchReplacesMethod(self):
         method = getattr(self.cls, ".getStaticObject")
         try:
@@ -410,6 +417,7 @@ class FieldsTestCase(common.JPypeTestCase):
         with self.assertRaisesRegex(AttributeError, "not_a_member"):
             delattr(self.cls, ".not_a_member")
 
+    @common.threadUnsafe
     def testHotpatchTypeOfObject(self):
         # type(obj) is the class every object of that Java type shares, so a
         # patch made through it is seen by all of them.  For a lambda this is
@@ -427,6 +435,7 @@ class FieldsTestCase(common.JPypeTestCase):
             delattr(type(first), "._hotpatch_shared")
         self.assertFalse(hasattr(Function, "._hotpatch_shared"))
 
+    @common.threadUnsafe
     def testHotpatchOddNames(self):
         # Python attribute names may be any string, so only the first "." is
         # taken off and the rest is the name.
@@ -441,6 +450,7 @@ class FieldsTestCase(common.JPypeTestCase):
                     delattr(self.cls, name)
                 self.assertNotIn(stored, self.cls.__dict__)
 
+    @common.threadUnsafe
     def testUnderscoreInheritedField(self):
         # A "_" field declared in a base class is set on the base class, as a
         # field with any other name is.
@@ -467,6 +477,7 @@ class FieldsTestCase(common.JPypeTestCase):
         with self.assertRaisesRegex(AttributeError, "^Field 'caf\u00e9' is not found$"):
             setattr(self.cls, "caf\u00e9", 1)
 
+    @common.threadUnsafe
     def testFieldNotFoundLoneSurrogate(self):
         # A name that cannot be encoded as UTF-8 is an AttributeError, not a
         # crash of the interpreter.
@@ -482,6 +493,7 @@ class FieldsTestCase(common.JPypeTestCase):
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertIn("AttributeError", p.stdout)
 
+    @common.threadUnsafe
     def testUnderscoreMetaclassDescriptorNames(self):
         # Java fields named like the data descriptors of every Python type
         # do not replace them: the type attribute is the one assigned.
