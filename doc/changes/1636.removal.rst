@@ -1,0 +1,1 @@
+``jpype.dbapi2``: the ``types=`` given to a ``fetch*()`` call also apply to later fetches from the same result set; a fetch that relies on this now issues a ``FutureWarning``. From JPype 1.9, ``types=`` applies to the call it is given to only.
