@@ -283,7 +283,7 @@ class VarArgsTestCase(common.JPypeTestCase):
         import numpy as np
         F = jpype.JClass('jpype.varargs.FixedFirst')
         with self.assertRaisesRegex(TypeError, 'Ambiguous'):
-            F.digits(np.array(['2020-01-01'], dtype='datetime64[D]'))
+            F.digits(np.array('2020-01-01', dtype='datetime64[D]'))
 
     def testFixedFirstJavaDigits(self):
         """ Java rounds its own values. """
@@ -309,6 +309,7 @@ class VarArgsTestCase(common.JPypeTestCase):
             self.assertEqual(F.object(np.array(2.5)), 'double... 2.5')
             self.assertEqual(F.object(np.array(2)), 'Object 2')
             self.assertEqual(F.single(np.array(2.5)), 'Double')
+            self.assertEqual(F.digits(np.array(2.5)), 'double 2.5')
 
     @common.requireNumpy
     def testFixedFirstNumpyUnsigned(self):
