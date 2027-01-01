@@ -296,7 +296,8 @@ public class JPypeClassLoader extends URLClassLoader
    *
    * Some jar files are missing the directory entries that prevents use from
    * properly importing their contents. This procedure scans a jar file when
-   * loaded to build missing directories.
+   * loaded to build the missing directories, including when the jar has
+   * entries for only some of its directories.
    *
    * @param path
    */
@@ -313,7 +314,8 @@ public class JPypeClassLoader extends URLClassLoader
 
       Enumeration<JarEntry> entries = jf.entries();
       URI abs = path.toAbsolutePath().toUri();
-      Set urls = new java.util.HashSet();
+      Set<String> present = new java.util.HashSet<>();
+      Set<String> needed = new java.util.LinkedHashSet<>();
       while (entries.hasMoreElements())
       {
         JarEntry next = entries.nextElement();
@@ -323,11 +325,9 @@ public class JPypeClassLoader extends URLClassLoader
         if (name.startsWith("META-INF/"))
           continue;
 
+        // Record the directory entries the jar already has
         if (next.isDirectory())
-        {
-          // If we find a directory entry then the jar has directories already
-          return;
-        }
+          present.add(name.substring(0, name.length() - 1));
 
         // Split on each separator in the name
         int i = 0;
@@ -336,19 +336,18 @@ public class JPypeClassLoader extends URLClassLoader
           i = name.indexOf("/", i);
           if (i == -1)
             break;
-          String name2 = name.substring(0, i);
-
+          needed.add(name.substring(0, i));
           i++;
-
-          // Already have an entry no problem
-          if (urls.contains(name2))
-            continue;
-
-          // Add a new entry for the missing directory
-          String jar = "jar:" + abs + "!/" + name2 + "/";
-          urls.add(name2);
-          this.addResource(name2, new URL(jar));
         }
+      }
+
+      // Add a new entry for each missing directory
+      for (String name2 : needed)
+      {
+        if (present.contains(name2))
+          continue;
+        String jar = "jar:" + abs + "!/" + name2 + "/";
+        this.addResource(name2, new URL(jar));
       }
     } catch (IOException ex)
     {

@@ -376,3 +376,19 @@ class StartJVMCase(unittest.TestCase):
             jpype.startJVM(self.jvmpath, *args, classpath=cp)
             mx = jpype.JClass("java.lang.management.ManagementFactory").getRuntimeMXBean()
             self.assertIn("-Xbogus", [str(a) for a in mx.getInputArguments()])
+
+    def testClasspathPartialDirectoryEntries(self):
+        # A jar with an entry for its top folder but none for the one below
+        # (#1826): the missing one is made up for jars on the startup path.
+        import importlib
+        import tempfile
+        import zipfile
+        # Left in place: the JVM keeps the jar open, so Windows can't delete it.
+        jar = os.path.join(tempfile.mkdtemp(prefix="jpype-dirs-"), "part.jar")
+        with zipfile.ZipFile(jar, "w") as z:
+            z.writestr("jpypestartpart/", "")
+            z.writestr("jpypestartpart/b/data.txt", "x")
+        jpype.startJVM(self.jvmpath, classpath=[cp, jar])
+        importlib.import_module("jpype.imports")
+        mod = importlib.import_module("jpypestartpart.b")
+        self.assertEqual(mod.__name__, "jpypestartpart.b")
