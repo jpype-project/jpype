@@ -1,0 +1,1 @@
+:obj:`startJVM() <jpype.startJVM>` no longer ends the process when the class path has a non-ASCII name that the locale can not encode, as with ``LC_ALL=C``.  Java can't open such a file, so the entry is skipped with a message on the standard error stream, and the JVM starts with the rest of the class path, as ``java -cp`` does.

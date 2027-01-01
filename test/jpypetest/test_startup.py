@@ -200,6 +200,25 @@ class StartJVMCase(unittest.TestCase):
         self.assertEqual(type(cl), jpype.JClass("org.jpype.JPypeClassLoader"))
         assert dir(jpype.JPackage('org.jpype.sample_package')) == ['A', 'B']
 
+    @common.requireAscii
+    def testNonASCIIPathInCLocale(self):
+        """In the C locale Java can't open a path with non-ASCII characters.
+        Java starts without that entry, and so must startJVM.
+        """
+        os.environ["LC_ALL"] = "C"
+        jpype.startJVM(jvmpath=Path(self.jvmpath),
+                       classpath=[f"{test_jar}/unicode_à😎/sample_package.jar", cp])
+        assert jpype.JClass('jpype.array.TestArray') is not None
+        assert 'TestArray' in dir(jpype.JPackage('jpype.array'))
+
+    @common.requireAscii
+    def testOldStyleNonASCIIPathInCLocale(self):
+        os.environ["LC_ALL"] = "C"
+        jpype.startJVM("-Djava.class.path=" + os.pathsep.join(
+            [f"{test_jar}/unicode_à😎/sample_package.jar", cp]),
+            jvmpath=Path(self.jvmpath))
+        assert jpype.JClass('jpype.array.TestArray') is not None
+
     def testNonASCIIPathWithSystemClassLoader(self):
         with self.assertRaises(ValueError):
             jpype.startJVM(

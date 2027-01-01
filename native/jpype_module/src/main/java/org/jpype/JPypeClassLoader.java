@@ -18,6 +18,7 @@ import java.net.URLConnection;
 import java.nio.file.FileSystems;
 import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.nio.file.PathMatcher;
 import java.nio.file.Paths;
@@ -102,6 +103,11 @@ public class JPypeClassLoader extends URLClassLoader
         } catch (MalformedURLException ex)
         {
           System.err.println("Malformed url in classpath skipped " + element);
+        } catch (InvalidPathException ex)
+        {
+          // The locale can't encode the name, so Java can't open the file.  An
+          // exception here would end the process, as the JVM is still starting.
+          System.err.println("Invalid path in classpath skipped " + element);
         }
       }
       last = next + 1;
