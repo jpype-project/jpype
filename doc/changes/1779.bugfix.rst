@@ -1,0 +1,1 @@
+Fixed a crash on free-threaded Python when one thread asked for a conversion to a Java class that another thread was still building, and a race between registering a JConversion and resolving overloads.

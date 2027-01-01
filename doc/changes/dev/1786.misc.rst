@@ -1,0 +1,1 @@
+Register JPype's types with jedi under a lock and only once, so concurrent or repeated registration cannot lose or duplicate entries.
