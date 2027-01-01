@@ -21,10 +21,13 @@ import java.lang.reflect.Array;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Executable;
 import java.lang.reflect.Field;
+import java.lang.reflect.GenericArrayType;
 import java.lang.reflect.Member;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.lang.reflect.Proxy;
+import java.lang.reflect.Type;
+import java.lang.reflect.TypeVariable;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.nio.Buffer;
@@ -834,6 +837,8 @@ public class TypeManager
       }
       if (isCallerSensitive(target))
         modifiers |= ModifierCode.CALLER_SENSITIVE.value;
+      if (isErased(method))
+        modifiers |= ModifierCode.ERASED.value;
 
       ov.ptr = typeFactory.defineMethod(context,
               desc.classPtr,
@@ -847,6 +852,34 @@ public class TypeManager
       desc.methodCounter++;
     }
     return overloadPtrs;
+  }
+
+  /**
+   * Check if a method may take more than it does in Java. This is a bridge, or a
+   * method with the type of a type variable of the class as a parameter. A
+   * subclass may give it a type, and then Java takes less than the method does.
+   */
+  static boolean isErased(Method method)
+  {
+    if (method.isBridge())
+      return true;
+    try
+    {
+      for (Type type : method.getGenericParameterTypes())
+      {
+        while (type instanceof GenericArrayType)
+          type = ((GenericArrayType) type).getGenericComponentType();
+        if (type instanceof TypeVariable
+                && ((TypeVariable<?>) type).getGenericDeclaration() instanceof Class)
+          return true;
+      }
+      return false;
+    } catch (RuntimeException | LinkageError ex)
+    {
+      // The signature names a class that is missing, or is malformed. The
+      // method itself can still be called.
+      return true;
+    }
   }
 
   static boolean hasCallerSensitive = false;
