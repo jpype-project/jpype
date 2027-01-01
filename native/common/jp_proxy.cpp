@@ -300,6 +300,14 @@ jvalue JPProxy::getProxy()
 	JP_TRACE_IN("JPProxy::getProxy");
 	JPJavaFrame frame = JPJavaFrame::inner();
 
+	// Check and create must be one step: threads converting the same proxy for
+	// the first time would otherwise each create a Java object and overwrite
+	// m_Ref, so one Python proxy would be several Java objects.  Nothing under the
+	// lock can reach getProxy again or wait on another thread's lock: the one
+	// call into Python is releaseProxyPython, when a stopped reference queue
+	// releases a reference immediately, and it only drops a reference the
+	// caller still holds.
+	std::lock_guard<JPMutex> guard(m_Lock);
 	jobject instance = nullptr;
 	if (m_Ref != nullptr)
 	{
@@ -308,6 +316,17 @@ jvalue JPProxy::getProxy()
 
 	if (instance == nullptr)
 	{
+		// The previous instance was collected.  A cleared weak global
+		// reference still holds its JNI handle until it is deleted, so
+		// release it before it is replaced.  Cleared first so that a failure
+		// below cannot leave a deleted handle for the destructor.
+		if (m_Ref != nullptr)
+		{
+			jweak old = m_Ref;
+			m_Ref = nullptr;
+			frame.DeleteWeakGlobalRef(old);
+		}
+
 		// Use the proxy to make an instance
 		JP_TRACE("Create handler");
 		// The matching decref lives in releaseProxyPython, which only

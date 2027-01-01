@@ -15,6 +15,8 @@
 #   See NOTICE file for details.
 #
 # *****************************************************************************
+from threading import Lock
+
 import _jpype
 
 __all__ = ['JImplementationFor', 'JConversion']
@@ -240,6 +242,8 @@ class JClassHints(_jpype._JClassHints):
         self.bases = []
         self.implementations = []
         self.instantiated = False
+        self._registration_lock = Lock()
+        self._implementation_count = None
 
     def registerClassBase(self, base):
         """ (internal) Add an implementation for a class
@@ -247,39 +251,42 @@ class JClassHints(_jpype._JClassHints):
         Use @JImplementationFor(cls, base=True) to access this.
 
         """
-        self.bases.append(base)
-
-        # Changing the base class in python can break things,
-        # so we will tag this as an error for now.
-        if self.instantiated:
-            raise TypeError(
-                "Base classes must be added before class is created")
+        with self._registration_lock:
+            if self._implementation_count is not None:
+                raise TypeError(
+                    "Base classes must be added before class is created")
+            self.bases.append(base)
 
     def registerClassImplementation(self, classname, proto):
         """ (internal) Add an implementation for a class
 
         Use @JImplementationFor(cls) to access this.
         """
-        self.implementations.append(proto)
+        with self._registration_lock:
+            self.implementations.append(proto)
+            instantiated = self.instantiated
 
-        # If we have already created a class, apply it retroactively.
-        if self.instantiated:
+        # Do not hold the lock while looking up the class or calling hooks.
+        if instantiated:
             _applyCustomizerPost(_jpype.JClass(classname), proto)
 
     def applyCustomizers(self, name, bases, members):
         """ (internal) Called by JClass and JArray to customize a newly created class."""
-        # Apply base classes
-        for b in self.bases:
+        with self._registration_lock:
+            extra_bases = self.bases.copy()
+            implementations = self.implementations.copy()
+            self._implementation_count = len(implementations)
+
+        for b in extra_bases:
             bases.insert(0, b)
 
         module = name.rsplit('.', 1)
         if len(module) == 2:
             members['__module__'] = module[0]
 
-        # Apply implementations
         sticky = []
         inits = []
-        for proto in self.implementations:
+        for proto in implementations:
             _applyCustomizerImpl(members, proto, sticky, inits,
                                  lambda p, v: members.__setitem__(p, v))
 
@@ -295,24 +302,46 @@ class JClassHints(_jpype._JClassHints):
         """ (internal) Called after the class is created to apply any customizations
         required by inherited parents.
         """
-        self.instantiated = True
-        if hasattr(cls, '__jclass_init__'):
-            init = []
-            for base in cls.__mro__:
-                if '__jclass_init__' in base.__dict__:
-                    init.insert(0, base.__dict__['__jclass_init__'])
-            for func in init:
-                func(cls)
+        try:
+            if hasattr(cls, '__jclass_init__'):
+                init = []
+                for base in cls.__mro__:
+                    if '__jclass_init__' in base.__dict__:
+                        init.insert(0, base.__dict__['__jclass_init__'])
+                for func in init:
+                    func(cls)
+
+            # Apply implementations registered after applyCustomizers took its
+            # snapshot. Registrations during these hooks are drained in the next
+            # pass, before new ones start applying themselves retroactively.
+            while True:
+                with self._registration_lock:
+                    pending = self.implementations[self._implementation_count:]
+                    if not pending:
+                        self.instantiated = True
+                        return
+                    self._implementation_count += len(pending)
+                for proto in pending:
+                    _applyCustomizerPost(cls, proto)
+        except BaseException:
+            # The native wrapper marks the class failed and retains its error.
+            with self._registration_lock:
+                self.instantiated = True
+            raise
+
+
+_class_hints_lock = Lock()
 
 
 def getClassHints(name):
     if isinstance(name, _jpype._JClass):
         name = name.__name__
-    hints = _jpype._hints.get(name, None)
-    if not hints:
-        hints = JClassHints()
-        _jpype._hints[name] = hints
-    return hints
+    with _class_hints_lock:
+        hints = _jpype._hints.get(name, None)
+        if not hints:
+            hints = JClassHints()
+            _jpype._hints[name] = hints
+        return hints
 
 
 _jpype._hints = {}

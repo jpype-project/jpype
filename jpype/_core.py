@@ -18,9 +18,12 @@
 from __future__ import annotations
 
 import atexit
+import functools
+from importlib import import_module as _import_module
 import os
 from pathlib import Path
 import sys
+import threading
 import typing
 
 import _jpype
@@ -66,28 +69,43 @@ class JPypeDeprecationWarning(FutureWarning):
         warnings.filterwarnings("ignore", category=jpype.JPypeDeprecationWarning)
     """
 
+_jedi_lock = threading.Lock()
+
+
+# Where jedi keeps the descriptor types it may read while completing on live
+# objects: jedi 0.16 and later, then 0.12 to 0.15.
+_JEDI_ACCESS_MODULES = ("jedi.inference.compiled.access",
+                        "jedi.evaluate.compiled.access")
+
+
 def _register_jedi():
-    # Activate jedi tab completion
-    try:
-        from jedi import __version__ as _jedi_version
-        try:
-            # Jedi < 0.18
-            import jedi.access as _jedi_access
-            if hasattr(_jedi_access, 'ALLOWED_DESCRIPTOR_ACCESS'):
-                _jedi_access.ALLOWED_DESCRIPTOR_ACCESS += (_jpype._JMethod, _jpype._JField)
-        except ModuleNotFoundError:
-            # Jedi >= 0.18 (The "Inference" era)
+    # Activate jedi tab completion.  jedi reads a descriptor of a live object
+    # only if its type is in ALLOWED_DESCRIPTOR_ACCESS.  Without JPype's
+    # method and field types there, completion stops after the first
+    # attribute whenever jedi runs without unsafe executions (jedi 0.19
+    # with allow_unsafe_interpreter_executions = False).  Adding to jedi's
+    # global tuple is a read-modify-write, so it runs under a lock and only
+    # adds what is missing; jedi's own caches are not thread-safe, so
+    # completions from several threads must still be serialized by the
+    # caller.
+    with _jedi_lock:
+        for module in _JEDI_ACCESS_MODULES:
             try:
-                import jedi.inference.compiled.access as _jedi_access
-                # Add to ALLOWED_GETITEM_TYPES if it exists
-                current = getattr(_jedi_access, 'ALLOWED_GETITEM_TYPES', ())
-                setattr(_jedi_access, 'ALLOWED_GETITEM_TYPES', current + (_jpype._JMethod, _jpype._JField))
-            except (ModuleNotFoundError, AttributeError):
-                # If Jedi moves things again, we just move on.
-                pass
-    except (ModuleNotFoundError, ImportError):
-        # No Jedi installed, or something went wrong during early lookup
-        pass
+                access = _import_module(module)
+            except ImportError:
+                continue  # no jedi, or another version
+            break
+        else:
+            return
+        current = getattr(access, "ALLOWED_DESCRIPTOR_ACCESS", None)
+        if current is None:
+            return  # if jedi moves things again, we just move on
+        current = tuple(current)
+        missing = tuple(t for t in (_jpype._JMethod, _jpype._JField)
+                        if t not in current)
+        if missing:
+            access.ALLOWED_DESCRIPTOR_ACCESS = current + missing
+
 
 if 'jedi' in sys.modules:
     _register_jedi()
@@ -192,6 +210,96 @@ def _expandClassPath(
 
 _JVM_started = False
 
+# Serializes JVM lifecycle operations.  These are process-global: a start must
+# not race another start or a shutdown, even on GIL builds where the thread can
+# switch during the Python-side setup before _jpype.startup is called.  The
+# lock is reentrant because startJVM calls getClassPath() and user JVM
+# initializers may call back into JPype.
+_jvm_lock = threading.RLock()
+
+
+def _jvm_locked(func):
+    """Run a lifecycle function with the process-wide JVM lock held."""
+    @functools.wraps(func)
+    def wrapper(*args, **kwargs):
+        with _jvm_lock:
+            return func(*args, **kwargs)
+    return wrapper
+
+
+# True while startJVM holds the classpath lock for its start.  Guarded by
+# _jvm_lock.
+_start_holds_classpath = False
+
+
+def _checkCanStart():
+    if _jpype.isStarted():
+        raise OSError('JVM is already started')
+    if _JVM_started:
+        raise OSError('JVM cannot be restarted')
+
+
+def _releaseStartClassPathLock():
+    """Let getClassPath() and addClassPath() run again during a start.
+
+    Called just before the JVM initializers run: an initializer may start a
+    thread that reads the classpath and wait for it.  By then the JVM and
+    java.lang.Class are up, so addClassPath() hands a path straight to the
+    class loader.  Releasing earlier, right after _jpype.startup(), would let
+    an addClassPath() run before _java_lang_Class is set and fail the start.
+    """
+    global _start_holds_classpath
+    if _start_holds_classpath:
+        _start_holds_classpath = False
+        _classpath._classpath_lock.release()
+
+
+def _jvm_start_locked(func):
+    """Run startJVM with the lifecycle and classpath locks held.
+
+    startJVM snapshots the classpath long before the JVM is running.  An
+    addClassPath() from another thread in between would see the JVM as not
+    started, record the path only in _CLASSPATHS, and the path would never
+    reach the class loader.  Holding the classpath lock until the JVM is up
+    makes addClassPath() wait, so it then loads the path directly.  Lock
+    order is always JVM lock, then classpath lock (getClassPath/addClassPath
+    only ever take the latter).
+
+    The start checks also run before the lock is taken.  A Java thread that
+    calls startJVM() while the main thread shuts the JVM down must get its
+    error at once: DestroyJavaVM waits for that thread, so blocking it on
+    the lock would hang the shutdown.  They run again under the lock, for
+    two starts that race.
+    """
+    @functools.wraps(func)
+    def wrapper(*args, **kwargs):
+        global _start_holds_classpath
+        _checkCanStart()
+        with _jvm_lock:
+            if _start_holds_classpath:
+                # Reentered on the starting thread; the lock is held already.
+                return func(*args, **kwargs)
+            _classpath._classpath_lock.acquire()
+            _start_holds_classpath = True
+            try:
+                return func(*args, **kwargs)
+            finally:
+                _releaseStartClassPathLock()
+    return wrapper
+
+
+def _resetLocksAfterFork():
+    # A thread of the parent may have held a lock when another thread
+    # forked; in the child that thread is gone and the lock never frees.
+    global _jvm_lock, _start_holds_classpath
+    _jvm_lock = threading.RLock()
+    _start_holds_classpath = False
+    _classpath._classpath_lock = threading.RLock()
+
+
+if hasattr(os, "register_at_fork"):
+    os.register_at_fork(after_in_child=_resetLocksAfterFork)
+
 
 def interactive():
     return bool(getattr(sys, 'ps1', sys.flags.interactive))
@@ -225,6 +333,7 @@ def _findTemp():  # pragma: no cover
     raise RuntimeError("Unable to find non-ansii path.")
 
 
+@_jvm_start_locked
 def startJVM(
     *jvmargs: str,
     jvmpath: typing.Optional[_PathOrStr] = None,
@@ -254,7 +363,10 @@ def startJVM(
         This will override any classpath supplied in the arguments
         list. A value of None will give no classpath to JVM.
       ignoreUnrecognized (bool): Option to ignore
-        invalid JVM arguments. Default is False.
+        invalid JVM arguments. Default is False.  If an argument starts
+        with ``--enable-native-access`` and the JDK cannot be identified
+        as 21 or later, this is set to True for that call, so any other
+        invalid argument is ignored as well rather than raising.
       convertStrings (bool): Option to force Java strings to
         cast to Python strings. This option is to support legacy code
         for which conversion of Python strings was the default. This
@@ -276,11 +388,7 @@ def startJVM(
 # Code for 1.6
 #    modulepath: typing.Union[typing.Sequence[_PathOrStr], _PathOrStr, None] = None,
 
-    if _jpype.isStarted():
-        raise OSError('JVM is already started')
-    global _JVM_started
-    if _JVM_started:
-        raise OSError('JVM cannot be restarted')
+    _checkCanStart()
 
     # Convert to list
     jvm_args: list[str] = list(jvmargs)
@@ -390,7 +498,9 @@ def startJVM(
         _jpype.startup(jvmpath, tuple(jvm_args + extra_jvm_args),
                        ignoreUnrecognized, convertStrings, interrupt, tmp)
         # Collect required resources for operation
-        initializeResources()
+        initializeResources(
+            worker_started=threading.current_thread() is not threading.main_thread()
+        )
         # Restore locale
         for i, j in zip(categories, prior):
             try:
@@ -425,7 +535,8 @@ def startJVM(
         from . import imports  # noqa: F401
 
 
-def initializeResources():
+@_jvm_locked
+def initializeResources(*, worker_started=False):
     global _JVM_started
     _jpype._java_lang_Class = None
     _jpype._java_lang_Object = _jpype.JClass("java.lang.Object")
@@ -500,6 +611,24 @@ def initializeResources():
     _jpype._type_classes[_jpype.JString] = _jpype._java_lang_String
     _jpype._type_classes[_jpype.JObject] = _jpype._java_lang_Object
     _jpype._type_classes[_jpype.JClass] = _jpype._java_lang_Class
+    # JDK 21+ waits for the thread that created the JVM, even when that
+    # Python thread has already finished. A worker is not the thread that
+    # can shut down JPype, so give it the same daemon attachment as other
+    # Python workers, before running any user initializers on it. Keep the
+    # Java name ("main") and the context class loader of the original
+    # attachment, so only the daemon flag changes.
+    if worker_started and getJVMVersion()[0] >= 21:
+        thread = _jpype.JClass("java.lang.Thread")
+        current = thread.currentThread()
+        name = current.getName()
+        loader = current.getContextClassLoader()
+        _jpype.detachThreadFromJVM()
+        _jpype.attachThreadAsDaemon()
+        current = thread.currentThread()
+        current.setName(name)
+        current.setContextClassLoader(loader)
+
+    _releaseStartClassPathLock()
     _jinit.runJVMInitializers()
 
     _jpype.JClass('org.jpype.JPypeKeywords').setKeywords(
@@ -519,13 +648,16 @@ def shutdownJVM():
     Java objects. Due to limitations in the JPype, it is not possible to
     restart the JVM after being terminated.
     """
-    import threading
     import jpype.config
+    # Checked before the lock: a Java thread (a shutdown hook, or one that
+    # DestroyJavaVM waits for) must get this error at once rather than wait
+    # for a shutdown that in turn waits for it.
     if threading.current_thread() is not threading.main_thread():
         raise RuntimeError("Shutdown must be called from main thread")
-    if _jpype.isStarted():
-        _jpype.JPypeContext.freeResources = jpype.config.free_resources
-    _jpype.shutdown(jpype.config.destroy_jvm, False)
+    with _jvm_lock:
+        if _jpype.isStarted():
+            _jpype.JPypeContext.freeResources = jpype.config.free_resources
+        _jpype.shutdown(jpype.config.destroy_jvm, False)
 
 
 # In order to shutdown cleanly we need the reference queue stopped
@@ -536,7 +668,14 @@ def _JTerminate():
         import jpype.config
         # We are exiting anyway so no need to free resources
         if jpype.config.onexit:
-            _jpype.shutdown(jpype.config.destroy_jvm, False)
+            # Never block interpreter shutdown on a daemon thread that may
+            # have been frozen while holding the lifecycle lock.  If the lock
+            # is busy, that thread is already starting or stopping the JVM.
+            if _jvm_lock.acquire(blocking=False):
+                try:
+                    _jpype.shutdown(jpype.config.destroy_jvm, False)
+                finally:
+                    _jvm_lock.release()
     except RuntimeError:
         pass  # we are exiting anyway, nothing to do about a shutdown failure here
 
