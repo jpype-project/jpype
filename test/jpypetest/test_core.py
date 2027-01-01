@@ -64,6 +64,23 @@ class JCharTestCase(common.JPypeTestCase):
         with self.assertRaises(JClass("java.lang.NullPointerException")):
             Runtime.getRuntime().addShutdownHook(None)
 
+    def testShutdownHookComparedByIdentity(self):
+        # As Runtime: equals() of a hook is not called, and hooks that say
+        # they are equal are still different hooks.
+        runtime = JClass("java.lang.Runtime").getRuntime()
+        EqualThread = JClass("jpype.common.EqualThread")
+        first = EqualThread()
+        second = EqualThread()
+        EqualThread.calls = 0
+        runtime.addShutdownHook(first)
+        try:
+            runtime.addShutdownHook(second)
+            self.assertTrue(runtime.removeShutdownHook(second))
+            self.assertFalse(runtime.removeShutdownHook(second))
+        finally:
+            self.assertTrue(runtime.removeShutdownHook(first))
+        self.assertEqual(EqualThread.calls, 0)
+
     def testShutdownHookFailingToStart(self):
         # A hook that cannot start does not keep the others from running.
         script = textwrap.dedent("""

@@ -300,10 +300,28 @@ public class JPypeContext
     {
       if (this.hooksRunning)
         throw new IllegalStateException("Shutdown in progress");
-      if (this.shutdownHooks.contains(th))
+      if (indexOfHook(th) != -1)
         throw new IllegalArgumentException("Hook previously registered");
       this.shutdownHooks.add(th);
     }
+  }
+
+  /**
+   * Find a hook, as Runtime does, by identity.
+   *
+   * The equals() of a hook is user code, which may wait for a thread that
+   * needs the monitor held here.
+   *
+   * @return the position of the hook or -1.
+   */
+  private int indexOfHook(Thread th)
+  {
+    for (int i = 0; i < this.shutdownHooks.size(); i++)
+    {
+      if (this.shutdownHooks.get(i) == th)
+        return i;
+    }
+    return -1;
   }
 
   public boolean removeShutdownHook(Thread th)
@@ -312,8 +330,12 @@ public class JPypeContext
     {
       if (this.hooksRunning)
         throw new IllegalStateException("Shutdown in progress");
-      if (this.shutdownHooks.remove(th))
+      int index = indexOfHook(th);
+      if (index != -1)
+      {
+        this.shutdownHooks.remove(index);
         return true;
+      }
     }
     return Runtime.getRuntime().removeShutdownHook(th);
   }
