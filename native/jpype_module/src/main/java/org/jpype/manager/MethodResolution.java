@@ -16,9 +16,11 @@
 package org.jpype.manager;
 
 import java.lang.reflect.Executable;
+import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.BitSet;
 import java.util.HashMap;
 import java.util.LinkedList;
 import java.util.List;
@@ -41,17 +43,36 @@ public class MethodResolution
   boolean covered = false;
   Executable executable;
   List<MethodResolution> children = new ArrayList<>();
+  // The same between a static and an instance method in a call on an object.
+  List<MethodResolution> objectChildren = new ArrayList<>();
+  // The same between variable arity methods in a call without arguments for
+  // the array. Both fit exactly then, and the first one in the list is taken.
+  List<MethodResolution> emptyChildren = new ArrayList<>();
+  private int index = -1;
+  // The method takes more than it does in Java source, where a type variable
+  // of the class stands for the type that a subclass gives it.
+  private boolean erased = false;
 
   MethodResolution(Executable method)
   {
     this.executable = method;
   }
 
-  private boolean isCovered()
+  private boolean isCovered(boolean all)
   {
     for (MethodResolution ov : this.children)
     {
       if (!ov.covered)
+        return false;
+    }
+    for (MethodResolution ov : this.objectChildren)
+    {
+      if (all && !ov.covered)
+        return false;
+    }
+    for (MethodResolution ov : this.emptyChildren)
+    {
+      if (all && !ov.covered)
         return false;
     }
     covered = true;
@@ -74,6 +95,11 @@ public class MethodResolution
     {
       unsorted.add(new MethodResolution(m1));
     }
+    for (MethodResolution m1 : unsorted)
+    {
+      m1.erased = m1.executable instanceof Method
+              && TypeManager.isErased(TypeManager.findSource((Method) m1.executable));
+    }
 
     for (MethodResolution m1 : unsorted)
     {
@@ -83,33 +109,118 @@ public class MethodResolution
           continue;
 
         if (isMoreSpecificThan(m1.executable, m2.executable)
-                && !isMoreSpecificThan(m2.executable, m1.executable))
+                && !isMoreSpecificThan(m2.executable, m1.executable)
+                && isComparable(m1, m2))
         {
           m1.children.add(m2);
+        }
+
+        if (isStatic(m1.executable) != isStatic(m2.executable)
+                && isMoreSpecificOnObject(m1.executable, m2.executable)
+                && !isMoreSpecificOnObject(m2.executable, m1.executable)
+                && isJavaOrder(m1, m2))
+        {
+          m1.objectChildren.add(m2);
+        }
+
+        if (isMoreSpecificEmpty(m1.executable, m2.executable) && isJavaOrder(m1, m2))
+        {
+          m1.emptyChildren.add(m2);
         }
       }
     }
 
     // Execute a graph sort problem so that the most specific are always on the front
     LinkedList<MethodResolution> out = new LinkedList<>();
+    int failed = 0;
     while (!unsorted.isEmpty())
     {
       // Remove the first unsorted element
       MethodResolution front = unsorted.pop();
-      // Check to see if all dependencies are already ordered
-      boolean good = front.isCovered();
+      // Check to see if all dependencies are already ordered.  The order of the
+      // children can form a circle with the others.  If no method is left that
+      // can go next, then do without them.
+      boolean good = front.isCovered(failed <= unsorted.size());
 
       // If all dependencies are included
       if (good)
       {
         front.covered = true;
         out.add(front);
+        failed = 0;
       } else
       {
         unsorted.add(front);
+        failed++;
       }
     }
     return out;
+  }
+
+  /**
+   * Get which overloads are more specific than which others.
+   * <p>
+   * This belongs to the class the methods are called on, as an inherited
+   * method does not know the overloads that a subclass adds.
+   *
+   * @param overloads is a sorted list, from least to most specific. Methods
+   * may have been left out since it was sorted.
+   * @return null if there is nothing to choose, or a set of bits. With n
+   * overloads numbered from most to least specific, the bit i*n+j is set if i
+   * is more specific than j. The next n*n bits do the same between a static
+   * and an instance method in a call on an object.
+   */
+  static long[] getPrecedence(List<MethodResolution> overloads)
+  {
+    int n = overloads.size();
+    if (n < 2)
+      return null;
+    int i = n;
+    for (MethodResolution ov : overloads)
+      ov.index = --i;
+    BitSet bits = new BitSet(2 * n * n);
+    for (MethodResolution ov : overloads)
+    {
+      for (MethodResolution ch : ov.children)
+      {
+        // One that was left out of the list has no number.
+        if (ch.index >= 0)
+          bits.set(ov.index * n + ch.index);
+      }
+      for (MethodResolution ch : ov.objectChildren)
+      {
+        if (ch.index >= 0)
+          bits.set(n * n + ov.index * n + ch.index);
+      }
+    }
+    return bits.toLongArray();
+  }
+
+  /**
+   * Check if the first method may go before the second one, if its parameters
+   * are more specific.
+   * <p>
+   * Java never puts a variable arity method before a fixed one, it compares
+   * the type that a type variable stands for, and in a call on the class it
+   * takes only static methods. isMoreSpecificThan does not know this, so do
+   * not let such a method go before one that a subclass or an unrelated type
+   * declares.
+   */
+  private static boolean isComparable(MethodResolution m1, MethodResolution m2)
+  {
+    return m2.executable.getDeclaringClass().isAssignableFrom(m1.executable.getDeclaringClass())
+            || (isStatic(m1.executable) == isStatic(m2.executable) && isJavaOrder(m1, m2));
+  }
+
+  private static boolean isJavaOrder(MethodResolution m1, MethodResolution m2)
+  {
+    return !((m1.executable.isVarArgs() && !m2.executable.isVarArgs())
+            || m1.erased || m2.erased);
+  }
+
+  private static boolean isStatic(Executable method)
+  {
+    return Modifier.isStatic(method.getModifiers());
   }
 
   // Table for primitive rules
@@ -163,6 +274,11 @@ public class MethodResolution
   /**
    * Determine is a executable is more specific than another.
    * <p>
+   * Of two instance methods only the parameters count, as in Java (JLS
+   * 15.12.2.5), and not the classes that declare them. A static method is
+   * compared with the object as the first parameter of the instance method,
+   * as in a call on the class.
+   * <p>
    * This is public so that we can debug from within jpype.
    *
    * @param method1
@@ -174,11 +290,46 @@ public class MethodResolution
     List<Class<?>> param1 = new ArrayList<>(Arrays.asList(method1.getParameterTypes()));
     List<Class<?>> param2 = new ArrayList<>(Arrays.asList(method2.getParameterTypes()));
 
-    if (!Modifier.isStatic(method1.getModifiers()))
-      param1.add(0, method1.getDeclaringClass());
-    if (!Modifier.isStatic(method2.getModifiers()))
-      param2.add(0, method2.getDeclaringClass());
+    if (isStatic(method1) != isStatic(method2))
+    {
+      if (!isStatic(method1))
+        param1.add(0, method1.getDeclaringClass());
+      if (!isStatic(method2))
+        param2.add(0, method2.getDeclaringClass());
+    }
 
+    return isMoreSpecificThan(method1, param1, method2, param2);
+  }
+
+  /**
+   * Compare the parameters alone. In a call on an object a static method gets
+   * the same arguments as an instance method.
+   */
+  private static boolean isMoreSpecificOnObject(Executable method1, Executable method2)
+  {
+    return isMoreSpecificThan(method1, Arrays.asList(method1.getParameterTypes()),
+            method2, Arrays.asList(method2.getParameterTypes()));
+  }
+
+  /**
+   * Compare two methods of variable arity by the primitive type of their
+   * arrays. Java does so, but as types int[] and long[] are unrelated.
+   */
+  private static boolean isMoreSpecificEmpty(Executable method1, Executable method2)
+  {
+    if (!method1.isVarArgs() || !method2.isVarArgs())
+      return false;
+    List<Class<?>> param1 = new ArrayList<>(Arrays.asList(method1.getParameterTypes()));
+    List<Class<?>> param2 = new ArrayList<>(Arrays.asList(method2.getParameterTypes()));
+    Class<?> type1 = param1.remove(param1.size() - 1).getComponentType();
+    Class<?> type2 = param2.remove(param2.size() - 1).getComponentType();
+    return type1 != type2 && type1.isPrimitive() && type2.isPrimitive()
+            && isAssignableTo(type1, type2) && isMoreSpecificThan(param1, param2);
+  }
+
+  private static boolean isMoreSpecificThan(Executable method1, List<Class<?>> param1,
+          Executable method2, List<Class<?>> param2)
+  {
     // Special handling is needed for varargs as it may chop or expand.
     // we have 4 cases for a varargs methods
     //    foo(Arg0, Arg1...) as
@@ -301,8 +452,6 @@ public class MethodResolution
 
   public static boolean isMoreSpecificThan(List<Class<?>> param1, List<Class<?>> param2)
   {
-    // FIXME need to consider resolving mixing of static and non-static
-    // Methods here.
     if (param1.size() != param2.size())
       return false;
 

@@ -141,7 +141,6 @@ public interface TypeFactory
    * @param name
    * @param method is the Java method that will be called, converts to a method
    * id.
-   * @param overloadList
    * @param modifiers
    * @return the pointer to the JPMethod.
    */
@@ -150,7 +149,6 @@ public interface TypeFactory
           long cls,
           String name,
           Executable method,
-          long[] overloadList,
           int modifiers);
 
   void populateMethod(
@@ -166,6 +164,8 @@ public interface TypeFactory
    * @param cls is the class that owns this dispatch.
    * @param name is the name of the dispatch.
    * @param overloadList is the list of all methods constructed for this class.
+   * @param precedence is which overloads are more specific than others, see
+   * MethodResolution.getPrecedence.
    * @param modifiers contains if the method is (CTOR, STATIC),
    * @return the pointer to the JPMethodDispatch.
    */
@@ -174,6 +174,7 @@ public interface TypeFactory
           long cls,
           String name,
           long[] overloadList,
+          long[] precedence,
           int modifiers);
 
 //</editor-fold>

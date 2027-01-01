@@ -17,6 +17,7 @@
 #define _JPMETHODDISPATCH_H_
 
 #include <atomic>
+#include <cstdint>
 #include <memory>
 #include "jp_class.h"
 
@@ -31,6 +32,7 @@ public:
 	JPMethodDispatch(JPClass *clazz,
 			const string& name,
 			JPMethodList& overloads,
+			vector<uint64_t>&& precedence,
 			jint modifiers);
 
 	~JPMethodDispatch() override;
@@ -73,16 +75,67 @@ public:
 	}
 
 private:
+	/** Check if one overload is before another in Java's order of their
+	 * parameters, in a call on an object or on the class. */
+	bool isOrdered(JPMethod* method, JPMethod* other, bool callInstance) const;
+
+	/** Check if Java prefers the overload of one match to that of another by
+	 * their parameters. */
+	bool isMoreSpecific(JPJavaFrame& frame, JPMethodMatch& match, JPMethodMatch& otherMatch,
+			bool callInstance) const;
+
+	/** Check if a match packs its arguments into an array although the best
+	 * match takes them as they are, which Java prefers (JLS 15.12.2). */
+	bool isPackedForLess(JPJavaFrame& frame, JPMethodMatch& bestMatch, JPMethodMatch& match,
+			bool callInstance) const;
+
 	/** Search for a matching overload.
 	 *
 	 * @param searchInstance is true if the first argument is to be skipped
 	 * when matching with a non-static.
+	 * @param inRange is true to leave out the overloads that isRangeAvoidable
+	 * finds.
 	 */
-	bool findOverload(JPJavaFrame& frame, JPMethodMatch &bestMatch, JPPyObjectVector& vargs, bool searchInstance, bool raise);
+	bool findOverload(JPJavaFrame& frame, JPMethodMatch &bestMatch, JPPyObjectVector& vargs, bool searchInstance, bool raise,
+			bool inRange = false);
+
+	/** Check if this belongs to an interface that overloads a method of
+	 * Object. */
+	bool hasObjectMethod() const;
+
+	/** Check if a method of Object takes the arguments. */
+	bool isObjectCall(JPJavaFrame& frame, JPMethodMatch& match, JPPyObjectVector& arg,
+			bool callInstance);
+
+	/** Check if one overload would make Infinity of a number that another one
+	 * takes as it is.  One that makes a boolean of an int does not.
+	 *
+	 * @param match is a working copy.
+	 */
+	bool isInfinityAvoidable(JPJavaFrame& frame, JPMethodMatch& match, JPPyObjectVector& arg,
+			bool callInstance);
+
+	/** Find the method Java would call without packing any argument into a
+	 * variable arity array.
+	 *
+	 * @param bestMatch is the best match so far, replaced if there is one.
+	 * @param match is a working copy, which records every conversion tried.
+	 * @return false if there is none, or Java could not choose.
+	 */
+	bool findFixedArity(JPJavaFrame& frame, JPMethodMatch& bestMatch, JPMethodMatch& match,
+			JPPyObjectVector& arg, bool callInstance);
+
+	/** Check if a match needs a boxed type that can not hold an int, and another
+	 * overload takes that int as it is. */
+	bool isRangeAvoidable(JPJavaFrame& frame, JPMethodMatch& match, JPPyObjectVector& arg, bool callInstance);
 
 	JPClass*      m_Class;
 	string        m_Name;
 	JPMethodList  m_Overloads;
+	// Bits from MethodResolution.getPrecedence, empty if all are clear.  This
+	// belongs to the dispatch, as the overloads are shared between the
+	// dispatches of a class and its subclasses.
+	vector<uint64_t> m_Precedence;
 	jlong         m_Modifiers;
 
 	// Cache of the last resolved overload.  m_CachedHash[i] holds an
