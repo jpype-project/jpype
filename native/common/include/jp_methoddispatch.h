@@ -95,9 +95,10 @@ private:
 	 * when matching with a non-static.
 	 * @param inRange is true to leave out the overloads that isRangeAvoidable
 	 * finds.
+	 * @param all is true to try the overloads that isHiddenByBox finds too.
 	 */
 	bool findOverload(JPJavaFrame& frame, JPMethodMatch &bestMatch, JPPyObjectVector& vargs, bool searchInstance, bool raise,
-			bool inRange = false);
+			bool inRange = false, bool all = false);
 
 	/** Check if this belongs to an interface that overloads a method of
 	 * Object. */
@@ -128,6 +129,10 @@ private:
 	/** Check if a match needs a boxed type that can not hold an int, and another
 	 * overload takes that int as it is. */
 	bool isRangeAvoidable(JPJavaFrame& frame, JPMethodMatch& match, JPPyObjectVector& arg, bool callInstance);
+
+	/** Check if Java takes another overload because it does not box an argument
+	 * to the class that the method of a match needs. */
+	bool isHiddenByBox(JPJavaFrame& frame, JPMethodMatch& match, JPPyObjectVector& arg, bool callInstance);
 
 	JPClass*      m_Class;
 	string        m_Name;

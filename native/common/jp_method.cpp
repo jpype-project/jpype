@@ -16,6 +16,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include "jpype.h"
 #include "jp_arrayclass.h"
 #include "jp_boxedtype.h"
@@ -514,6 +515,139 @@ JPClass* JPMethod::getUnboxedType(JPMethodMatch& match, size_t i) const
 	JPClass* type = getArgumentType(match, i);
 	auto* boxed = dynamic_cast<JPBoxedType*>( type);
 	return boxed != nullptr ? boxed->getPrimitive() : type;
+}
+
+// Get the class that Java boxes an argument to, or null if it is no value of a
+// primitive type.  An int has the type of the same literal.
+static JPClass* getJavaBox(JPJavaFrame &frame, JPMethodMatch& match, JPMatch& arg)
+{
+	JPContext* context = JPContext_global;
+	JPClass* cls = arg.getJPClass();
+	if (cls != nullptr)
+	{
+		auto* primitive = dynamic_cast<JPPrimitiveType*>( cls);
+		return primitive != nullptr ? primitive->getBoxedClass(frame) : nullptr;
+	}
+	PyObject* obj = arg.object;
+	if (PyBool_Check(obj))
+		return context->_java_lang_Boolean;
+	if (PyUnicode_Check(obj))
+		return context->_java_lang_String;
+	if (PyFloat_Check(obj))
+		return context->_java_lang_Double;
+	if (PyLong_Check(obj))
+	{
+		match.m_Hash = -1;
+		int overflow;
+		long long value = PyLong_AsLongLongAndOverflow(obj, &overflow);
+		if (overflow != 0)
+			return nullptr;
+		return value < INT32_MIN || value > INT32_MAX
+				? context->_java_lang_Long : context->_java_lang_Integer;
+	}
+	string name = Py_TYPE(obj)->tp_name;
+	if (name == "numpy.int64")
+		return context->_java_lang_Long;
+	if (name == "numpy.int32")
+		return context->_java_lang_Integer;
+	if (name == "numpy.int16")
+		return context->_java_lang_Short;
+	if (name == "numpy.int8")
+		return context->_java_lang_Byte;
+	if (name == "numpy.float32")
+		return context->_java_lang_Float;
+	if (name == "numpy.bool_" || name == "numpy.bool")
+		return context->_java_lang_Boolean;
+	return nullptr;
+}
+
+static bool isNumpy(PyObject* obj)
+{
+	return PyIndex_Check(obj) && strncmp(Py_TYPE(obj)->tp_name, "numpy.", 6) == 0;
+}
+
+// Check if a numpy object is an int that fits in a long.
+static bool isLong(JPMethodMatch& match, PyObject* obj)
+{
+	match.m_Hash = -1;
+	JPPyObject index = JPPyObject::accept(PyNumber_Index(obj));
+	if (index.isNull())
+		return false;
+	int overflow;
+	PyLong_AsLongLongAndOverflow(index.get(), &overflow);
+	return overflow == 0;
+}
+
+bool JPMethod::isOtherBox(JPJavaFrame &frame, JPMethodMatch& match) const
+{
+	bool found = false;
+	for (size_t i = match.m_Skip; i < match.m_Arguments.size(); i++)
+	{
+		JPClass* type = getArgumentType(match, i);
+		if (dynamic_cast<JPBoxedType*>( type) == nullptr)
+			continue;
+		JPMatch& arg = match[i];
+		JPClass* box = getJavaBox(frame, match, arg);
+		if (box == nullptr && arg.getJPClass() == nullptr)
+		{
+			// Java has no type for another int, such as an unsigned one, but an
+			// Object does not take more than 64 bits.
+			if (PyLong_Check(arg.object) || (isNumpy(arg.object) && !isLong(match, arg.object)))
+				return false;
+			found = found || PyIndex_Check(arg.object);
+		}
+		found = found || (box != nullptr && box != type);
+	}
+	return found;
+}
+
+bool JPMethod::isChangedInt(JPJavaFrame &frame, JPMethodMatch& match) const
+{
+	JPContext* context = JPContext_global;
+	for (size_t i = match.m_Skip; i < match.m_Arguments.size(); i++)
+	{
+		JPMatch& arg = match[i];
+		if (arg.getJPClass() != nullptr || !PyIndex_Check(arg.object)
+				|| getJavaBox(frame, match, arg) == context->_java_lang_Boolean)
+			continue;
+		JPClass* type = getArgumentType(match, i);
+		auto* boxed = dynamic_cast<JPBoxedType*>( type);
+		if (boxed != nullptr)
+			type = boxed->getPrimitive();
+		if (type == context->_boolean || type == context->_char)
+			return true;
+		if (type != context->_float && type != context->_double)
+			continue;
+		// This would run user code to get the value of another object.
+		if (getJavaBox(frame, match, arg) == nullptr)
+			return true;
+		match.m_Hash = -1;
+		JPPyObject index = JPPyObject::call(PyNumber_Index(arg.object));
+		long long value = PyLong_AsLongLong(index.get());
+		// A value that needs more bits than the type has loses the last ones.
+		while (value != 0 && value % 2 == 0)
+			value /= 2;
+		long long limit = 1LL << (type == context->_float ? 24 : 53);
+		if (value >= limit || value <= -limit)
+			return true;
+	}
+	return false;
+}
+
+bool JPMethod::isMoreGeneral(JPJavaFrame &frame, const JPMethodMatch& match, const JPMethodMatch& otherMatch) const
+{
+	// The object of an instance method may be an argument of a static one.
+	if (match.m_Skip != otherMatch.m_Skip)
+		return false;
+	for (size_t i = match.m_Skip; i < match.m_Arguments.size(); i++)
+	{
+		JPClass* type = getArgumentType(match, i);
+		JPClass* otherType = otherMatch.m_Overload->getArgumentType(otherMatch, i);
+		if (type != otherType && (type->isPrimitive() || otherType->isPrimitive()
+				|| !frame.IsAssignableFrom(otherType->getJavaClass(), type->getJavaClass())))
+			return false;
+	}
+	return true;
 }
 
 void JPMethod::packArgs(JPJavaFrame &frame, JPMethodMatch &match,
