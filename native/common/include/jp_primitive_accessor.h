@@ -130,6 +130,7 @@ template <class type_t> PyObject *convertMultiArray(
 	jboolean isCopy;
 	void *mem = frame.getEnv()->GetPrimitiveArrayCritical(a0, &isCopy);
 	JP_TRACE_JAVA("GetPrimitiveArrayCritical", mem);
+	frame.checkMemory(mem);
 	auto *dest = (type_t*) mem;
 
 	Py_ssize_t step;
@@ -173,6 +174,7 @@ template <class type_t> PyObject *convertMultiArray(
 			frame.SetObjectArrayElement(contents, k++, a0);
 			mem = frame.getEnv()->GetPrimitiveArrayCritical(a0, &isCopy);
 			JP_TRACE_JAVA("GetPrimitiveArrayCritical", mem);
+			frame.checkMemory(mem);
 			dest = (type_t*) mem;
 			src = buffer.getBufferPtr(indices);
 		}

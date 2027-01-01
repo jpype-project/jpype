@@ -601,20 +601,14 @@ static PyObject *PyJPModule_arrayFromBuffer(PyObject *module, PyObject *args, Py
 
 	// NUMPy does a series of probes looking for the best supported format,
 	// we will do the same.
+	for (int flags : {PyBUF_FULL_RO, PyBUF_RECORDS_RO, PyBUF_ND | PyBUF_FORMAT})
 	{
-		JPPyBuffer	buffer(source, PyBUF_FULL_RO);
+		JPPyBuffer	buffer(source, flags);
 		if (buffer.valid())
 			return PyJPModule_convertBuffer(buffer, dtype, source);
-	}
-	{
-		JPPyBuffer	buffer(source, PyBUF_RECORDS_RO);
-		if (buffer.valid())
-			return PyJPModule_convertBuffer(buffer, dtype, source);
-	}
-	{
-		JPPyBuffer	buffer(source, PyBUF_ND | PyBUF_FORMAT);
-		if (buffer.valid())
-			return PyJPModule_convertBuffer(buffer, dtype, source);
+		// No memory is not a refusal of the format
+		if (PyErr_Occurred() && PyErr_ExceptionMatches(PyExc_MemoryError))
+			return nullptr;
 	}
 	PyErr_Format(PyExc_TypeError, "buffer protocol for '%s' not supported", Py_TYPE(source)->tp_name);
 	return nullptr;

@@ -221,6 +221,7 @@ private:
 public:
 	JPClassRef m_ContextClass;
 	JPClassRef m_RuntimeException;
+	JPClassRef m_OutOfMemoryError;
 
 private:
 	JPClassRef m_Array;
@@ -247,6 +248,8 @@ private:
 	jmethodID m_Array_NewInstanceID{};
 	jmethodID m_Throwable_GetCauseID{};
 	jmethodID m_Throwable_GetMessageID{};
+	// Null if this JVM has no such field
+	jfieldID m_Throwable_DetailMessageID{};
 	jmethodID m_Context_GetFunctionalID{};
 	friend class JPProxy;
 	JPClassRef m_ProxyClass;

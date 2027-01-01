@@ -369,6 +369,10 @@ void JPContext::initializeResources(JNIEnv* env, bool interrupt)
 	jclass throwableClass = (jclass) frame.FindClass("java/lang/Throwable");
 	m_Throwable_GetCauseID = frame.GetMethodID(throwableClass, "getCause", "()Ljava/lang/Throwable;");
 	m_Throwable_GetMessageID = frame.GetMethodID(throwableClass, "getMessage", "()Ljava/lang/String;");
+	// A private field, so a JVM may not have it
+	m_Throwable_DetailMessageID = env->GetFieldID(throwableClass, "detailMessage", "Ljava/lang/String;");
+	if (m_Throwable_DetailMessageID == nullptr)
+		env->ExceptionClear();
 
 	// After the JVM is created but before the context is started, we need
 	// to set up all the services that the context will need.
@@ -383,6 +387,7 @@ void JPContext::initializeResources(JNIEnv* env, bool interrupt)
 	m_Object_GetClassID = frame.GetMethodID(objectClass, "getClass", "()Ljava/lang/Class;");
 
 	m_RuntimeException = JPClassRef(frame, (jclass) frame.FindClass("java/lang/RuntimeException"));
+	m_OutOfMemoryError = JPClassRef(frame, (jclass) frame.FindClass("java/lang/OutOfMemoryError"));
 
 	jclass stringClass = frame.FindClass("java/lang/String");
 	m_String_ToCharArrayID = frame.GetMethodID(stringClass, "toCharArray", "()[C");

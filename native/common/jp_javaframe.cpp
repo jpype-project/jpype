@@ -662,7 +662,7 @@ void JPJavaFrame::GetByteArrayRegion(jbyteArray array, jsize start, jsize len, j
 jbyte* JPJavaFrame::GetByteArrayElements(jbyteArray array, jboolean* isCopy)
 {
 	JAVA_RETURN(jbyte*, "JPJavaFrame::GetByteArrayElements",
-			m_Env->GetByteArrayElements(array, isCopy));
+			checkMemory(m_Env->GetByteArrayElements(array, isCopy)));
 }
 
 void JPJavaFrame::ReleaseByteArrayElements(jbyteArray array, jbyte* v, jint mode)
@@ -692,7 +692,7 @@ void JPJavaFrame::GetShortArrayRegion(jshortArray array, jsize start, jsize len,
 jshort* JPJavaFrame::GetShortArrayElements(jshortArray array, jboolean* isCopy)
 {
 	JAVA_RETURN(jshort*, "JPJavaFrame::GetShortArrayElements",
-			m_Env->GetShortArrayElements(array, isCopy));
+			checkMemory(m_Env->GetShortArrayElements(array, isCopy)));
 }
 
 void JPJavaFrame::ReleaseShortArrayElements(jshortArray array, jshort* v, jint mode)
@@ -722,7 +722,7 @@ void JPJavaFrame::GetIntArrayRegion(jintArray array, jsize start, jsize len, jin
 jint* JPJavaFrame::GetIntArrayElements(jintArray array, jboolean* isCopy)
 {
 	JAVA_RETURN(jint*, "JPJavaFrame::GetIntArrayElements",
-			m_Env->GetIntArrayElements(array, isCopy));
+			checkMemory(m_Env->GetIntArrayElements(array, isCopy)));
 }
 
 void JPJavaFrame::ReleaseIntArrayElements(jintArray array, jint* v, jint mode)
@@ -752,7 +752,7 @@ void JPJavaFrame::GetLongArrayRegion(jlongArray array, jsize start, jsize len, j
 jlong* JPJavaFrame::GetLongArrayElements(jlongArray array, jboolean* isCopy)
 {
 	JAVA_RETURN(jlong*, "JPJavaFrame::GetLongArrayElements",
-			m_Env->GetLongArrayElements(array, isCopy));
+			checkMemory(m_Env->GetLongArrayElements(array, isCopy)));
 }
 
 void JPJavaFrame::ReleaseLongArrayElements(jlongArray array, jlong* v, jint mode)
@@ -782,7 +782,7 @@ void JPJavaFrame::GetFloatArrayRegion(jfloatArray array, jsize start, jsize len,
 jfloat* JPJavaFrame::GetFloatArrayElements(jfloatArray array, jboolean* isCopy)
 {
 	JAVA_RETURN(jfloat*, "JPJavaFrame::GetFloatArrayElements",
-			m_Env->GetFloatArrayElements(array, isCopy));
+			checkMemory(m_Env->GetFloatArrayElements(array, isCopy)));
 }
 
 void JPJavaFrame::ReleaseFloatArrayElements(jfloatArray array, jfloat* v, jint mode)
@@ -812,7 +812,7 @@ void JPJavaFrame::GetDoubleArrayRegion(jdoubleArray array, jsize start, jsize le
 jdouble* JPJavaFrame::GetDoubleArrayElements(jdoubleArray array, jboolean* isCopy)
 {
 	JAVA_RETURN(jdouble*, "JPJavaFrame::GetDoubleArrayElements",
-			m_Env->GetDoubleArrayElements(array, isCopy));
+			checkMemory(m_Env->GetDoubleArrayElements(array, isCopy)));
 }
 
 void JPJavaFrame::ReleaseDoubleArrayElements(jdoubleArray array, jdouble* v, jint mode)
@@ -842,7 +842,7 @@ void JPJavaFrame::GetCharArrayRegion(jcharArray array, jsize start, jsize len, j
 jchar* JPJavaFrame::GetCharArrayElements(jcharArray array, jboolean* isCopy)
 {
 	JAVA_RETURN(jchar*, "JPJavaFrame::GetCharArrayElements",
-			m_Env->GetCharArrayElements(array, isCopy));
+			checkMemory(m_Env->GetCharArrayElements(array, isCopy)));
 }
 
 void JPJavaFrame::ReleaseCharArrayElements(jcharArray array, jchar* v, jint mode)
@@ -872,7 +872,7 @@ void JPJavaFrame::GetBooleanArrayRegion(jbooleanArray array, jsize start, jsize 
 jboolean* JPJavaFrame::GetBooleanArrayElements(jbooleanArray array, jboolean* isCopy)
 {
 	JAVA_RETURN(jboolean*, "JPJavaFrame::GetBooleanArrayElements",
-			m_Env->GetBooleanArrayElements(array, isCopy));
+			checkMemory(m_Env->GetBooleanArrayElements(array, isCopy)));
 }
 
 void JPJavaFrame::ReleaseBooleanArrayElements(jbooleanArray array, jboolean* v, jint mode)
@@ -967,7 +967,7 @@ jstring JPJavaFrame::NewStringUTF(const char* a0)
 const char* JPJavaFrame::GetStringUTFChars(jstring a0, jboolean* a1)
 {
 	JAVA_RETURN(const char*, "JPJavaFrame::GetStringUTFChars",
-			m_Env->GetStringUTFChars(a0, a1));
+			checkMemory(m_Env->GetStringUTFChars(a0, a1)));
 }
 
 void JPJavaFrame::ReleaseStringUTFChars(jstring a0, const char* a1)
@@ -1129,6 +1129,36 @@ static bool rawStringUTF8(JNIEnv* env, jstring str, string& out)
 #endif
 	env->ReleaseStringUTFChars(str, cstr);
 	return true;
+}
+
+bool JPJavaFrame::isOutOfMemory(jthrowable th)
+{
+	// The class is unset during early startup
+	jclass cls = getContext()->m_OutOfMemoryError.get();
+	return cls != nullptr && m_Env->IsInstanceOf(th, cls);
+}
+
+void JPJavaFrame::raiseNoMemory()
+{
+	string msg = "The JVM has no memory for a copy";
+	jthrowable th = m_Env->ExceptionOccurred();
+	if (th != nullptr)
+	{
+		m_Env->ExceptionClear();
+		if (!isOutOfMemory(th))
+			throw JPJavaError(*this, th, JP_STACKINFO());
+
+		// Read the field: getMessage() would run Java code without memory.
+		jfieldID fid = getContext()->m_Throwable_DetailMessageID;
+		if (fid != nullptr)
+		{
+			auto detail = (jstring) m_Env->GetObjectField(th, fid);
+			string text;
+			if (detail != nullptr && rawStringUTF8(m_Env, detail, text))
+				msg += ": " + text;
+		}
+	}
+	JP_RAISE(PyExc_MemoryError, msg);
 }
 
 string JPJavaFrame::describeThrowable(jthrowable th)
