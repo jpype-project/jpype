@@ -567,6 +567,25 @@ class ObjectOverloadsTestCase(common.JPypeTestCase):
         self.assertEqual([getattr(type(obj), name)(obj, *args) for obj, name, *args in calls],
                          expected)
 
+    def testNotANumber(self):
+        """A Boolean or Character is no Number, so Object's method takes it."""
+        impl = JClass('jpype.overloads.ObjectOverloads$OfNumberImpl')()
+        interface = JClass('jpype.overloads.ObjectOverloads$OfNumber')
+        Number = JClass('java.lang.Number')
+        for obj in (impl, JObject(impl, interface)):
+            for value in (java.lang.Boolean(True), java.lang.Character('a'), JBoolean(True),
+                          JObject(None, java.lang.Boolean)):
+                with self.subTest(cls=type(obj), value=type(value)):
+                    self.assertIs(obj.equals(value), False)
+                    self.assertEqual(Number._canConvertToJava(value), 'none')
+            for value in (java.lang.Integer(1), JInt(1), java.lang.Double(1.5)):
+                with self.subTest(cls=type(obj), value=type(value)):
+                    self.assertEqual(obj.equals(value), "OfNumber.equals(Number)")
+        # A list cannot convert them either.
+        for value in (java.lang.Boolean(True), java.lang.Character('a')):
+            with self.assertRaises(TypeError):
+                JArray(Number)([value])
+
     def testDeclaredAgain(self):
         """An interface that overloads nothing keeps Object's methods."""
         obj = JObject(self.impl, self.Same)

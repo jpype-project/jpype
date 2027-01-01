@@ -126,6 +126,18 @@ public class ObjectOverloads
     }
   }
 
+  public interface OfNumber
+  {
+    default String equals(Number a)
+    {
+      return "OfNumber.equals(Number)";
+    }
+  }
+
+  public static class OfNumberImpl implements OfNumber
+  {
+  }
+
   // In the class file the parameters are Numbers.
   public interface Generic<T extends Number>
   {
