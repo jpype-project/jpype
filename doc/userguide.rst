@@ -2326,15 +2326,26 @@ JPype defines different levels of "match" between Python objects and Java
 types. These levels are:
 
 - **none**, There is no way to convert.
-- **explicit (E)**, JPype can convert the desired type, but only
-  explicitly via casting.  Explicit conversions are only execute automatically
-  in the case of a return from a proxy.
+- **explicit (E)**, JPype can convert the desired type, but only when the
+  intent is stated, by calling the constructor of the Java type or by casting
+  to it with ``@``.  An explicit conversion is never applied automatically.
 - **implicit (I)**, JPype will convert as needed.
 - **exact (X)**, Like implicit, but when deciding with method overload
   to use, one where all the parameters match "exact" will take precedence
   over "implicit" matches.
 
 See the previous section on `Java Conversions`_ for details.
+
+A value returned from a Python proxy, including a function passed as a Java
+functional interface, must convert implicitly to the declared Java return type,
+as a method argument does.  To narrow a return value, use the constructor or
+the cast of the *declared* return type: for a method declared to return
+``int`` that is ``JInt(x)`` or ``JInt @ x``.  A returned ``JInt`` is not
+accepted where ``byte``, ``short`` or ``boolean`` is declared.  A
+``numpy.bool_`` is not an integer either: returning one for a ``byte``,
+``short``, ``int`` or ``long`` result, primitive or boxed, raises
+``TypeError``, although NumPy releases before 2.3 let it pass as a method
+argument.
 
 There are special conversion rules for ``java.lang.Object`` and ``java.lang.Number``.
 (`Object Class`_ and `Number Class`_)
@@ -2344,7 +2355,7 @@ Python\\Java    byte      short       int       long       float     double     
 ============== ========== ========= =========== ========= ========== ========== =========== ========= ========== =========== ========= ================== =================
     int         I [1]_     I [1]_       X          I        I [3]_     I [3]_     X [8]_                                                       I [11]_
    long         I [1]_     I [1]_     I [1]_       X        I [3]_     I [3]_                                                                  I [11]_
-   float                                                    I [1]_       X                                                                     I [11]_
+   float           E          E         E           E       I [1]_       X          E                                                          I [11]_
  sequence
 dictionary
   string                                                                                     I [2]_       X                                    I
