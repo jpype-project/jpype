@@ -225,6 +225,49 @@ class MonitorTestCase(common.JPypeTestCase):
             pass
 
 
+class ArrayInitTestCase(common.JPypeTestCase):
+
+    def testReinitRefused(self):
+        # A second __init__ would replace an array that is already in use.
+        Ints = JArray(JInt)
+        arr = Ints([1, 2, 3])
+        with self.assertRaisesRegex(TypeError, "already initialized"):
+            arr.__init__([4, 5])
+        self.assertEqual(list(arr), [1, 2, 3])
+
+    @common.unittest.skipUnless(
+        getattr(sys, "_is_gil_enabled", lambda: True)() is False,
+        "needs a free-threaded build with the GIL disabled")
+    def testConcurrentInitKeepsOne(self):
+        # Without the GIL two threads can both find the array uninitialized;
+        # only one may set it, and the others must not replace it.
+        import threading
+        Ints = JArray(JInt)
+        count = 4
+        for _ in range(500):
+            arr = Ints.__new__(Ints)
+            barrier = threading.Barrier(count, timeout=30)
+            won, refused = [], []
+
+            def init(n):
+                barrier.wait()
+                try:
+                    arr.__init__([n] * 8)
+                    won.append(n)
+                except TypeError as ex:
+                    # Any other error leaves refused short, failing below.
+                    if "already initialized" in str(ex):
+                        refused.append(n)
+            threads = [threading.Thread(target=init, args=(n,)) for n in range(count)]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join()
+            self.assertEqual(len(won), 1)
+            self.assertEqual(len(refused), count - 1)
+            self.assertEqual(list(arr), [won[0]] * 8)
+
+
 class ShutdownTestCase(common.JPypeTestCase):
     """ Each of these ran in a JVM that was already shut down. """
 

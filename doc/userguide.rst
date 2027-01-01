@@ -2584,9 +2584,26 @@ initializes the JVM with the specified options. The key arguments are:
 - **``convertStrings``**: A boolean flag controlling whether Java strings are
   automatically converted to Python strings.
 - **``ignoreUnrecognized``**: A flag that suppresses errors for unrecognized
-  JVM options.
+  JVM options.  JPype sets it for you when you pass ``--enable-native-access``
+  and it cannot tell that the JDK is 21 or later (see below), so on JDK 11 and
+  17 to 20 any other unrecognized option in that call is then ignored too, even
+  with ``ignoreUnrecognized=False``.
 - **Additional JVM options**: Any valid JVM arguments (e.g., ``-Xmx`` for
   memory allocation).
+
+
+Native access
+~~~~~~~~~~~~~
+On JDK 21 and later JPype adds ``--enable-native-access=ALL-UNNAMED`` itself,
+unless you pass your own ``--enable-native-access`` option.  You may pass the
+option on any JDK.  Before JDK 21 JPype cannot recognize the JDK version, so
+when you pass the option it also tells the JVM to ignore options it does not
+recognize, as if ``ignoreUnrecognized=True`` had been given.  JDK 17 to 20
+apply the option; JDK 11 starts and ignores it.  The side effect is that any
+other unrecognized option in the same ``startJVM()`` call, such as a misspelt
+``-X`` option, is silently ignored instead of raising ``Unable to start JVM``,
+even with ``ignoreUnrecognized=False``.  On JDK 21 and later a bad option still
+stops the JVM from starting.
 
 
 Example: Starting the JVM
