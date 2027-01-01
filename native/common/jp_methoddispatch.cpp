@@ -267,6 +267,9 @@ bool JPMethodDispatch::findFixedArity(JPJavaFrame& frame, JPMethodMatch& bestMat
 		bool direct = callInstance || current->isStatic();
 		if (!direct && bestMatch.m_Overload->isStatic())
 			continue;
+		// Java calls the method with the narrower parameters instead.
+		if (current->isErased() && current->isBridge())
+			continue;
 		current->matches(frame, match, callInstance, arg);
 		if (match.m_Type < JPMatch::_implicit || match.m_IsVarIndirect)
 			continue;
@@ -280,6 +283,14 @@ bool JPMethodDispatch::findFixedArity(JPJavaFrame& frame, JPMethodMatch& bestMat
 			continue;
 		best = rank;
 		candidates.push_back(current);
+	}
+
+	// Java may not take the arguments for the type that a type variable stands
+	// for, so the choice is not known.
+	for (auto & current : candidates)
+	{
+		if (current->isErased())
+			return false;
 	}
 
 	// Of these take the most specific one (JLS 15.12.2.5).

@@ -2291,7 +2291,9 @@ Only conversions that Java has as well put a method first. For this, a Python
 in Java. So ``bar("a")`` calls ``bar(String...)`` and not ``bar(char)``,
 although JPype can convert the string to a ``char``. If Java could not choose
 among the methods that take the arguments as they are, the method with variable
-arity remains a candidate.
+arity remains a candidate. So it does beside a method like ``foo(T value)`` of a
+class ``Box<T>``. In a subclass of ``Box<Integer>`` Java takes only an ``Integer``
+there, but JPype sees a method that takes any object.
 
 Caching Optimization for Method Resolution
 ------------------------------------------

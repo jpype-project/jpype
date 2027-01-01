@@ -191,6 +191,30 @@ class VarArgsTestCase(common.JPypeTestCase):
         F = jpype.JClass('jpype.varargs.FixedFirst')
         self.assertEqual(F.tie(jpype.JInt(1), jpype.JInt(2)), 'int,int...')
 
+    def testFixedFirstTypeVariable(self):
+        """ A method is not put first because of what its type variable is
+        erased to, as a subclass may give it a type that does not fit. """
+        G = jpype.JClass('jpype.varargs.FixedFirstGeneric')
+        o = G.OfInteger()
+        bounded = G.BoundedInteger()
+        i = self.Integer(1)
+        s = jpype.JString('a')
+        null = jpype.JObject(None, jpype.JString)
+        calls = [
+            (o, 'plain', s), (o, 'plain', i), (o, 'replaced', s),
+            (o, 'replaced', null), (o, 'replaced', i), (G.OfNumber(), 'narrow', i),
+            (o, 'array', self.StringA([])), (o, 'array', jpype.JArray(self.Integer)([])),
+            (o, 'ofMethod', s), (bounded, 'bounded', s), (bounded, 'bounded', i),
+            (G.Visible(), 'visible', jpype.JInt(1)),
+        ]
+        expected = [str(x) for x in G.javaChoices()]
+        self.assertEqual([str(getattr(obj, name)(arg)) for obj, name, arg in calls],
+                         expected)
+        self.assertEqual([str(getattr(type(obj), name)(obj, arg)) for obj, name, arg in calls],
+                         expected)
+        self.assertEqual(o.plain('a'), 'String...')
+        self.assertEqual(o.replaced('a'), 'String...')
+
     def testVariableOnPurpose(self):
         """ An array of the element type calls the varargs method. """
         F = jpype.JClass('jpype.varargs.FixedFirst')
