@@ -55,6 +55,22 @@ public:
 		return m_HostFailed.load(std::memory_order_acquire);
 	}
 
+	/** Mark the class as unfinished.
+	 *
+	 * Called when the post-load step of this class or of a parent was stopped
+	 * by an error that isn't an Exception, such as KeyboardInterrupt.  The
+	 * next lookup finishes the class.
+	 */
+	void setHostInterrupted(bool value)
+	{
+		m_HostInterrupted.store(value, std::memory_order_release);
+	}
+
+	bool isHostInterrupted() const
+	{
+		return m_HostInterrupted.load(std::memory_order_acquire);
+	}
+
 	/** Publish the hints of this class.
 	 *
 	 * Hints are published once and never replaced: getHints() hands out a
@@ -235,6 +251,7 @@ protected:
 	JPPyObject           m_Hints;
 	std::atomic<PyObject*> m_HintsReady{nullptr}; // m_Hints once it is published
 	std::atomic<bool>    m_HostFailed{false};
+	std::atomic<bool>    m_HostInterrupted{false};
 } ;
 
 #endif // _JPPOBJECTTYPE_H_

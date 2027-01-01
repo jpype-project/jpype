@@ -153,9 +153,11 @@ def _jclassHints(name, *args):
 def _jclassPost(res, *args):
     try:
         _jclassPostImpl(res)
-    except BaseException as ex:
+    except Exception as ex:
         # The class is cached and can't be withdrawn.  The native side marks
         # it failed; keep the first error so every later lookup raises it.
+        # Other errors, such as KeyboardInterrupt, only stop this call: the
+        # next lookup calls it again.
         _failedClasses.setdefault(res.__name__, ex)
         raise
 

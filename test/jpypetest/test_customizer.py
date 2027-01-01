@@ -18,14 +18,17 @@
 import _jpype
 import jpype
 from jpype.types import *
-from jpype import java
+from jpype import _jcustomizer, java
 import common
+import asyncio
 import gc
+import itertools
 from concurrent.futures import ThreadPoolExecutor
-from threading import Event
+from threading import Barrier, Event, Thread
 from unittest.mock import patch
 import pathlib
 import subrun
+import sys
 import unittest
 try:
     import numpy as np
@@ -586,3 +589,345 @@ class CustomizerFailedInitTestCase(unittest.TestCase):
             JClass("jpype.customizer.FailedInit$Candidate")
         User = JClass("jpype.customizer.FailedInitUser")
         self.assertEqual(str(User.pick("x")), "object")
+
+    def testRegisterAfterFailure(self):
+        # A customizer for a class that failed can not be applied.
+        name = "java.util.zip.Adler32"
+
+        @jpype.JImplementationFor(name)
+        class First:
+            def __jclass_init__(cls):
+                raise ValueError("first failure")
+
+        with self.assertRaisesRegex(ValueError, "first failure"):
+            jpype.JClass(name)
+        with self.assertRaisesRegex(ValueError, "first failure"):
+            @jpype.JImplementationFor(name)
+            class Second:
+                pass
+
+
+@subrun.TestCase(individual=True)
+class CustomizerInterruptedInitTestCase(unittest.TestCase):
+    """ An interrupt while a class is created stops that lookup only; the next
+    one finishes the class.  Each test needs classes that are not wrapped yet.
+    """
+
+    NAME = "jpype.customizer.InterruptedInit"
+    BASE = NAME + ".Base"
+    OUTER = NAME + ".Outer"
+    CLASS = NAME + "$Outer"
+
+    def setUp(self):
+        self.root = (pathlib.Path(__file__).parent / "../classes").resolve()
+        jpype.addClassPath(self.root)
+        jpype.startJVM()
+        self.calls = []
+
+    def customize(self, name, tag, errors=(), action=None):
+        """ Add a customizer whose initializer raises each of the errors once """
+        calls, errors = self.calls, list(errors)
+
+        class Proto:
+            def __jclass_init__(cls):
+                calls.append((tag, cls.__name__.rsplit(".", 1)[1]))
+                if action is not None:
+                    action(cls)
+                if errors and cls.__name__ == name:
+                    raise errors.pop(0)
+        setattr(Proto, "from" + tag, lambda self: tag)
+        jpype.JImplementationFor(name)(Proto)
+
+    def finish(self, name):
+        """ Look the class up; nothing but an Exception survives the trip from
+        the subprocess, so an interrupt that is raised again is a failure here.
+        """
+        try:
+            return JClass(name)
+        except Exception:
+            raise
+        except BaseException as ex:
+            self.fail("%s was raised again" % type(ex).__name__)
+
+    def assertComplete(self, Outer):
+        self.assertEqual(Outer().getValue(), 1)
+        self.assertEqual(Outer.First.__name__, self.OUTER + ".First")
+        self.assertEqual(Outer.Second.__name__, self.OUTER + ".Second")
+        self.assertIs(Outer.First.Second, Outer.Second)
+
+    def testNextLookupFinishesTheClass(self):
+        class Own(BaseException):
+            pass
+        errors = [KeyboardInterrupt(), SystemExit(3), GeneratorExit(),
+                  asyncio.CancelledError(), Own()]
+        self.customize(self.OUTER, "A")
+        self.customize(self.OUTER, "B", errors)
+        self.customize(self.OUTER, "C")
+        for error in list(errors):
+            with self.assertRaises(BaseException) as caught:
+                JClass(self.CLASS)
+            self.assertIs(caught.exception, error)
+        Outer = self.finish(self.CLASS)
+        self.assertComplete(Outer)
+        self.assertEqual(Outer().fromC(), "C")
+        # Only the initializer that was interrupted is called again.
+        self.assertEqual([c for c in self.calls if c[1] == "Outer"],
+                         [("A", "Outer")] + [("B", "Outer")] * 6 + [("C", "Outer")])
+        self.assertIs(JClass(self.CLASS), Outer)
+        self.assertEqual(len(self.calls), 11)
+
+    def testInterruptAtEachLine(self):
+        self.interruptAtEach("line", None)
+
+    def testInterruptAtEachInstruction(self):
+        # Python 3.12 can crash when one thread stops tracing instructions while
+        # coverage traces another.
+        if sys.version_info[:2] == (3, 12) and sys.gettrace() is not None:
+            self.skipTest("Python 3.12 can't trace instructions beside another tracer")
+        # Only the functions that keep the state, to save time
+        self.interruptAtEach("opcode", (
+            "applyInitializer", "nextImplementation", "snapshot",
+            "_customizerSteps", "_jclassHints", "_jclassPost", "_jclassPostImpl"))
+
+    def interruptAtEach(self, kind, functions):
+        """ Raise at every line or instruction that JPype executes for a class,
+        one per round.  Each round has a new class loader and so new classes
+        with the same names.
+        """
+        files = (jpype._jclass.__file__, jpype._jcustomizer.__file__)
+        hints = _jpype._hints
+        names = (".Base", ".Outer", ".Outer.First", ".Outer.Second")
+        paused = []
+
+        def late(cls):
+            # Added while the class is created
+            if cls.__name__ != self.OUTER:
+                return
+            paused.append(1)
+            self.customize(self.OUTER, "Late")
+            paused.pop()
+
+        def trace(frame, event, arg):
+            name = frame.f_code.co_name
+            # _jclassPre has a loop over all members, which changes nothing
+            # but its arguments.
+            if (frame.f_code.co_filename not in files or paused
+                    or name == "_jclassPre"
+                    or (functions is not None and name not in functions)):
+                return None
+            frame.f_trace_opcodes = kind == "opcode"
+            if event == kind:
+                self.count -= 1
+                if self.count == 0:
+                    raise KeyboardInterrupt
+            return trace
+
+        # Python 3.12 needs this before settrace() to report instructions.
+        sys._getframe().f_trace_opcodes = kind == "opcode"
+        url = java.io.File(str(self.root)).toURI().toURL()
+        Loader = java.net.URLClassLoader
+        expected = None
+        for step in itertools.count():
+            for name in names:
+                hints.pop(self.NAME + name, None)
+            self.calls.clear()
+            self.customize(self.BASE, "A")
+            self.customize(self.BASE, "B")
+            self.customize(self.OUTER, "C", action=late)
+            self.customize(self.OUTER, "D")
+            jcls = Loader([url], None).loadClass(self.NAME + "$Outer")
+            self.count = step
+            interrupted = step == 0
+            if step > 0:
+                sys.settrace(trace)
+                try:
+                    JClass(jcls)
+                except KeyboardInterrupt:
+                    interrupted = True
+                finally:
+                    sys.settrace(None)
+            Outer = self.finish(jcls)
+            with self.subTest(step=step):
+                self.assertComplete(Outer)
+                self.assertEqual(Outer().fromLate(), "Late")
+                if expected is None:
+                    expected = sorted(self.calls)
+                    self.assertEqual(len(expected), len(set(expected)))
+                self.assertEqual(sorted(self.calls), expected)
+                # No second type for the same class: one for each round
+                self.assertEqual(Outer.__mro__[1].__subclasses__(), [Outer])
+                bases = [c for c in java.lang.Object.__subclasses__()
+                         if c.__name__ == self.BASE]
+                self.assertEqual(len(bases), step + 1)
+            if not interrupted:
+                break
+        self.assertGreater(step, 100)
+
+    def testInterruptWhileTakingTheLock(self):
+        # Python can raise an interrupt when the lock is held already, but
+        # before the with statement releases it at its end.
+        class Lock:
+            def __init__(self, lock, skip):
+                self.lock, self.skip = lock, skip
+                self.release = lock.release
+
+            def __enter__(self):
+                self.lock.acquire()
+                self.skip -= 1
+                if self.skip == -1:
+                    raise KeyboardInterrupt
+
+            def __exit__(self, *args):
+                self.lock.release()
+
+        self.customize(self.OUTER, "A")
+        hints = _jpype._hints[self.OUTER]
+        lock = hints._registration_lock
+        for skip in range(2):
+            hints._registration_lock = Lock(lock, skip)
+            with self.assertRaises(KeyboardInterrupt):
+                JClass(self.CLASS)
+            hints._registration_lock = lock
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                self.assertTrue(pool.submit(lock.acquire, timeout=1).result())
+                pool.submit(lock.release).result()
+        self.assertComplete(self.finish(self.CLASS))
+        self.assertEqual(self.calls, [("A", "Outer"), ("A", "First")])
+
+    def testInterruptedParent(self):
+        self.customize(self.BASE, "A", [KeyboardInterrupt()])
+        with self.assertRaises(KeyboardInterrupt):
+            JClass(self.CLASS)
+        self.assertComplete(self.finish(self.CLASS))
+        self.assertEqual(self.calls.count(("A", "Base")), 2)
+        self.assertEqual(self.calls.count(("A", "Outer")), 1)
+
+    def testInterruptedInnerClass(self):
+        self.customize(self.OUTER + ".Second", "A", [KeyboardInterrupt()])
+        self.customize(self.OUTER, "B")
+        with self.assertRaises(KeyboardInterrupt):
+            JClass(self.CLASS)
+        self.assertComplete(self.finish(self.CLASS))
+        self.assertEqual(sorted(self.calls), [("A", "Second"), ("A", "Second"),
+                                              ("B", "First"), ("B", "Outer")])
+
+    def testDerivedClassFinishedBeforeItsParent(self):
+        # First extends Outer.  It is complete when Outer is interrupted, but
+        # its next use has to finish Outer.
+        def useFirst(cls):
+            if cls.__name__ == self.OUTER:
+                self.finish(self.CLASS + "$First")
+
+        self.customize(self.OUTER, "A", [KeyboardInterrupt()], action=useFirst)
+        with self.assertRaises(KeyboardInterrupt):
+            JClass(self.CLASS)
+        First = self.finish(self.CLASS + "$First")
+        self.assertTrue(hasattr(First, "Second"))
+        self.assertEqual(self.calls.count(("A", "First")), 1)
+        self.assertComplete(self.finish(self.CLASS))
+
+    def testInterruptedArrayClass(self):
+        Outer = self.finish(self.CLASS)
+        self.customize(self.OUTER + "[]", "A", [KeyboardInterrupt()])
+        with self.assertRaises(KeyboardInterrupt):
+            JClass("[L%s;" % self.CLASS)
+        Array = self.finish("[L%s;" % self.CLASS)
+        self.assertIs(type(Outer[2]), Array)
+        self.assertEqual(Outer[2].fromA(), "A")
+        self.assertEqual(self.calls, [("A", "Outer[]")] * 2)
+
+    def testFinishedByAnotherThread(self):
+        self.customize(self.OUTER, "A", [KeyboardInterrupt()])
+        with self.assertRaises(KeyboardInterrupt):
+            JClass(self.CLASS)
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            Outer = pool.submit(self.finish, self.CLASS).result(timeout=10)
+        self.assertComplete(Outer)
+        self.assertIs(JClass(self.CLASS), Outer)
+
+    def testFinishedByAMethodCall(self):
+        # The class comes from the return value, not from JClass().
+        self.customize(self.OUTER, "A", [KeyboardInterrupt()])
+        User = JClass("jpype.customizer.InterruptedInitUser")
+        with self.assertRaises(KeyboardInterrupt):
+            User.make()
+        self.assertComplete(type(User.make()))
+
+    def testCustomizerAddedAfterInterrupt(self):
+        self.customize(self.OUTER, "A", [KeyboardInterrupt()])
+        with self.assertRaises(KeyboardInterrupt):
+            JClass(self.CLASS)
+        self.customize(self.OUTER, "B")
+        self.customize(self.BASE, "C")
+        Outer = self.finish(self.CLASS)
+        self.assertComplete(Outer)
+        self.assertEqual(Outer().fromB() + Outer().fromC(), "BC")
+        for tag in "BC":
+            self.assertEqual(self.calls.count((tag, "Outer")), 1)
+            self.assertEqual(self.calls.count((tag, "First")), 1)
+
+    def testFailureAfterInterrupt(self):
+        # An Exception is still a lasting failure, also in the second attempt.
+        self.customize(self.OUTER, "A", [KeyboardInterrupt(), ValueError("failed")])
+        with self.assertRaises(KeyboardInterrupt):
+            JClass(self.CLASS)
+        for _ in range(3):
+            with self.assertRaisesRegex(ValueError, "failed"):
+                self.finish(self.CLASS)
+        self.assertEqual(self.calls, [("A", "Outer")] * 2)
+
+    def testFailedChildOfAnInterruptedParent(self):
+        # The parent is finished by the next lookup, the child stays failed.
+        def useFirst(cls):
+            if cls.__name__ == self.OUTER:
+                with self.assertRaisesRegex(ValueError, "child failed"):
+                    self.finish(self.CLASS + "$First")
+
+        self.customize(self.OUTER + ".First", "A", [ValueError("child failed")])
+        self.customize(self.OUTER, "B", [KeyboardInterrupt()], action=useFirst)
+        with self.assertRaises(KeyboardInterrupt):
+            JClass(self.CLASS)
+        for _ in range(2):
+            with self.assertRaisesRegex(ValueError, "child failed"):
+                self.finish(self.CLASS + "$First")
+        self.assertEqual(self.calls.count(("A", "First")), 1)
+
+    def testInterruptWhileAFailureIsKept(self):
+        # The initializer that failed must not count as done.
+        class Failed(dict):
+            def setdefault(self, key, value):
+                raise KeyboardInterrupt
+
+        self.customize(self.OUTER, "A", [ValueError("one"), ValueError("two")])
+        with patch.object(jpype._jclass, "_failedClasses", Failed()):
+            with self.assertRaises(KeyboardInterrupt):
+                JClass(self.CLASS)
+        for _ in range(2):
+            with self.assertRaisesRegex(ValueError, "two"):
+                self.finish(self.CLASS)
+
+class SharedHintsTestCase(common.JPypeTestCase):
+
+    def testThreadsShareHints(self):
+        # Two threads that name a class for the first time must get the same
+        # hints, or the customizers registered on one of them are lost.
+        name = "jpype.customizer.NotLookedUp"
+        barrier = Barrier(2, timeout=10)
+        hints = _jcustomizer.JClassHints
+
+        def create():
+            out = hints()
+            barrier.wait()
+            return out
+
+        got = []
+        with patch.object(_jcustomizer, "JClassHints", create):
+            threads = [Thread(target=lambda: got.append(
+                _jcustomizer.getClassHints(name))) for _ in range(2)]
+            for th in threads:
+                th.start()
+            for th in threads:
+                th.join()
+        self.assertEqual(len(got), 2)
+        self.assertIs(got[0], got[1])
+        self.assertIs(_jcustomizer.getClassHints(name), got[0])
