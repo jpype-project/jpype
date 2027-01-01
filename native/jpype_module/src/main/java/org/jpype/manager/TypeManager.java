@@ -746,12 +746,11 @@ public class TypeManager
     }
     if (counts.isEmpty())
       return overloadPtrs;
-    List<MethodResolution> all = new ArrayList<>(overloads);
     overloads.removeIf(ov -> ov.executable.getDeclaringClass() != Object.class
             && (findObjectMethod((Method) ov.executable) != null
             || (counts.contains(ov.executable.getParameterCount())
             && !ov.executable.isVarArgs()
-            && isErased(findSource((Method) ov.executable, all)))));
+            && isErased((Method) ov.executable))));
     long[] out = new long[overloads.size()];
     int n = out.length;
     for (MethodResolution ov : overloads)
@@ -899,7 +898,7 @@ public class TypeManager
       }
       if (isCallerSensitive(target))
         modifiers |= ModifierCode.CALLER_SENSITIVE.value;
-      Method source = findSource(method, overloads);
+      Method source = findSource(method);
       if (isErased(source))
         modifiers |= ModifierCode.ERASED.value;
       // Any other bridge than that of an override counts like the method that it
@@ -927,7 +926,7 @@ public class TypeManager
    *
    * @return the method itself if it is no such bridge.
    */
-  private static Method findSource(Method method, List<MethodResolution> overloads)
+  private static Method findSource(Method method)
   {
     if (!method.isBridge())
       return method;
@@ -939,8 +938,10 @@ public class TypeManager
         Method source = cls.getDeclaredMethod(method.getName(), method.getParameterTypes());
         if (source.isBridge())
           continue;
-        // Only a type variable can be narrower in an override.
-        return hasTypeVariable(source) && hasBridged(method, overloads) ? method : source;
+        // Only a type variable can be narrower in an override. If the class is
+        // not public, then this can be either kind of bridge.
+        return hasTypeVariable(source) && Modifier.isPublic(cls.getModifiers())
+                ? method : source;
       } catch (NoSuchMethodException ex)
       {
         // A superclass further up has it.

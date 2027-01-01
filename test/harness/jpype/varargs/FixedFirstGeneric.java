@@ -123,14 +123,14 @@ public class FixedFirstGeneric<T>
 
   public static class VisibleOfNumber extends NotPublicGeneric<Number>
   {
-    public String narrower(long a)
+    public String narrower(int a)
     {
-      return "long";
+      return "int";
     }
 
-    public String narrower(int... a)
+    public String narrower(Integer... a)
     {
-      return "int...";
+      return "Integer...";
     }
   }
 

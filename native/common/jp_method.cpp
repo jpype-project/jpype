@@ -307,8 +307,11 @@ static JPMethod::Invocation getArgumentInvocation(JPJavaFrame &frame, JPMatch& a
 	}
 	if (from == nullptr && isNumber(arg.object) && PyObject_CheckBuffer(arg.object))
 	{
+		// A numpy array also has the methods of a number.  It is one only if it
+		// has no dimensions, which its type does not tell.
+		if (PySequence_Check(arg.object))
+			arg.contentDependent = true;
 		from = getScalarType(context, arg);
-		// A numpy array also has the methods of a number.
 		if (from == nullptr)
 			return JPMethod::_variable;
 	} else if (from == nullptr && PyIndex_Check(arg.object))
