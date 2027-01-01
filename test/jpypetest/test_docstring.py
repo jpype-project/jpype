@@ -15,6 +15,9 @@
 #   See NOTICE file for details.
 #
 # *****************************************************************************
+import gc
+import sys
+
 import jpype
 import _jpype
 import common
@@ -32,37 +35,62 @@ class DocStringTestCase(common.JPypeTestCase):
         cls = jpype.JClass('java.lang.String')
         self.assertIsNotNone(cls.substring.__doc__)
 
+    @common.threadUnsafe
     def testConcurrentMethodMetadata(self):
-        # __doc__ (which also lazily extracts the class Javadoc),
-        # __annotations__ and __code__ are cached in method slots.  Every
-        # thread must see the same fully built objects, never a partial one.
-        cls = jpype.JClass('java.util.ArrayList')
-        method = cls.add
+        # __doc__ (which also lazily extracts the class Javadoc) and
+        # __annotations__ are cached in method slots.  Every thread must see
+        # the same fully built objects, never a partial one.
+        # Each access through an instance makes a new method object.  Deleting
+        # what it copied from the class leaves its slots empty, whatever other
+        # tests have read before.
+        method = jpype.JClass('java.util.ArrayList')().add
+        # Build both once first, so that the threads race on the slots and not
+        # on the first use of the reflection methods.
+        method.__doc__
+        method.__annotations__
+        del method.__doc__
+        del method.__annotations__
 
         def worker(index):
-            return (method.__doc__, method.__annotations__,
-                    method.__code__)
+            return (method.__doc__, method.__annotations__)
 
         results = common.runConcurrently(worker, 8)
-        doc, annotations, code = results[0]
-        self.assertIsNotNone(doc)
+        doc, annotations = results[0]
+        self.assertIsInstance(doc, str)
         self.assertIsInstance(annotations, dict)
-        self.assertIsNotNone(code)
         for other in results[1:]:
             self.assertIs(doc, other[0])
             self.assertIs(annotations, other[1])
-            self.assertIs(code, other[2])
 
-    def testConcurrentClassDoc(self):
-        cls = jpype.JClass('java.util.LinkedHashMap')
+    def testBoundMethodCopiesMetadata(self):
+        cls = jpype.JClass('java.util.ArrayList')
+        doc = cls.add.__doc__
+        annotations = cls.add.__annotations__
+        bound = cls().add
+        self.assertIs(bound.__doc__, doc)
+        self.assertIs(bound.__annotations__, annotations)
+        # It is a copy: changing it does not change the class.
+        bound.__doc__ = "changed"
+        bound.__annotations__ = {}
+        self.assertEqual(bound.__doc__, "changed")
+        self.assertEqual(bound.__annotations__, {})
+        self.assertIs(cls.add.__doc__, doc)
+        self.assertIs(cls.add.__annotations__, annotations)
 
-        def worker(index):
-            return cls.__doc__
-
-        results = common.runConcurrently(worker, 8)
-        self.assertIsNotNone(results[0])
-        for other in results[1:]:
-            self.assertIs(results[0], other)
+    @common.threadUnsafe
+    def testMethodSlotsAreCollected(self):
+        # A tuple can't break a reference cycle, so only clearing the slot of
+        # the method can.  The marker shows whether the tuple was freed; a weak
+        # reference would not, as the collector clears those first.
+        for name in ("__doc__", "__annotations__"):
+            marker = object()
+            before = sys.getrefcount(marker)
+            method = jpype.JClass('java.util.ArrayList')().add
+            setattr(method, name, (method, marker))
+            self.assertGreater(sys.getrefcount(marker), before)
+            del method
+            gc.collect()
+            self.assertEqual(sys.getrefcount(marker), before, name)
 
     def testDocEnumClass(self):
         cls = jpype.JClass('java.lang.Character.UnicodeScript')

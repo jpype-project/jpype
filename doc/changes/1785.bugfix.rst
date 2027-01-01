@@ -1,0 +1,2 @@
+A ``__doc__`` that the ``__init_subclass__`` of a customizer base class sets
+on a Java class is no longer lost while the class is being created.
