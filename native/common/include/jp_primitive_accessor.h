@@ -101,6 +101,7 @@ template <class type_t> PyObject *convertMultiArray(
 		PyErr_Format(PyExc_TypeError, "No type converter found");
 		return nullptr;
 	}
+	checkNarrowing(view, code);
 
 	// An empty buffer has nothing to copy, and the copy loop below always
 	// reads the first row.  Array.newInstance builds the right shape, for
