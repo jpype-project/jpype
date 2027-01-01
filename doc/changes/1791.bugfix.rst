@@ -1,0 +1,1 @@
+Fixed a race on free-threaded Python in which several threads calling ``__init__`` on the same Java array object each replaced the array and leaked the ones before; only the first now succeeds.

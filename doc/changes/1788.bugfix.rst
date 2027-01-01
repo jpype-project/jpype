@@ -1,0 +1,1 @@
+Fix tab completion through Java methods and fields with jedi when unsafe interpreter executions are off: JPype's descriptor types are now registered in jedi's ALLOWED_DESCRIPTOR_ACCESS.
