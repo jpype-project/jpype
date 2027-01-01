@@ -75,7 +75,7 @@ public:
 	 *
 	 * JPype converts more than Java does, such as an int to a byte.  Such a
 	 * match gives _variable.  An int, float, bool or str has the type that
-	 * the same literal has in Java.
+	 * the same literal has in Java, and a numpy scalar that of its size.
 	 */
 	Invocation getInvocation(JPJavaFrame &frame, JPMethodMatch& match);
 

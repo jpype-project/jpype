@@ -250,6 +250,46 @@ public class FixedFirst extends FixedFirstBase implements FixedFirstInterface
     return "static Object,int...";
   }
 
+  public static String single(Double a)
+  {
+    return "Double";
+  }
+
+  public static String single(double... a)
+  {
+    return "double...";
+  }
+
+  public static String whole(Integer a)
+  {
+    return "Integer";
+  }
+
+  public String whole(long... a)
+  {
+    return "long...";
+  }
+
+  public static String huge(Number a)
+  {
+    return "Number";
+  }
+
+  public String huge(double... a)
+  {
+    return "double...";
+  }
+
+  public static String flags(double a, int b)
+  {
+    return "double,int";
+  }
+
+  public String flags(boolean a, int... b)
+  {
+    return "boolean,int...";
+  }
+
   public static String[] javaChoices()
   {
     int i = 5;
@@ -271,7 +311,8 @@ public class FixedFirst extends FixedFirstBase implements FixedFirstInterface
       o.inherited(i), o.inherited(i, i), o.fromInterface(i), o.fromInterface(i, i),
       o.mixed(s), o.mixed(s, s),
       new FixedFirst(s).made, new FixedFirst(s, s).made,
-      FixedFirst.onClass(o, i), o.onClass(i)
+      FixedFirst.onClass(o, i), o.onClass(i),
+      single(1.5f), single(1.5), o.whole(5L), o.whole(5), o.whole((short) 5), o.whole((byte) 5), o.huge(5)
     };
   }
 }

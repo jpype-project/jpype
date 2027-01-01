@@ -224,53 +224,95 @@ static JPMethod::Invocation getConversion(JPJavaFrame &frame, JPClass* from, JPC
 	return i != string::npos && j != string::npos && i < j ? phase : JPMethod::_variable;
 }
 
-JPMethod::Invocation JPMethod::getInvocation(JPJavaFrame &frame, JPMethodMatch& match)
+static bool isNumber(PyObject* obj)
+{
+	PyNumberMethods* number = Py_TYPE(obj)->tp_as_number;
+	return PyIndex_Check(obj) || (number != nullptr && number->nb_float != nullptr);
+}
+
+// Get the Java type with the size of a numpy scalar, or null if there is none.
+// An unsigned one needs the next larger type.
+static JPClass* getScalarType(JPContext* context, PyObject* obj)
+{
+	Py_buffer view;
+	if (PyObject_GetBuffer(obj, &view, PyBUF_FULL_RO) == -1)
+	{
+		PyErr_Clear();
+		return nullptr;
+	}
+	string format = view.ndim == 0 && view.format != nullptr ? view.format : "";
+	Py_ssize_t size = view.itemsize;
+	PyBuffer_Release(&view);
+	if (format.size() != 1)
+		return nullptr;
+	if (format.find_first_of("efdg") == 0)
+		return size <= 4 ? (JPClass*) context->_float : context->_double;
+	if (format.find_first_of("BHILQ") == 0)
+		size *= 2;
+	else if (format.find_first_of("bhilq") != 0)
+		return nullptr;
+	if (size == 1)
+		return context->_byte;
+	if (size == 2)
+		return context->_short;
+	return size == 4 ? (JPClass*) context->_int : context->_long;
+}
+
+// Find how Java passes an argument to a parameter.  A Python number, bool or str
+// has the type of the same literal.
+static JPMethod::Invocation getArgumentInvocation(JPJavaFrame &frame, JPMatch& arg, JPClass* to)
 {
 	JPContext* context = frame.getContext();
+	if (arg.object == Py_None)
+		return JPMethod::_strict;
+
+	// Find the Java type of the argument.
+	JPClass* from = arg.getJPClass();
+	if (from == nullptr && PyUnicode_Check(arg.object))
+		from = context->_java_lang_String;
+	if (from == nullptr)
+	{
+		JPMatch literal(&frame, arg.object);
+		if (context->_boolean->findJavaConversion(literal) == JPMatch::_exact)
+			from = context->_boolean;
+	}
+	if (from == nullptr && isNumber(arg.object) && PyObject_CheckBuffer(arg.object))
+	{
+		from = getScalarType(context, arg.object);
+		// A numpy array also has the methods of a number.
+		if (from == nullptr)
+			return JPMethod::_variable;
+	} else if (from == nullptr && PyIndex_Check(arg.object))
+	{
+		from = context->_int;
+		// Any int converts to a float or double.  For the others, one that
+		// does not fit is a long, or nothing that Java has.
+		if (to != context->_float && to != context->_double)
+		{
+			arg.contentDependent = true;
+			JPPyObject value = JPPyObject::call(PyNumber_Index(arg.object));
+			int overflow;
+			long long v = PyLong_AsLongLongAndOverflow(value.get(), &overflow);
+			if (overflow != 0)
+				return JPMethod::_variable;
+			if (v < INT32_MIN || v > INT32_MAX)
+				from = context->_long;
+		}
+	} else if (from == nullptr && isNumber(arg.object))
+		from = context->_double;
+
+	if (from != nullptr)
+		return getConversion(frame, from, to);
+	// Other Python objects have no Java type, and a sequence may be meant for
+	// the variable arity array.
+	return to->isArray() ? JPMethod::_variable : JPMethod::_strict;
+}
+
+JPMethod::Invocation JPMethod::getInvocation(JPJavaFrame &frame, JPMethodMatch& match)
+{
 	Invocation phase = _strict;
 	for (size_t i = isInstance() ? 1 : 0; i < m_ParameterTypes.size(); i++)
-	{
-		JPClass* to = m_ParameterTypes[i];
-		JPMatch& arg = match[i + match.m_Offset];
-		if (arg.object == Py_None)
-			continue;
-
-		// Find the Java type of the argument.
-		JPClass* from = arg.getJPClass();
-		if (from == nullptr && PyUnicode_Check(arg.object))
-			from = context->_java_lang_String;
-		if (from == nullptr)
-		{
-			JPMatch literal(&frame, arg.object);
-			if (context->_boolean->findJavaConversion(literal) == JPMatch::_exact)
-				from = context->_boolean;
-		}
-		if (from == nullptr && PyIndex_Check(arg.object))
-		{
-			from = context->_int;
-			// A value that does not fit is a long.
-			if (getConversion(frame, context->_int, to) != getConversion(frame, context->_long, to))
-			{
-				arg.contentDependent = true;
-				JPPyObject value = JPPyObject::call(PyNumber_Index(arg.object));
-				int overflow;
-				long long v = PyLong_AsLongLongAndOverflow(value.get(), &overflow);
-				if (overflow != 0 || v < INT32_MIN || v > INT32_MAX)
-					from = context->_long;
-			}
-		}
-		// This includes numpy scalars and subclasses of float.
-		PyNumberMethods* number = Py_TYPE(arg.object)->tp_as_number;
-		if (from == nullptr && number != nullptr && number->nb_float != nullptr)
-			from = context->_double;
-
-		if (from != nullptr)
-			phase = std::min(phase, getConversion(frame, from, to));
-		else if (to->isArray())
-			// Other Python objects have no Java type, and a sequence may be
-			// meant for the variable arity array.
-			return _variable;
-	}
+		phase = std::min(phase, getArgumentInvocation(frame, match[i + match.m_Offset], m_ParameterTypes[i]));
 	return phase;
 }
 
