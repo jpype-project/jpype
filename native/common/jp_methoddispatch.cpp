@@ -122,8 +122,13 @@ bool JPMethodDispatch::findOverload(JPJavaFrame& frame, JPMethodMatch &bestMatch
 			continue;
 		}
 
-		// If the best does not hide the other, than we have ambiguity.
-		if (!(bestMatch.m_Overload->checkMoreSpecificThan(current)))
+		// If the best does not hide the other, than we have ambiguity.  An
+		// overload of an interface does not hide the method of Object from an
+		// int that it would round.
+		if (!(bestMatch.m_Overload->checkMoreSpecificThan(current))
+				|| (current->getClass() == JPContext_global->_java_lang_Object
+				&& bestMatch.m_Overload->getClass()->isInterface()
+				&& bestMatch.m_Overload->isRounding(bestMatch, match)))
 		{
 			// See if we can match based on instance
 			if (callInstance == !current->isStatic())

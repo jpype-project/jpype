@@ -355,6 +355,31 @@ bool JPMethod::isMoreSpecificInvocation(JPJavaFrame &frame, JPMethod* other)
 	return true;
 }
 
+bool JPMethod::isRounding(JPMethodMatch& match, JPMethodMatch& record)
+{
+	size_t last = m_ParameterTypes.size() - 1;
+	for (size_t i = match.m_Skip; i < match.m_Arguments.size(); i++)
+	{
+		JPMatch& arg = match.m_Arguments[i];
+		if (!PyLong_Check(arg.object) || arg.getJPClass() != nullptr)
+			continue;
+		size_t j = i - match.m_Offset;
+		JPClass *type = m_ParameterTypes[std::min(j, last)];
+		if (match.m_IsVarIndirect && j >= last)
+			type = dynamic_cast<JPArrayClass*>( type)->getComponentType();
+		auto* boxed = dynamic_cast<JPBoxedType*>( type);
+		if (boxed != nullptr)
+			type = boxed->getPrimitive();
+		if (type != JPContext_global->_float && type != JPContext_global->_double)
+			continue;
+		record.m_Arguments[i].contentDependent = true;
+		long long value;
+		if (!getLong(arg.object, value) || !isWhole(value, type == JPContext_global->_float ? 24 : 53))
+			return true;
+	}
+	return false;
+}
+
 void JPMethod::packArgs(JPJavaFrame &frame, JPMethodMatch &match,
 		vector<jvalue> &v, JPPyObjectVector &arg)
 {
