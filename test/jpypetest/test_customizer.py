@@ -680,6 +680,10 @@ class CustomizerInterruptedInitTestCase(unittest.TestCase):
         self.interruptAtEach("line", None)
 
     def testInterruptAtEachInstruction(self):
+        # Python 3.12 can crash when one thread stops tracing instructions while
+        # coverage traces another.
+        if sys.version_info[:2] == (3, 12) and sys.gettrace() is not None:
+            self.skipTest("Python 3.12 can't trace instructions beside another tracer")
         # Only the functions that keep the state, to save time
         self.interruptAtEach("opcode", (
             "applyInitializer", "nextImplementation", "snapshot",
