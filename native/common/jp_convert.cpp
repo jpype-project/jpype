@@ -13,6 +13,7 @@
 
    See NOTICE file for details.
  *****************************************************************************/
+#include <cstring>
 #include "jpype.h"
 #include <math.h>
 #include <bitset>
@@ -176,6 +177,15 @@ public:
 
 
 } // namespace
+
+bool isObjectFormat(const char* format)
+{
+	if (format == nullptr)
+		return false;
+	if (format[0] != 0 && strchr("!<>@=", format[0]) != nullptr)
+		format++;
+	return format[0] == 'O' && format[1] == 0;
+}
 
 jconverter getConverter(const char* from, int itemsize, const char* to)
 {
