@@ -64,6 +64,19 @@ class TypedNullTestCase(common.JPypeTestCase):
         with self.assertRaises(JClass("java.lang.NullPointerException")):
             thread.run()
 
+    def testClassSetterRefusesNull(self):
+        Number = JClass("java.lang.Number")
+
+        # A wrapper made in Python has no Java class until class_ is set.
+        class Wrapper(Number, internal=True):
+            pass
+
+        null = JObject(None, JClass("java.lang.Class"))
+        # The refused value is not kept, so the second attempt fails the same.
+        for _ in range(2):
+            with self.assertRaisesRegex(ValueError, "Unable to find class"):
+                Wrapper.class_ = null
+
 
 class BadConversionTestCase(common.JPypeTestCase):
     """ A @JConversion result is handed to the JVM, so it must be checked. """
