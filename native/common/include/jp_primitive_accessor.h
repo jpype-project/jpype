@@ -152,6 +152,19 @@ public:
 
 } ;
 
+/**
+ * Get the address of an element of a one dimensional buffer.
+ *
+ * On an axis with a suboffset each position holds a pointer of its own to the
+ * element, so this is needed for every element and not only for the first.
+ */
+inline char* bufferElement(const Py_buffer& view, char* position)
+{
+	if (view.suboffsets != nullptr && view.suboffsets[0] >= 0)
+		return *((char**) position) + view.suboffsets[0];
+	return position;
+}
+
 template <class type_t> PyObject *convertMultiArray(
 		JPJavaFrame &frame,
 		JPPrimitiveType* cls,

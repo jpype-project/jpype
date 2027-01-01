@@ -1,0 +1,3 @@
+Fixed assigning a buffer with suboffsets to a slice of a primitive Java array,
+and creating the array from one, reading every element after the first from
+the wrong memory.

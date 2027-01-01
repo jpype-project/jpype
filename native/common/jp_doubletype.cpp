@@ -232,12 +232,10 @@ void JPDoubleType::setArrayRange(JPJavaFrame& frame, jarray a,
 				JP_RAISE(PyExc_ValueError, "mismatched size");
 
 			char* memory = (char*) view.buf;
-			if (view.suboffsets && view.suboffsets[0] >= 0)
-				memory = *((char**) memory) + view.suboffsets[0];
 			jconverter conv = getConverter(view.format, (int) view.itemsize, "d");
 			for (Py_ssize_t i = 0; i < length; ++i)
 			{
-				jvalue r = conv(memory);
+				jvalue r = conv(bufferElement(view, memory));
 				val[i] = r.d;
 				memory += vstep;
 			}

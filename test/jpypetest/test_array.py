@@ -1009,3 +1009,40 @@ class ArraySliceAssignTestCase(common.JPypeTestCase):
                 ja[2:2] = []
                 ja[3:] = []
                 self.assertEqual(list(ja), [old] * 3)
+
+
+class ArrayIndirectBufferTestCase(common.JPypeTestCase):
+    """Values taken from a buffer with a suboffset, where every element is
+    reached through a pointer of its own."""
+
+    CASES = ((JBoolean, '?', [True, False, False, True, False]),
+             (JByte, 'b', [1, -2, 3, 4, 5]),
+             (JShort, 'h', [1, -2, 3, 4, 5]),
+             (JInt, 'i', [1, -2, 3, 4, 5]),
+             (JLong, 'q', [1, -2, 3, 4, 5]),
+             (JFloat, 'f', [1.5, -2.5, 3.5, 4.5, 5.5]),
+             (JDouble, 'd', [1.5, -2.5, 3.5, 4.5, 5.5]))
+
+    def sources(self):
+        try:
+            from _testbuffer import ndarray, ND_PIL  # type: ignore[import-not-found]
+        except ImportError:
+            self.skipTest("needs the _testbuffer module")
+        for jtype, code, values in self.CASES:
+            # The exporter has no len(), a memoryview of it has.
+            view = memoryview(ndarray(values, shape=[5], format=code, flags=ND_PIL))
+            self.assertEqual(view.suboffsets, (0,))
+            for key in (slice(None), slice(None, None, -1), slice(1, None, 2), slice(2, 2)):
+                yield jtype, key, view[key], values[key]
+
+    def testSliceAssignment(self):
+        for jtype, key, source, values in self.sources():
+            with self.subTest(jtype=jtype.__name__, slice=key):
+                ja = JArray(jtype)(len(values))
+                ja[:] = source
+                self.assertEqual(list(ja), values)
+
+    def testConstructor(self):
+        for jtype, key, source, values in self.sources():
+            with self.subTest(jtype=jtype.__name__, slice=key):
+                self.assertEqual(list(JArray(jtype)(source)), values)
