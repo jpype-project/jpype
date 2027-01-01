@@ -684,6 +684,94 @@ print("CLASSPATH OK", flush=True)
         _run(script, "CLASSPATH OK", timeout=60)
 
 
+class ClasspathLookupRaceTest(unittest.TestCase):
+
+    # The jars have no directory entries, so the class loader keeps a table of
+    # the packages in them.  Each test fills the table of a new loader.
+    SETUP = r'''
+import atexit
+import os
+import shutil
+import tempfile
+import threading
+import zipfile
+import jpype
+
+def makeJar(name, packages):
+    path = os.path.join(tmp, name)
+    with zipfile.ZipFile(path, "w") as z:
+        for package in packages:
+            z.writestr(package + "/r", b"")
+    return path
+
+def start(*paths):
+    def add(path):
+        try:
+            loader.addPath(path)
+        except BaseException as ex:
+            errors.append(ex)
+    threads = [threading.Thread(target=add, args=(p,)) for p in paths]
+    for t in threads:
+        t.start()
+    return threads
+
+def count(package):
+    return len(list(loader.findResources(package)))
+
+errors = []
+jpype.startJVM()
+JPypeClassLoader = jpype.JClass("org.jpype.JPypeClassLoader")
+Paths = jpype.JClass("java.nio.file.Paths")
+tmp = tempfile.mkdtemp()
+# Windows can't delete a jar that is still open.
+atexit.register(shutil.rmtree, tmp, ignore_errors=True)
+'''
+
+    def testLookupWhileJarIsAdded(self):
+        """A package stays visible while another thread adds a jar.
+
+        The table of packages was read without a lock.  While it grew, a
+        lookup missed an entry that was there or raised NullPointerException.
+        """
+        script = self.SETUP + r'''
+old = Paths.get(makeJar("old.jar", ["old"]))
+new = Paths.get(makeJar("new.jar", ["p%d" % i for i in range(20000)]))
+lookups = missed = 0
+for _ in range(5):
+    loader = JPypeClassLoader(None)
+    loader.addPath(old)
+    adder, = start(new)
+    while adder.is_alive():
+        lookups += 1
+        if loader.findResource("old") is None or count("old") != 1:
+            missed += 1
+    adder.join()
+    assert count("p19999") == 1
+    loader.close()
+assert not errors, errors
+assert lookups > 0
+assert missed == 0, "%d of %d lookups failed" % (missed, lookups)
+print("LOOKUP OK", flush=True)
+'''
+        _run(script, "LOOKUP OK", timeout=120)
+
+    def testTwoJarsAddedAtOnce(self):
+        """Two threads that add jars with the same packages lose none."""
+        script = self.SETUP + r'''
+packages = ["p%d" % i for i in range(20000)]
+jars = [Paths.get(makeJar(name, packages)) for name in ("a.jar", "b.jar")]
+loader = JPypeClassLoader(None)
+for adder in start(*jars):
+    adder.join()
+assert not errors, errors
+lost = [p for p in packages if count(p) != 2]
+assert not lost, "%d packages lost a jar" % len(lost)
+loader.close()
+print("ADD OK", flush=True)
+'''
+        _run(script, "ADD OK", timeout=120)
+
+
 # A Java thread that calls shutdownJVM() or startJVM() while the main thread
 # shuts the JVM down must get its error at once.  DestroyJavaVM waits for
 # that non-daemon thread, so if it blocked on the lifecycle lock the shutdown

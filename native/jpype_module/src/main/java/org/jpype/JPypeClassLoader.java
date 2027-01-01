@@ -41,7 +41,9 @@ import java.net.URLDecoder;
 public class JPypeClassLoader extends URLClassLoader
 {
 
-  HashMap<String, ArrayList<URL>> map = new HashMap<>();
+  // Guarded by itself, as one thread may look up a resource while another adds
+  // a jar.  Never call out while holding it, in particular to a class loader.
+  final HashMap<String, ArrayList<URL>> map = new HashMap<>();
   int code = 0;
 
   public JPypeClassLoader(ClassLoader parent)
@@ -230,8 +232,12 @@ public class JPypeClassLoader extends URLClassLoader
     // Both with and without / should generate the same result
     if (name.endsWith("/"))
       name = name.substring(0, name.length() - 1);
-    if (map.containsKey(name))
-      return map.get(name).get(0);
+    synchronized (map)
+    {
+      ArrayList<URL> urls = map.get(name);
+      if (urls != null)
+        return urls.get(0);
+    }
 
     // We have some resource which must be sourced to a particular class loader
     if (name.startsWith("org/jpype/"))
@@ -247,8 +253,12 @@ public class JPypeClassLoader extends URLClassLoader
     // Both with and without / should generate the same result
     if (name.endsWith("/"))
       name = name.substring(0, name.length() - 1);
-    if (map.containsKey(name))
-      out.addAll(map.get(name));
+    synchronized (map)
+    {
+      ArrayList<URL> urls = map.get(name);
+      if (urls != null)
+        out.addAll(urls);
+    }
     return Collections.enumeration(out);
   }
 
@@ -263,9 +273,12 @@ public class JPypeClassLoader extends URLClassLoader
    */
   public void addResource(String name, URL url)
   {
-    if (!this.map.containsKey(name))
-      this.map.put(name, new ArrayList<>());
-    this.map.get(name).add(url);
+    synchronized (map)
+    {
+      if (!this.map.containsKey(name))
+        this.map.put(name, new ArrayList<>());
+      this.map.get(name).add(url);
+    }
   }
 
   @Override
