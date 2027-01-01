@@ -1,0 +1,3 @@
+Fixed sub-packages not being found in a jar that has directory entries for
+only some of its folders, both on the startup class path and with
+``addClassPath``.

@@ -196,3 +196,57 @@ class JPackageConcurrentScanTestCase(common.JPypeTestCase):
             return True
 
         self.assertTrue(all(common.runConcurrently(worker, 8)))
+
+
+def _makeDirEntryJar(name, dirs):
+    """Write and add a jar holding ``name/b/data.txt``, with the directory
+    entries ``dirs`` (paths relative to ``name``, e.g. ``["", "b"]``)."""
+    import os
+    import tempfile
+    import zipfile
+    # Left in place: the JVM keeps the jar open, so Windows can't delete it.
+    root = tempfile.mkdtemp(prefix="jpype-dirs-")
+    jar = os.path.join(root, name + ".jar")
+    with zipfile.ZipFile(jar, "w") as z:
+        for d in dirs:
+            z.writestr(name + "/" + (d + "/" if d else ""), "")
+        z.writestr(name + "/b/data.txt", "x")
+    jpype.addClassPath(jar)
+
+
+class JPackageDirectoryEntriesTestCase(common.JPypeTestCase):
+    """Jars with all, none or only some of their directory entries."""
+
+    def checkSubpackage(self, name):
+        import importlib
+        import jpype.imports  # noqa: F401
+        self.assertIn("b", dir(JPackage(name)))
+        mod = importlib.import_module(name + ".b")
+        self.assertEqual(mod.__name__, name + ".b")
+
+    def testPartialDirectoryEntries(self):
+        # Entry for the top folder only: the one below must be made up.
+        _makeDirEntryJar("jpypedirpart", [""])
+        self.checkSubpackage("jpypedirpart")
+
+    def testPartialDirectoryEntriesAfterFiles(self):
+        # The entry present comes after the file inside it.
+        import os
+        import tempfile
+        import zipfile
+        name = "jpypedirlate"
+        root = tempfile.mkdtemp(prefix="jpype-dirs-")
+        jar = os.path.join(root, name + ".jar")
+        with zipfile.ZipFile(jar, "w") as z:
+            z.writestr(name + "/b/data.txt", "x")
+            z.writestr(name + "/", "")
+        jpype.addClassPath(jar)
+        self.checkSubpackage(name)
+
+    def testNoDirectoryEntries(self):
+        _makeDirEntryJar("jpypedirnone", [])
+        self.checkSubpackage("jpypedirnone")
+
+    def testAllDirectoryEntries(self):
+        _makeDirEntryJar("jpypedirall", ["", "b"])
+        self.checkSubpackage("jpypedirall")
