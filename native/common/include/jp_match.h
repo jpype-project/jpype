@@ -62,6 +62,10 @@ private:
 
 public:
 	JPMatch::Type type;
+	// Set by a conversion that looked at this object's contents (length,
+	// elements, attributes, ...) rather than only its type.  A match
+	// depending on contents must not be cached by type.
+	bool contentDependent{false};
 	JPConversion *conversion;
 	JPJavaFrame *frame;
 	PyObject *object;
@@ -96,6 +100,16 @@ public:
 	char m_Skip;
 	long m_Hash{-1};
 	JPMethod* m_Overload{nullptr};
+
+	/** True if no conversion tried so far depended on an argument's
+	 * contents, so the result is decided by the argument types. */
+	bool isCacheable() const
+	{
+		for (const auto& arg : m_Arguments)
+			if (arg.contentDependent)
+				return false;
+		return true;
+	}
 } ;
 
 #endif /* JP_MATCH_H */
