@@ -79,6 +79,18 @@ def threadUnsafe(obj):
     return obj
 
 
+#: Whether this interpreter runs without the GIL (a free-threaded build with
+#: the GIL left off, as PYTHON_GIL=0 does; child interpreters inherit that).
+freeThreaded = getattr(sys, "_is_gil_enabled", lambda: True)() is False
+
+
+def requireFreeThreaded(obj):
+    """Skip a test that can only fail without the GIL, such as a child
+    interpreter hammering one object from several threads to provoke a
+    crash.  With the GIL it can't fail and only costs time."""
+    return unittest.skipUnless(freeThreaded, "needs Python without the GIL")(obj)
+
+
 #: Module-level form of :func:`threadUnsafe` for ``pytestmark = ...``.
 #: Empty when the plugin is unavailable, so old interpreters emit no
 #: unknown-mark warnings.
@@ -256,18 +268,61 @@ def childStartJVM():
             "    jpype.JClass('jpype.coverage.JacocoDump')())\n")
 
 
+_useFuncLock = threading.Lock()
+
+
+class _UseFuncDispatch(object):
+    """Stands in for a replaced method; each thread sees its own override."""
+
+    def __init__(self, orig):
+        self.orig = orig
+        self.local = threading.local()
+        self.users = 0
+
+    def __call__(self, *args, **kwargs):
+        stack = getattr(self.local, "stack", None)
+        return (stack[-1] if stack else self.orig)(*args, **kwargs)
+
+
 class UseFunc(object):
+    """Temporarily replace a method (e.g. assertEqual) of a test case.
+
+    The replacement is only visible to the thread that entered the ``with``
+    block.  A test body may be executed by several threads on the same
+    TestCase instance (pytest-run-parallel), so swapping the attribute for
+    everybody would let one thread's exit restore the original while another
+    thread is still inside its block.  The original is put back once the last
+    thread has left.
+    """
+
     def __init__(self, obj, func, attr):
         self.obj = obj
         self.func = func
         self.attr = attr
-        self.orig = getattr(self.obj, self.attr)
+        self.key = "_usefunc_" + attr
+        self.dispatch = None
 
     def __enter__(self):
-        setattr(self.obj, self.attr, self.func)
+        with _useFuncLock:
+            d = self.obj.__dict__.get(self.key)
+            if d is None:
+                d = _UseFuncDispatch(getattr(self.obj, self.attr))
+                self.obj.__dict__[self.key] = d
+                setattr(self.obj, self.attr, d)
+            d.users += 1
+        self.dispatch = d
+        if not hasattr(d.local, "stack"):
+            d.local.stack = []
+        d.local.stack.append(self.func)
 
     def __exit__(self, exception_type, exception_value, traceback):
-        setattr(self.obj, self.attr, self.orig)
+        d = self.dispatch
+        d.local.stack.pop()
+        with _useFuncLock:
+            d.users -= 1
+            if d.users == 0:
+                setattr(self.obj, self.attr, d.orig)
+                del self.obj.__dict__[self.key]
 
 
 class JPypeTestCase(unittest.TestCase):

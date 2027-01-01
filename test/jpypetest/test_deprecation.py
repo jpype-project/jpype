@@ -37,6 +37,7 @@ class JPypeDeprecationWarningTestCase(unittest.TestCase):
         self.assertFalse(issubclass(jpype.JPypeDeprecationWarning, DeprecationWarning))
         self.assertIs(_jpype.JPypeDeprecationWarning, jpype.JPypeDeprecationWarning)
 
+    @common.threadUnsafeWarnings
     def testDeprecatedDecorator(self):
         @jpype._core.deprecated("bar")
         def foo():
@@ -70,6 +71,7 @@ class JPypeDeprecationWarningTestCase(unittest.TestCase):
 
 class JPypeDeprecationWarningJVMTestCase(common.JPypeTestCase):
 
+    @common.threadUnsafeWarnings
     def testJObjectWithPythonType(self):
         with self.assertWarns(jpype.JPypeDeprecationWarning):
             jpype.JObject(None, object)

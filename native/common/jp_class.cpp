@@ -50,9 +50,18 @@ void JPClass::setHost(PyObject* host)
 	m_Host = JPPyObject::use(host);
 }
 
-void JPClass::setHints(PyObject* host)
+// The pointer slot is claimed with a compare-and-swap, and only the winner
+// stores the owning reference.  The caller keeps "hints" alive for the
+// duration of the call, so the object is valid between the swap and taking
+// the reference.
+bool JPClass::setHints(PyObject* hints)
 {
-	m_Hints = JPPyObject::use(host);
+	PyObject *expected = nullptr;
+	if (!m_HintsReady.compare_exchange_strong(expected, hints,
+			std::memory_order_acq_rel, std::memory_order_acquire))
+		return false;
+	m_Hints = JPPyObject::use(hints);
+	return true;
 }
 
 jclass JPClass::getJavaClass() const
@@ -421,15 +430,19 @@ JPMatch::Type JPClass::findJavaConversion(JPMatch &match)
 	JP_TRACE_OUT;
 }
 
+// Returns a borrowed pointer, or nullptr if building the wrapper failed.
+// PyJPClass_hook publishes the hints before the host, so a thread that finds
+// the hints may not see the host yet; code that needs the wrapper goes
+// through PyJPClass_create, which waits for it.
 PyObject* JPClass::getHints()
 {
-	PyObject* out = m_Hints.get();
+	PyObject* out = m_HintsReady.load(std::memory_order_acquire);
 	if (out != nullptr)
 		return out;
 	// Force creation
 	JPJavaFrame frame = JPJavaFrame::outer();
 	PyJPClass_create(frame, this);
-	return m_Hints.get();
+	return m_HintsReady.load(std::memory_order_acquire);
 }
 
 void JPClass::getConversionInfo(JPConversionInfo &info)
