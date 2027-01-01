@@ -1,0 +1,4 @@
+Fixed ambiguous overloads between ``java.sql.Date`` and ``java.sql.Timestamp`` for
+Python ``datetime`` values. Passing a ``datetime`` to a ``java.sql.Date`` parameter
+now raises ``TypeError`` instead of silently dropping the time. Pass
+``value.date()`` to discard the time explicitly.

@@ -24,4 +24,14 @@ public class ClassHintsTest
   {
     input = c;
   }
+
+  public static java.sql.Date echo(java.sql.Date value)
+  {
+    return value;
+  }
+
+  public static java.sql.Timestamp echo(java.sql.Timestamp value)
+  {
+    return value;
+  }
 }
