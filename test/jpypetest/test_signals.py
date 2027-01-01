@@ -320,6 +320,60 @@ class SignalStaleInterruptTest(unittest.TestCase):
         self.assertIn("RESULT OK", out)
 
 
+# Child process for SignalCheckJNITest: one SIGINT that Python handles, then a
+# Java method call or a field read.
+_CHECK_JNI_SCRIPT = """
+import os, signal, sys, time
+import jpype
+
+signal.signal(signal.SIGINT, signal.default_int_handler)
+jpype.startJVM("-Xcheck:jni", "-XX:-CreateCoredumpOnCrash", interrupt=False)
+print("STARTED", flush=True)
+Integer = jpype.JClass("java.lang.Integer")
+Thread = jpype.JClass("java.lang.Thread")
+try:
+    os.kill(os.getpid(), signal.SIGINT)
+    time.sleep(10)
+    print("the SIGINT was not delivered")
+except KeyboardInterrupt:
+    pass
+if sys.argv[1] == "method":
+    Integer.valueOf(1)
+else:
+    Integer.MAX_VALUE
+print("INTERRUPTED", Thread.currentThread().isInterrupted(), flush=True)
+"""
+
+
+class SignalCheckJNITest(unittest.TestCase):
+    """The Java call that clears the interrupt of a handled SIGINT must pass
+    the checks of -Xcheck:jni, which end the process on a wrong call."""
+
+    def setUp(self):
+        if sys.platform == "win32":
+            raise unittest.SkipTest("signals test not applicable on windows")
+
+    def checkAfterSigInt(self, access):
+        with tempfile.TemporaryDirectory() as cwd:
+            result = subprocess.run([sys.executable, "-c", _CHECK_JNI_SCRIPT, access],
+                                    cwd=cwd, stdout=subprocess.PIPE,
+                                    stderr=subprocess.PIPE, timeout=120)
+        out = result.stdout.decode("utf-8", "replace")
+        err = result.stderr.decode("utf-8", "replace")
+        if "STARTED" not in out:
+            # OpenJ9 refuses calls of the startup that are not tested here
+            self.skipTest("the JVM does not start with -Xcheck:jni")
+        self.assertEqual(result.returncode, 0, out + err)
+        self.assertNotIn("not delivered", out)
+        self.assertIn("INTERRUPTED False", out)
+
+    def testMethodAfterSigInt(self):
+        self.checkAfterSigInt("method")
+
+    def testFieldAfterSigInt(self):
+        self.checkAfterSigInt("field")
+
+
 def _assertSigIntInProxyRaises(test):
     """Raise SIGINT inside a proxy callback and expect KeyboardInterrupt."""
     def get():
