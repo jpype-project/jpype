@@ -201,6 +201,29 @@ class VarArgsTestCase(common.JPypeTestCase):
             self.assertEqual(F().huge(5), 'Number')
             self.assertEqual(F().huge(2**64), 'double...')
 
+    def testFixedFirstIntDigits(self):
+        """ A large int is not rounded to a float or double because another
+        method needs the packing, and the choice is not used for others. """
+        F = jpype.JClass('jpype.varargs.FixedFirst')
+        for _ in range(2):
+            self.assertEqual(F.digits(2**53), 'double 9.007199254740992E15')
+            self.assertEqual(F.digits(-2**54), 'double -1.8014398509481984E16')
+            for value in (2**53 + 1, -2**53 - 1, 2**63 - 1, 2**64 + 1, 10**30):
+                with self.subTest(value=value), self.assertRaisesRegex(TypeError, 'Ambiguous'):
+                    F.digits(value)
+            self.assertEqual(F.real(2**24), 'float 1.6777216E7')
+            self.assertEqual(F.real(2**24 + 1), 'double 1.6777217E7')
+
+    @common.requireNumpy
+    def testFixedFirstNumpyUnsigned(self):
+        """ An unsigned 64 bit value is a long only if it fits. """
+        import numpy as np
+        F = jpype.JClass('jpype.varargs.FixedFirst')
+        for _ in range(2):
+            self.assertEqual(F.object(np.uint64(5)), 'Object 5')
+            self.assertRegex(str(F.object(np.uint64(2**63 + 2**20))), '^double')
+            self.assertEqual(F.widen(np.uint64(2**63 - 1)), 'long')
+
     def testFixedFirstUndecided(self):
         """ If Java could not choose among the fixed methods, the one of
         variable arity is still called. """
@@ -222,12 +245,16 @@ class VarArgsTestCase(common.JPypeTestCase):
             (o, 'array', self.StringA([])), (o, 'array', jpype.JArray(self.Integer)([])),
             (o, 'ofMethod', s), (bounded, 'bounded', s), (bounded, 'bounded', i),
             (G.Visible(), 'visible', jpype.JInt(1)),
+            (G.VisibleOfLong(), 'hidden', jpype.JChar('a')), (G.VisibleOfLong(), 'hidden', jpype.JLong(1)),
         ]
         expected = [str(x) for x in G.javaChoices()]
         self.assertEqual([str(getattr(obj, name)(arg)) for obj, name, arg in calls],
                          expected)
         self.assertEqual([str(getattr(type(obj), name)(obj, arg)) for obj, name, arg in calls],
                          expected)
+        # Java calls narrower(T), but JPype does not know what T takes. So it
+        # must not prefer narrower(long), and the array stays the best match.
+        self.assertEqual(G.VisibleOfNumber().narrower(i), 'int...')
         self.assertEqual(o.plain('a'), 'String...')
         self.assertEqual(o.replaced('a'), 'String...')
 

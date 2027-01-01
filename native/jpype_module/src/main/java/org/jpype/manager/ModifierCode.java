@@ -36,6 +36,7 @@ public enum ModifierCode
   PROTECTED(Modifier.PROTECTED),
   STATIC(Modifier.STATIC),
   FINAL(Modifier.FINAL),
+  BRIDGE(0x0040),
   VARARGS(0x0080),
   ENUM(0x4000),
   ABSTRACT(0x0400),

@@ -2289,7 +2289,8 @@ the array:
 Only conversions that Java has as well put a method first. For this, a Python
 ``int``, ``float``, ``bool`` or ``str`` has the type that the same literal has
 in Java, and a numpy scalar has the type of its size, such as ``float`` for
-``np.float32``. So ``bar("a")`` calls ``bar(String...)`` and not ``bar(char)``,
+``np.float32``. An ``int`` that does not fit in a ``long``, or that a ``float`` or
+``double`` would round, has no such type. So ``bar("a")`` calls ``bar(String...)`` and not ``bar(char)``,
 although JPype can convert the string to a ``char``. If Java could not choose
 among the methods that take the arguments as they are, the method with variable
 arity remains a candidate. So it does beside a method like ``foo(T value)`` of a

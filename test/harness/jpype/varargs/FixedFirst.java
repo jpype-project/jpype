@@ -180,6 +180,26 @@ public class FixedFirst extends FixedFirstBase implements FixedFirstInterface
     return "Object...";
   }
 
+  public static String digits(double a)
+  {
+    return "double " + a;
+  }
+
+  public static String digits(Object... a)
+  {
+    return "Object... " + a[0];
+  }
+
+  public static String object(Object a)
+  {
+    return "Object " + a;
+  }
+
+  public static String object(double... a)
+  {
+    return "double... " + a[0];
+  }
+
   // Neither fixed method is the more specific one.
   public static String tie(long a, double b)
   {

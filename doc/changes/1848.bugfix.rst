@@ -7,4 +7,5 @@ error. To call the variable arity method on purpose, pass an array, for example
 ``f(JInt[:]([1]))``. Many calls that were reported as ambiguous beside a
 variable arity method, such as ``g(1)`` with ``g(int)`` and ``g(Object...)``,
 now work. Nothing changes if the parameter of the fixed method is a type variable
-of its class, as JPype does not know which type it stands for.
+of its class, as JPype does not know which type it stands for. Nor does
+anything change for a Python ``int`` that a ``float`` or ``double`` would round.
