@@ -55,7 +55,14 @@ public:
 		return m_HostFailed.load(std::memory_order_acquire);
 	}
 
-	void setHints(PyObject* host);
+	/** Publish the hints of this class.
+	 *
+	 * Hints are published once and never replaced: getHints() hands out a
+	 * borrowed pointer, and replacing the object would drop the reference a
+	 * concurrent reader is still using.  Returns false if hints were already
+	 * published.
+	 */
+	bool setHints(PyObject* hints);
 
 	PyObject* getHints();
 
@@ -226,6 +233,7 @@ protected:
 	jint                 m_Modifiers;
 	JPPyObject           m_Host;
 	JPPyObject           m_Hints;
+	std::atomic<PyObject*> m_HintsReady{nullptr}; // m_Hints once it is published
 	std::atomic<bool>    m_HostFailed{false};
 } ;
 

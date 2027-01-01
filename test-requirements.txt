@@ -8,7 +8,7 @@ pytest-randomly
 # It measures the subrun.TestCase child processes.
 coverage>=7.10 ; python_version >= "3.9"
 pyinstaller
-jedi==0.18.0
+jedi==0.19.2
 numpy
 pandas
 polars

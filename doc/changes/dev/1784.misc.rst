@@ -1,0 +1,1 @@
+``useEqualityFunc`` in the test helpers is thread-local, so float comparisons no longer fail when pytest-run-parallel runs a test on several threads.
