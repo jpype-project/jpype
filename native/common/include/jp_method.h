@@ -178,8 +178,9 @@ public:
 	 */
 	bool isOtherBox(JPJavaFrame &frame, JPMethodMatch& match) const;
 
-	/** Check if a match rounds an int from Python to a float or double. */
-	bool isRoundedInt(JPJavaFrame &frame, JPMethodMatch& match) const;
+	/** Check if a match rounds an int from Python to a float or double, or makes
+	 * a boolean or char of it. */
+	bool isChangedInt(JPJavaFrame &frame, JPMethodMatch& match) const;
 
 	/** Check if this method takes each argument as the same type as another
 	 * method does, or as a superclass of it.

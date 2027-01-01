@@ -507,27 +507,38 @@ JPClass* JPMethod::getArgumentType(const JPMethodMatch& match, size_t i) const
 
 bool JPMethod::isOtherBox(JPJavaFrame &frame, JPMethodMatch& match) const
 {
+	bool found = false;
 	for (size_t i = match.m_Skip; i < match.m_Arguments.size(); i++)
 	{
 		JPClass* type = getArgumentType(match, i);
 		if (dynamic_cast<JPBoxedType*>( type) == nullptr)
 			continue;
-		JPClass* box = getJavaBox(frame, match, match[i]);
-		if (box != nullptr && box != type)
-			return true;
+		JPMatch& arg = match[i];
+		JPClass* box = getJavaBox(frame, match, arg);
+		// It is not known what Java would do with an int that it has no type for.
+		if (box == nullptr && arg.getJPClass() == nullptr && PyIndex_Check(arg.object))
+			return false;
+		found = found || (box != nullptr && box != type);
 	}
-	return false;
+	return found;
 }
 
-bool JPMethod::isRoundedInt(JPJavaFrame &frame, JPMethodMatch& match) const
+bool JPMethod::isChangedInt(JPJavaFrame &frame, JPMethodMatch& match) const
 {
 	JPContext* context = JPContext_global;
 	for (size_t i = match.m_Skip; i < match.m_Arguments.size(); i++)
 	{
 		JPMatch& arg = match[i];
+		if (arg.getJPClass() != nullptr || !PyIndex_Check(arg.object) || PyBool_Check(arg.object))
+			continue;
 		JPClass* type = getArgumentType(match, i);
-		if ((type != context->_float && type != context->_double) || arg.getJPClass() != nullptr
-				|| !PyIndex_Check(arg.object) || getJavaBox(frame, match, arg) == nullptr)
+		auto* boxed = dynamic_cast<JPBoxedType*>( type);
+		if (boxed != nullptr)
+			type = boxed->getPrimitive();
+		if (type == context->_boolean || type == context->_char)
+			return true;
+		if ((type != context->_float && type != context->_double)
+				|| getJavaBox(frame, match, arg) == nullptr)
 			continue;
 		match.m_Hash = -1;
 		JPPyObject index = JPPyObject::call(PyNumber_Index(arg.object));

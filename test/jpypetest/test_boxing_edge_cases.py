@@ -96,6 +96,11 @@ class BoxedOverloadTestCase(common.JPypeTestCase):
             except TypeError:
                 pass
 
+    def testNotBoolean(self):
+        for args in ((5, 1), (2**63, 1)):
+            with self.subTest(args=args), self.assertRaises((TypeError, OverflowError)):
+                self.cls.Truth.f(*args)
+
     def testTypeVariable(self):
         """The other method may not take the value in Java."""
         self.assertEqual(self.cls.OfString().f(1), "Long")

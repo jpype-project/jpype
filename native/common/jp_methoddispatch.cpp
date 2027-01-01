@@ -495,8 +495,8 @@ bool JPMethodDispatch::isHiddenByBox(JPJavaFrame& frame, JPMethodMatch& match, J
 		if (method == match.m_Overload || method->matches(frame, other, callInstance, arg) < JPMatch::_implicit
 				|| method->isOtherBox(frame, other))
 			continue;
-		// The call was ambiguous, and must not round an int instead.
-		if (method->isRoundedInt(frame, other))
+		// The call may be ambiguous, and must not change an int instead.
+		if (method->isChangedInt(frame, other))
 		{
 			match.m_Hash = -1;
 			return false;

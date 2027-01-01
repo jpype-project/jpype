@@ -132,6 +132,25 @@ public class BoxedOverload
     }
   }
 
+  // The last two methods make a boolean of an int.
+  public static class Truth
+  {
+    public static String f(long a, Object b)
+    {
+      return "long, Object";
+    }
+
+    public static String f(boolean a, Long b)
+    {
+      return "boolean, Long";
+    }
+
+    public static String f(boolean a, Object b)
+    {
+      return "boolean, Object";
+    }
+  }
+
   public static class Of<T>
   {
     public String f(T a)
