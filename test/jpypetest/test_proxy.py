@@ -502,6 +502,35 @@ class ProxyTestCase(common.JPypeTestCase):
         with self.assertRaises(TypeError):
             java.util.Arrays.sort(arr, TooFewParams())
 
+    def testProxyWithNumberMethods(self):
+        """A proxy that is also a number for Python reaches Java as the proxy."""
+        @JImplements("java.lang.Runnable")
+        class Index:
+            @JOverride
+            def run(self):
+                pass
+
+            def __index__(self):
+                return 7
+
+        @JImplements("java.lang.Runnable")
+        class Float:
+            @JOverride
+            def run(self):
+                pass
+
+            def __float__(self):
+                return 2.5
+
+        for cls in (Index, Float):
+            with self.subTest(cls=cls.__name__):
+                obj = cls()
+                lst = JClass("java.util.ArrayList")()
+                lst.add(obj)
+                self.assertIs(lst.get(0), obj)
+                array = JArray(JObject)([obj])
+                self.assertIs(array[0], obj)
+
     def testUnwrap(self):
         fixture = JClass("jpype.common.Fixture")()
 
