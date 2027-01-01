@@ -80,6 +80,16 @@ private:
 	 */
 	bool findOverload(JPJavaFrame& frame, JPMethodMatch &bestMatch, JPPyObjectVector& vargs, bool searchInstance, bool raise);
 
+	/** Find the method Java would call without packing any argument into a
+	 * variable arity array.
+	 *
+	 * @param bestMatch is the best match so far, replaced if there is one.
+	 * @param match is a working copy, which records every conversion tried.
+	 * @return false if there is none, or Java could not choose.
+	 */
+	bool findFixedArity(JPJavaFrame& frame, JPMethodMatch& bestMatch, JPMethodMatch& match,
+			JPPyObjectVector& arg, bool callInstance);
+
 	JPClass*      m_Class;
 	string        m_Name;
 	JPMethodList  m_Overloads;
