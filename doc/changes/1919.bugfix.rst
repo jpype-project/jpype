@@ -1,0 +1,3 @@
+Fixed ``Cursor.parameters`` raising ``KeyError`` when a driver reports a
+JDBC type code not present in the registry (such as ``STRUCT`` or a
+vendor-specific code).  Unknown type codes now fall back to ``OTHER``.
