@@ -916,8 +916,9 @@ public class TypeManager
       Method source = findSource(method, overloads);
       if (isErased(source))
         modifiers |= ModifierCode.ERASED.value;
-      // Then the bridge counts like the method that it stands for.
-      if (source != method)
+      // Any other bridge than that of an override counts like the method that it
+      // stands for.
+      if (source != method || !hasBridged(method, overloads))
         modifiers &= ~ModifierCode.BRIDGE.value;
 
       ov.ptr = typeFactory.defineMethod(context,
@@ -938,10 +939,12 @@ public class TypeManager
    * Get the method to ask for the parameters in Java. A bridge that only makes
    * a method of a class that is not public accessible has no generic signature,
    * so find the method of the superclass that it stands for.
+   *
+   * @return the method itself if it is no such bridge.
    */
   private static Method findSource(Method method, List<MethodResolution> overloads)
   {
-    if (!method.isBridge() || hasBridged(method, overloads))
+    if (!method.isBridge())
       return method;
     Class<?> cls = method.getDeclaringClass().getSuperclass();
     for (; cls != null; cls = cls.getSuperclass())
@@ -949,8 +952,10 @@ public class TypeManager
       try
       {
         Method source = cls.getDeclaredMethod(method.getName(), method.getParameterTypes());
-        if (!source.isBridge())
-          return source;
+        if (source.isBridge())
+          continue;
+        // Only a type variable can be narrower in an override.
+        return hasTypeVariable(source) && hasBridged(method, overloads) ? method : source;
       } catch (NoSuchMethodException ex)
       {
         // A superclass further up has it.
@@ -1009,7 +1014,8 @@ public class TypeManager
     for (MethodResolution ov : overloads)
     {
       Class<?>[] narrow = ov.executable.getParameterTypes();
-      boolean found = !((Method) ov.executable).isBridge() && narrow.length == wide.length;
+      boolean found = !((Method) ov.executable).isBridge() && narrow.length == wide.length
+              && !Modifier.isStatic(ov.executable.getModifiers());
       for (int i = 0; found && i < wide.length; i++)
         found = wide[i].isAssignableFrom(narrow[i]);
       if (found)
