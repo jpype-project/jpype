@@ -231,6 +231,10 @@ public class TypeManager
         return Double.TYPE;
     }
 
+    // A trailing dot is an empty name component, which split would discard.
+    if (name.endsWith("."))
+      return null;
+
     // Attempt to find an inner class
     String[] parts = name.split("\\.");
     StringBuilder sb = new StringBuilder();

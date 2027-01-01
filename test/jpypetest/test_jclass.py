@@ -162,6 +162,19 @@ class JClassTestCase(common.JPypeTestCase):
         with self.assertRaises(TypeError):
             cls = JClass("asdw.gqyr.jhnw")
 
+    def testJClassTrailingDot(self):
+        names = ("java.lang.String.", "java.util.Map.Entry.", "java.lang.String.[]")
+        for name in names:
+            with self.subTest(name=name):
+                with self.assertRaisesRegex(TypeError, "is not found"):
+                    JClass(name)
+
+    def testJClassAllDots(self):
+        for name in (".", "..."):
+            with self.subTest(name=name):
+                with self.assertRaisesRegex(TypeError, "is not found"):
+                    JClass(name)
+
     def testGetClassFromClass(self):
         cls = JClass('java.lang.Class')
         self.assertIsInstance(cls.class_, cls)

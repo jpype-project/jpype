@@ -1,0 +1,2 @@
+Fixed :obj:`jpype.JClass` to raise :obj:`TypeError` for class names ending in a
+dot, including names made up entirely of dots.
