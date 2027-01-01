@@ -9,4 +9,6 @@ runs the static method. It ran the one that was listed first. In the same way
 may therefore call another method than before**, without an error. This includes
 calls with an unsigned numpy integer, which counts as the next larger Java type (a
 ``numpy.uint64`` as a ``long`` if it fits), or a ``numpy.float16``, which counts as
-a ``float``. Java has no type for either.
+a ``float``. Java has no type for either. An ``int`` that an instance method with
+a ``float`` or ``double`` would round may now run a static method that takes it
+whole, or be ambiguous.
