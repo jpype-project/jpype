@@ -2253,6 +2253,13 @@ Java, a Python ``int``, ``float``, ``bool`` or ``str`` has the type of the same
 literal, so that an ``int`` outside 32 bits is a ``long``, and a numpy scalar has
 the type of its size. Cast the argument to choose the overload yourself.
 
+A static method takes part in a call on an object like an instance method, as in
+Java. With ``foo(Object)`` and ``static foo(CharSequence)``, ``x.foo("a")`` runs
+the static one. In a call on the class, ``X.foo(x)`` can mean the instance method
+``foo()`` called on ``x``, as in Python, or a static ``foo(X)``. If there is a
+static method that takes exactly the type of ``x``, then JPype runs that one, as
+Java does. Use ``x.foo()`` to call the instance method.
+
 Dispatch Example
 ----------------
 

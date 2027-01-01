@@ -507,18 +507,37 @@ int JPMethod::getJavaPhase(JPJavaFrame &frame, JPMethodMatch& match) const
 	return phase;
 }
 
+// Check if Java has a type for an argument, which it does not for a Python
+// sequence. A numpy array is a sequence with the methods of a number.
+static bool hasJavaType(JPMatch& arg)
+{
+	return arg.object == Py_None || arg.getJPClass() != nullptr || PyUnicode_Check(arg.object)
+			|| (isNumber(arg.object) && !PySequence_Check(arg.object));
+}
+
 bool JPMethod::isJavaCall(JPJavaFrame &frame, JPMethodMatch& match, JPMethodMatch& otherMatch) const
 {
 	JPMethod *other = otherMatch.m_Overload;
+	// Java can not tell what a Python sequence or the like would be, so the
+	// instance method stays before the static one.
+	if (isStatic() != other->isStatic())
+	{
+		for (size_t i = match.m_Skip; i < match.m_Arguments.size(); i++)
+		{
+			if (!hasJavaType(match[i]))
+				return false;
+		}
+	}
 	int phase = getJavaPhase(frame, match);
 	int otherPhase = other->getJavaPhase(frame, otherMatch);
 	if (phase == 0 || (otherPhase != 0 && otherPhase < phase))
 		return false;
 	// A Java array is the array of a variable arity method before it is an
-	// object.  None is not, or x.equals(None) could run equals(Object...).
+	// object.  None is not, or x.equals(None) could run equals(Object...),
+	// but it is between a static and an instance method, as in Java.
 	return isVarArgs() || !other->isVarArgs() || otherMatch.m_IsVarIndirect
 			|| m_ParameterTypes.empty() || m_ParameterTypes.back()->isArray()
-			|| match.m_Arguments.back().getJPClass() == nullptr;
+			|| (match.m_Arguments.back().getJPClass() == nullptr && isStatic() == other->isStatic());
 }
 
 string JPMethod::matchReport(JPPyObjectVector& args)

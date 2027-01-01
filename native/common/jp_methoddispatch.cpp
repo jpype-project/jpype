@@ -42,28 +42,40 @@ const string& JPMethodDispatch::getName() const
 	return m_Name;
 }
 
-bool JPMethodDispatch::isOrdered(JPMethod* method, JPMethod* other) const
+bool JPMethodDispatch::isOrdered(JPMethod* method, JPMethod* other, bool callInstance) const
 {
 	size_t n = m_Overloads.size();
 	size_t i = std::find(m_Overloads.begin(), m_Overloads.end(), method) - m_Overloads.begin();
 	size_t j = std::find(m_Overloads.begin(), m_Overloads.end(), other) - m_Overloads.begin();
-	size_t bit = i * n + j;
+	// On an object a static and an instance method get the same arguments.
+	bool mixed = callInstance && method->isStatic() != other->isStatic();
+	size_t bit = i * n + j + (mixed ? n * n : 0);
 	// The bits after the last one that is set are left out.
 	return bit / 64 < m_Precedence.size() && ((m_Precedence[bit / 64] >> (bit % 64)) & 1) != 0;
 }
 
-bool JPMethodDispatch::isMoreSpecific(JPJavaFrame& frame, JPMethodMatch& match, JPMethodMatch& otherMatch) const
+bool JPMethodDispatch::isMoreSpecific(JPJavaFrame& frame, JPMethodMatch& match, JPMethodMatch& otherMatch,
+		bool callInstance) const
 {
 	JPMethod* method = match.m_Overload;
 	JPMethod* other = otherMatch.m_Overload;
-	if (!isOrdered(method, other))
+	if (!isOrdered(method, other, callInstance))
 		return false;
+
+	bool mixed = callInstance && method->isStatic() != other->isStatic();
 
 	// The order is Java's only for arguments that Java takes.  Within a class
 	// and its bases it counts for the others too, but it must not choose
 	// between types that do not know each other.
-	return method->getClass()->isAssignableFrom(frame, other->getClass())
+	return (!mixed && method->getClass()->isAssignableFrom(frame, other->getClass()))
 			|| method->isJavaCall(frame, match, otherMatch);
+}
+
+bool JPMethodDispatch::isPackedForLess(JPJavaFrame& frame, JPMethodMatch& bestMatch, JPMethodMatch& match,
+		bool callInstance) const
+{
+	return match.m_IsVarIndirect && bestMatch.m_Overload != nullptr && !bestMatch.m_IsVarIndirect
+			&& isMoreSpecific(frame, bestMatch, match, callInstance);
 }
 
 bool JPMethodDispatch::findOverload(JPJavaFrame& frame, JPMethodMatch &bestMatch, JPPyObjectVector& arg,
@@ -112,20 +124,28 @@ bool JPMethodDispatch::findOverload(JPJavaFrame& frame, JPMethodMatch &bestMatch
 
 	// Check each overload in order (the TypeManager orders them by priority
 	// according to Java overload rules).
+	bool exactInstance = false;
 	for (auto & current : m_Overloads)
 	{
+		if (exactInstance && !current->isStatic())
+			continue;
 		JP_TRACE("Trying to match", current->toString());
 		current->matches(frame, match, callInstance, arg);
 
 		JP_TRACE("  match ended", match.m_Type);
-		if (match.m_Type == JPMatch::_exact)
+		if (match.m_Type == JPMatch::_exact && !isPackedForLess(frame, bestMatch, match, callInstance))
 		{
 			// We can bypass the process here as there is no better match than exact.
 			bestMatch = match;
 			ambiguous.clear();
-			break;
+			if (callInstance || !hasStatic() || !current->isInstance())
+				break;
+			// A call on the class is a static one in Java, so look for a
+			// static method that takes the object as exactly.
+			exactInstance = true;
+			continue;
 		}
-		if (match.m_Type < JPMatch::_implicit)
+		if (exactInstance || match.m_Type < JPMatch::_implicit)
 			continue;
 
 		// If this is the first match then make it the best.
@@ -139,7 +159,7 @@ bool JPMethodDispatch::findOverload(JPJavaFrame& frame, JPMethodMatch &bestMatch
 		// subclass, but nothing fits exact arguments better.  This is an array
 		// passed to a variable arity method, or a Python float where the other
 		// method takes a Java float.
-		bool hidden = isMoreSpecific(frame, bestMatch, match);
+		bool hidden = isMoreSpecific(frame, bestMatch, match, callInstance);
 		if (match.m_IsExactArguments && !match.m_IsVarIndirect
 				&& current->isStatic() == bestMatch.m_Overload->isStatic()
 				&& (hidden || current->isVarArgs()
@@ -153,6 +173,27 @@ bool JPMethodDispatch::findOverload(JPJavaFrame& frame, JPMethodMatch &bestMatch
 		// If the best does not hide the other, than we have ambiguity.
 		if (!hidden)
 		{
+			// In a call on an object Java compares a static and an instance
+			// method by their arguments too, so take the one that Java calls.
+			if (callInstance && current->isStatic() != bestMatch.m_Overload->isStatic())
+			{
+				bool bestFits = bestMatch.m_Overload->isJavaCall(frame, bestMatch, match);
+				if (bestFits != current->isJavaCall(frame, match, bestMatch))
+				{
+					if (!bestFits)
+					{
+						bestMatch = match;
+						// Those that Java would not call either are out.
+						ambiguous.erase(std::remove_if(ambiguous.begin(), ambiguous.end(), [&](JPMethod* method)
+								{
+									method->matches(frame, match, callInstance, arg);
+									return !method->isJavaCall(frame, match, bestMatch);
+								}), ambiguous.end());
+					}
+					continue;
+				}
+			}
+
 			// See if we can match based on instance
 			if (callInstance == !current->isStatic())
 			{
@@ -160,6 +201,10 @@ bool JPMethodDispatch::findOverload(JPJavaFrame& frame, JPMethodMatch &bestMatch
 				if (callInstance == bestMatch.m_Overload->isStatic())
 				{
 					bestMatch = match;
+					// Java does not look at instance methods in a call on a
+					// class, so they are not ambiguous there.
+					if (!callInstance)
+						ambiguous.clear();
 					continue;
 				}
 			} else
@@ -178,7 +223,7 @@ bool JPMethodDispatch::findOverload(JPJavaFrame& frame, JPMethodMatch &bestMatch
 				// class that is as good as the best.
 				if (std::any_of(ambiguous.begin(), ambiguous.end(), [&](JPMethod* method)
 						{
-							return method->getClass() != current->getClass() && isOrdered(method, current);
+							return method->getClass() != current->getClass() && isOrdered(method, current, callInstance);
 						}))
 					continue;
 

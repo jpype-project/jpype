@@ -76,12 +76,18 @@ public:
 
 private:
 	/** Check if one overload is before another in Java's order of their
-	 * parameters. */
-	bool isOrdered(JPMethod* method, JPMethod* other) const;
+	 * parameters, in a call on an object or on the class. */
+	bool isOrdered(JPMethod* method, JPMethod* other, bool callInstance) const;
 
 	/** Check if Java prefers the overload of one match to that of another by
 	 * their parameters. */
-	bool isMoreSpecific(JPJavaFrame& frame, JPMethodMatch& match, JPMethodMatch& otherMatch) const;
+	bool isMoreSpecific(JPJavaFrame& frame, JPMethodMatch& match, JPMethodMatch& otherMatch,
+			bool callInstance) const;
+
+	/** Check if a match packs its arguments into an array although the best
+	 * match takes them as they are, which Java prefers (JLS 15.12.2). */
+	bool isPackedForLess(JPJavaFrame& frame, JPMethodMatch& bestMatch, JPMethodMatch& match,
+			bool callInstance) const;
 
 	/** Search for a matching overload.
 	 *

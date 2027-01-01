@@ -151,11 +151,10 @@ class OverloadTestCase(common.JPypeTestCase):
             java.lang.Character('5')))
 
     def testInstanceVsClassMethod(self):
-        # this behaviour is different than the one in java, so maybe we should change it?
         test1 = self.__jp.Test1()
         self.assertEqual(
             'static B', self.__jp.Test1.testInstanceVsClass(self._c))
-        self.assertEqual('instance A', test1.testInstanceVsClass(self._c))
+        self.assertEqual('static B', test1.testInstanceVsClass(self._c))
         # here what would the above resolve to in java
         self.assertEqual(
             'static B', self.__jp.Test1.testJavaInstanceVsClass())
@@ -685,6 +684,91 @@ class DeclaringTypeTestCase(common.JPypeTestCase):
             loader.loadClass(name + 'Absent')
         obj = JClass(name + 'PartialSub', loader=loader)()
         self.assertEqual(obj.list(self.string), "PartialSub.list(Object)")
+
+
+class StaticTypeTestCase(common.JPypeTestCase):
+    """The first overload that fits exactly is not always the one that Java
+    runs (#1888)."""
+
+    def setUp(self):
+        common.JPypeTestCase.setUp(self)
+        self.ST = JClass('jpype.overloads.StaticType')
+        self.integer = JClass('java.lang.Integer')(1)
+        self.string = JString("a")
+
+    def testOnObject(self):
+        # Java compares a static and an instance method by their parameters.
+        obj = self.ST.Mixed()
+        self.assertEqual([obj.text(self.string), obj.text(self.integer),
+                          obj.general(self.string), obj.general(self.integer),
+                          obj.number(JShort(1)), obj.own(), self.ST.MixedSub().own(),
+                          obj.inherited(self.string), obj.erased(self.string),
+                          obj.spread(JInt(1))],
+                         list(self.ST.javaMixed()))
+        self.assertEqual(obj.text("a"), "static Mixed.text(CharSequence)")
+        self.assertEqual(obj.own(obj), "static Mixed.own(Object...)")
+
+    def testOnClass(self):
+        # Java runs the static method in a call on the class.
+        First, Second = self.ST.InstanceFirst, self.ST.StaticFirst
+        self.assertEqual([First.self(First()), Second.self(Second())],
+                         list(self.ST.javaSelf()))
+        self.assertEqual([First().self(), Second().self()],
+                         ["InstanceFirst.self()", "StaticFirst.self()"])
+        # If the static method takes the object less exactly then this is the
+        # instance method, as in Python.
+        self.assertEqual(Second.other(Second()), "StaticFirst.other()")
+        self.assertEqual(Second.other(self.string), "static StaticFirst.other(Object)")
+        Numbers = self.ST.Numbers
+        self.assertEqual(Numbers.exact(Numbers(), JClass('java.lang.Long')(1)), "Numbers.exact(Long)")
+        self.assertEqual(Numbers.none(Numbers()), "Numbers.none(Integer...)")
+
+    def testOnClassAmbiguousInstance(self):
+        obj = self.ST.Numbers()
+        self.assertEqual(self.ST.Numbers.any(obj, 1, JChar('a')), "static Numbers.any(Object...)")
+
+    def testPythonValue(self):
+        obj = self.ST.Value()
+        java = list(self.ST.javaValue())
+        self.assertEqual([obj.flag(True), java[1], obj.boxed(2**40), java[3], obj.none(None),
+                          obj.both(JChar('a'), JChar('a')), obj.chars('a')], java)
+        for _ in range(2):
+            self.assertEqual(obj.boxed(1), java[3])
+            self.assertEqual(obj.boxed(2**40), java[3])
+        # Java has no such type, so the instance method goes first.
+        self.assertEqual(obj.list([1, 2]), "Value.list(int[])")
+        self.assertEqual(obj.sequence([1, 2]), "Value.sequence(Object...)")
+
+    @common.requireNumpy
+    def testNumpyValue(self):
+        import numpy as np
+        obj = self.ST.Value()
+        self.assertEqual([obj.flag(np.bool_(True)), obj.single(np.float32(1.5)), obj.boxed(np.int64(2**40)),
+                          obj.boxed(np.int64(1))], list(self.ST.javaValue())[:4])
+        # An array has the methods of a number, but is none.
+        self.assertEqual(obj.flags(np.array([1.5]), 1), "Value.flags(boolean,int...)")
+        self.assertEqual(obj.list(np.array([1, 2], dtype=np.int32)), "Value.list(int[])")
+
+    def testVariableArity(self):
+        # Java packs arguments only if no method takes them as they are.  The
+        # class that declares the method must not matter.
+        for cls in (self.ST.Packed, self.ST.PackedSub):
+            obj = cls()
+            self.assertEqual([obj.text(self.string), obj.integer(JInt(1)), obj.object(JObject()),
+                              obj.text(self.string, self.string), obj.integer(JInt(1), JInt(1))],
+                             list(self.ST.javaPacked()))
+            self.assertEqual(obj.text("a"), "Fixed.text(String)")
+
+    def testVariableArityPythonValue(self):
+        # A Python float is exactly a double, and can be too large for a float.
+        obj = self.ST.Packed()
+        self.assertEqual(obj.large(1.5), "Packed.large(double...)")
+        self.assertEqual(obj.large(1e300), "Packed.large(double...)")
+
+    def testCircle(self):
+        obj = self.ST.Circle()
+        self.assertEqual(obj.order(self.string), "Circle.order(String)")
+        self.assertEqual(obj.order(self.string, None), "CircleBase.order(Object,CircleBase...)")
 
 
 class DispatchCacheHierarchyTestCase(common.JPypeTestCase):

@@ -1,0 +1,9 @@
+Fixed overloads where JPype took the first one that fits exactly, or an instance
+method before a static one, although Java runs another. With ``f(Object)`` and
+``static f(CharSequence)``, ``x.f("s")`` now runs the static method. An inherited
+``f()`` or ``f(String)`` now goes before ``f(Object...)`` or ``f(String...)`` of a
+subclass. With ``f()`` and ``static f(X)`` in the class ``X``, ``X.f(x)`` now always
+runs the static method. It ran the one that was listed first. **An existing program
+may therefore call another method than before**, without an error. This includes
+calls with an unsigned numpy integer, which counts as the next larger Java type, or
+a ``numpy.float16``, which counts as a ``float``. Java has no type for either.

@@ -46,6 +46,8 @@ public class MethodResolution
   boolean covered = false;
   Executable executable;
   List<MethodResolution> children = new ArrayList<>();
+  // The same between a static and an instance method in a call on an object.
+  List<MethodResolution> objectChildren = new ArrayList<>();
   private int index = -1;
 
   MethodResolution(Executable method)
@@ -53,11 +55,16 @@ public class MethodResolution
     this.executable = method;
   }
 
-  private boolean isCovered()
+  private boolean isCovered(boolean onObject)
   {
     for (MethodResolution ov : this.children)
     {
       if (!ov.covered)
+        return false;
+    }
+    for (MethodResolution ov : this.objectChildren)
+    {
+      if (onObject && !ov.covered)
         return false;
     }
     covered = true;
@@ -94,26 +101,39 @@ public class MethodResolution
         {
           m1.children.add(m2);
         }
+
+        if (isStatic(m1.executable) != isStatic(m2.executable)
+                && isMoreSpecificOnObject(m1.executable, m2.executable)
+                && !isMoreSpecificOnObject(m2.executable, m1.executable)
+                && isJavaOrder(m1.executable, m2.executable))
+        {
+          m1.objectChildren.add(m2);
+        }
       }
     }
 
     // Execute a graph sort problem so that the most specific are always on the front
     LinkedList<MethodResolution> out = new LinkedList<>();
+    int failed = 0;
     while (!unsorted.isEmpty())
     {
       // Remove the first unsorted element
       MethodResolution front = unsorted.pop();
-      // Check to see if all dependencies are already ordered
-      boolean good = front.isCovered();
+      // Check to see if all dependencies are already ordered.  The order on an
+      // object can form a circle with the other one.  If no method is left
+      // that can go next, then do without it.
+      boolean good = front.isCovered(failed <= unsorted.size());
 
       // If all dependencies are included
       if (good)
       {
         front.covered = true;
         out.add(front);
+        failed = 0;
       } else
       {
         unsorted.add(front);
+        failed++;
       }
     }
     return out;
@@ -129,7 +149,8 @@ public class MethodResolution
    * may have been left out since it was sorted.
    * @return null if there is nothing to choose, or a set of bits. With n
    * overloads numbered from most to least specific, the bit i*n+j is set if i
-   * is more specific than j.
+   * is more specific than j. The next n*n bits do the same between a static
+   * and an instance method in a call on an object.
    */
   static long[] getPrecedence(List<MethodResolution> overloads)
   {
@@ -139,7 +160,7 @@ public class MethodResolution
     int i = n;
     for (MethodResolution ov : overloads)
       ov.index = --i;
-    BitSet bits = new BitSet(n * n);
+    BitSet bits = new BitSet(2 * n * n);
     for (MethodResolution ov : overloads)
     {
       for (MethodResolution ch : ov.children)
@@ -147,6 +168,11 @@ public class MethodResolution
         // One that was left out of the list has no number.
         if (ch.index >= 0)
           bits.set(ov.index * n + ch.index);
+      }
+      for (MethodResolution ch : ov.objectChildren)
+      {
+        if (ch.index >= 0)
+          bits.set(n * n + ov.index * n + ch.index);
       }
     }
     return bits.toLongArray();
@@ -165,8 +191,12 @@ public class MethodResolution
   private static boolean isComparable(Executable method1, Executable method2)
   {
     return method2.getDeclaringClass().isAssignableFrom(method1.getDeclaringClass())
-            || !((method1.isVarArgs() && !method2.isVarArgs())
-            || isStatic(method1) != isStatic(method2)
+            || (isStatic(method1) == isStatic(method2) && isJavaOrder(method1, method2));
+  }
+
+  private static boolean isJavaOrder(Executable method1, Executable method2)
+  {
+    return !((method1.isVarArgs() && !method2.isVarArgs())
             || isErased(method1) || isErased(method2));
   }
 
@@ -277,6 +307,22 @@ public class MethodResolution
         param2.add(0, method2.getDeclaringClass());
     }
 
+    return isMoreSpecificThan(method1, param1, method2, param2);
+  }
+
+  /**
+   * Compare the parameters alone. In a call on an object a static method gets
+   * the same arguments as an instance method.
+   */
+  private static boolean isMoreSpecificOnObject(Executable method1, Executable method2)
+  {
+    return isMoreSpecificThan(method1, Arrays.asList(method1.getParameterTypes()),
+            method2, Arrays.asList(method2.getParameterTypes()));
+  }
+
+  private static boolean isMoreSpecificThan(Executable method1, List<Class<?>> param1,
+          Executable method2, List<Class<?>> param2)
+  {
     // Special handling is needed for varargs as it may chop or expand.
     // we have 4 cases for a varargs methods
     //    foo(Arg0, Arg1...) as
