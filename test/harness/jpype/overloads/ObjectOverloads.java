@@ -179,6 +179,29 @@ public class ObjectOverloads
     }
   }
 
+  // Java takes only a String[] for T... in OfSpread.
+  public interface Spread<T>
+  {
+    @SuppressWarnings("unchecked")
+    default String equals(T... a)
+    {
+      return "Spread.equals(T...) " + a.length;
+    }
+  }
+
+  public static class OfSpread implements Spread<String>
+  {
+  }
+
+  public static Object[] javaSpread()
+  {
+    Spread<String> s = new OfSpread();
+    return new Object[]
+    {
+      s.equals(new Object[]{"a", 1}), s.equals((Object) "a"), s.equals("a", "b")
+    };
+  }
+
   public static class OfNumberImpl implements OfNumber
   {
   }

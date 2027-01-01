@@ -15,4 +15,4 @@ numpy integer that a ``Double`` would round is ambiguous instead. A Java
 ``Boolean`` or ``Character`` no longer matches a parameter of type ``Number``,
 which always ended in a ``TypeError``. A method such as ``equals(T)``, with a
 type variable of the interface as the parameter, is still not called instead of
-``Object.equals(Object)``.
+``Object.equals(Object)``, nor is ``equals(T...)`` if it gets an array.

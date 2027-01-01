@@ -95,6 +95,9 @@ bool JPMethodDispatch::findOverload(JPJavaFrame& frame, JPMethodMatch &bestMatch
 	bool expanded = false;
 	bool fixed = false;
 
+	// The overloads that an interface adds to the methods of Object.
+	bool withObject = hasObjectMethod();
+
 	// Check each overload in order (the TypeManager orders them by priority
 	// according to Java overload rules).
 	for (auto & current : m_Overloads)
@@ -103,6 +106,11 @@ bool JPMethodDispatch::findOverload(JPJavaFrame& frame, JPMethodMatch &bestMatch
 		current->matches(frame, match, callInstance, arg);
 
 		JP_TRACE("  match ended", match.m_Type);
+		// An array may not be one of the type that a type variable stands for.
+		if (withObject && match.m_Type >= JPMatch::_implicit && !match.m_IsVarIndirect
+				&& current->isVarArgs() && current->isErased()
+				&& isObjectCall(frame, match, arg, callInstance))
+			continue;
 		if (match.m_Type == JPMatch::_exact)
 		{
 			// We can bypass the process here as there is no better match than exact.
@@ -253,6 +261,26 @@ bool JPMethodDispatch::findOverload(JPJavaFrame& frame, JPMethodMatch &bestMatch
 	JP_TRACE("Best match", bestMatch.m_Overload->toString());
 	return true;
 	JP_TRACE_OUT;
+}
+
+bool JPMethodDispatch::hasObjectMethod() const
+{
+	return m_Class->isInterface() && std::any_of(m_Overloads.begin(), m_Overloads.end(),
+			[](JPMethod* method)
+			{
+				return method->getClass() == JPContext_global->_java_lang_Object;
+			});
+}
+
+bool JPMethodDispatch::isObjectCall(JPJavaFrame& frame, const JPMethodMatch& match, JPPyObjectVector& arg,
+		bool callInstance)
+{
+	JPMethodMatch other = match;
+	return std::any_of(m_Overloads.begin(), m_Overloads.end(), [&](JPMethod* method)
+			{
+				return method->getClass() == JPContext_global->_java_lang_Object
+						&& method->matches(frame, other, callInstance, arg) >= JPMatch::_implicit;
+			});
 }
 
 bool JPMethodDispatch::findFixedArity(JPJavaFrame& frame, JPMethodMatch& bestMatch, JPMethodMatch& match,

@@ -633,6 +633,18 @@ class ObjectOverloadsTestCase(common.JPypeTestCase):
         obj = JClass('jpype.overloads.ObjectOverloads$OwnDouble')()
         self.assertEqual(obj.equals(2**53 + 1), "OwnDouble.equals(Double) %d" % 2**53)
 
+    def testTypeVariableArray(self):
+        """An array goes to Object's method, as it may not be a T[]."""
+        name = 'jpype.overloads.ObjectOverloads$'
+        obj = JObject(JClass(name + 'OfSpread')(), JClass(name + 'Spread'))
+        array = JArray(JObject)(["a", java.lang.Integer(1)])
+        a = JString("a")
+        for _ in range(2):
+            self.assertEqual([obj.equals(array), obj.equals(JObject(a, java.lang.Object)), obj.equals(a, a)],
+                             list(self.cls.javaSpread()))
+        # A list is no object in Java.
+        self.assertEqual(obj.equals(["a", "b"]), "Spread.equals(T...) 2")
+
     def testDeclaredAgain(self):
         """An interface that overloads nothing keeps Object's methods."""
         obj = JObject(self.impl, self.Same)
