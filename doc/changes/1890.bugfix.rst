@@ -1,0 +1,11 @@
+Fixed overloads with a boxed type that were called in place of a more general
+one. With ``f(Long)`` and ``f(Number)``, ``f(1)`` and ``f(JInt(1))`` ran
+``f(Long)``, and with ``f(Float)`` and ``f(Object)``, ``f(1.5)`` ran
+``f(Float)``. JPype 1.7.1 and Java call the more general method, as Java boxes an
+``int`` to an ``Integer`` and a ``double`` to a ``Double`` only. JPype does so
+again. A Python ``int`` counts as a ``long`` if it does not fit in an ``int``. An
+int that Java has no type for, such as a ``numpy.uint8`` or an object with
+``__index__``, runs the more general method too. An overload with another boxed
+type is still called if there is no other that takes the argument, or if the
+other one has the type variable of a generic class. Some calls with several
+arguments are ambiguous now.
