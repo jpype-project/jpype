@@ -837,7 +837,7 @@ public class TypeManager
       }
       if (isCallerSensitive(target))
         modifiers |= ModifierCode.CALLER_SENSITIVE.value;
-      Method source = findSource(method, overloads);
+      Method source = findSource(method);
       if (isErased(source))
         modifiers |= ModifierCode.ERASED.value;
       // Any other bridge than that of an override counts like the method that it
@@ -866,7 +866,7 @@ public class TypeManager
    *
    * @return the method itself if it is no such bridge.
    */
-  private static Method findSource(Method method, List<MethodResolution> overloads)
+  private static Method findSource(Method method)
   {
     if (!method.isBridge())
       return method;
@@ -878,8 +878,10 @@ public class TypeManager
         Method source = cls.getDeclaredMethod(method.getName(), method.getParameterTypes());
         if (source.isBridge())
           continue;
-        // Only a type variable can be narrower in an override.
-        return hasTypeVariable(source) && hasBridged(method, overloads) ? method : source;
+        // Only a type variable can be narrower in an override. If the class is
+        // not public, then this can be either kind of bridge.
+        return hasTypeVariable(source) && Modifier.isPublic(cls.getModifiers())
+                ? method : source;
       } catch (NoSuchMethodException ex)
       {
         // A superclass further up has it.

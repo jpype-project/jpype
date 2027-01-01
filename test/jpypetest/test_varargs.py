@@ -264,8 +264,8 @@ class VarArgsTestCase(common.JPypeTestCase):
         self.assertEqual([str(getattr(type(obj), name)(obj, arg)) for obj, name, arg in calls],
                          expected)
         # Java calls narrower(T), but JPype does not know what T takes. So it
-        # must not prefer narrower(long), and the array stays the best match.
-        self.assertEqual(G.VisibleOfNumber().narrower(i), 'int...')
+        # must not prefer narrower(int), and the array stays the best match.
+        self.assertEqual(G.VisibleOfNumber().narrower(i), 'Integer...')
         self.assertEqual(o.plain('a'), 'String...')
         self.assertEqual(o.replaced('a'), 'String...')
 
