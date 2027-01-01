@@ -15,6 +15,8 @@
  *****************************************************************************/
 #include "jpype.h"
 #include "pyjp.h"
+#include <chrono>
+#include <thread>
 
 /****************************************************************************
  * Base object
@@ -413,9 +415,30 @@ void JPPyErr::restore(JPPyObject& exceptionValue)
 	PyErr_Restore(type, value, PyException_GetTraceback(value));
 }
 
+void JPPyThread_parkForever()
+{
+	for (;;)
+		std::this_thread::sleep_for(std::chrono::hours(24));
+}
+
+PyObject *JPPy_CallParked(PyObject *callable, PyObject *args, PyObject *kw)
+{
+	try
+	{
+		return PyObject_Call(callable, args, kw);
+	}
+	JP_PY_CATCH_THREAD_EXIT
+	// Not reached where the handler parks; other C libraries never unwind.
+	return nullptr;
+}
+
 JPPyCallAcquire::JPPyCallAcquire()
 {
-	m_State = (long) PyGILState_Ensure();
+	try
+	{
+		m_State = (long) PyGILState_Ensure();
+	}
+	JP_PY_CATCH_THREAD_EXIT
 }
 
 JPPyCallAcquire::~JPPyCallAcquire()
@@ -434,7 +457,11 @@ JPPyCallRelease::JPPyCallRelease()
 JPPyCallRelease::~JPPyCallRelease()
 {
 	// Re-acquire the lock
-	PyEval_RestoreThread(m_State1);
+	try
+	{
+		PyEval_RestoreThread(m_State1);
+	}
+	JP_PY_CATCH_THREAD_EXIT
 }
 
 JPPyBuffer::JPPyBuffer(PyObject* obj, int flags)

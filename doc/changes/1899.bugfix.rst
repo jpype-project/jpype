@@ -1,0 +1,1 @@
+Fixed a crash at exit when a ``__del__`` that runs because Java released a Python object is still running while the interpreter finalizes.

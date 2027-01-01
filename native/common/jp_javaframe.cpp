@@ -34,10 +34,17 @@ static void jpype_frame_check(int popped)
 #define JP_FRAME_CHECK() if (false) while (false)
 #endif
 
-JPJavaFrame::JPJavaFrame(JNIEnv* p_env, int size, bool outer)
+JPJavaFrame::JPJavaFrame(JNIEnv* p_env, int size, bool outer, bool entry)
 : m_Env(p_env), m_Popped(false), m_Outer(outer)
 {
 	JPContext* context = JPContext_global;
+
+	// The JVM is shut down and this thread holds the GIL.  A native that
+	// Java called has nowhere to throw, the others report the error.
+	if (entry)
+		JP_JNI_PARK();
+	else
+		JP_JNI_RAISE();
 
 	if (p_env == nullptr)
 	{
@@ -59,6 +66,7 @@ JPJavaFrame::JPJavaFrame(JNIEnv* p_env, int size, bool outer)
 JPJavaFrame::JPJavaFrame(const JPJavaFrame& frame)
 : m_Env(frame.m_Env), m_Popped(false), m_Outer(false)
 {
+	JP_JNI_RAISE();
 	// Create a memory management frame to live in
 	m_Env->PushLocalFrame(LOCAL_FRAME_DEFAULT);
 	JP_TRACE_JAVA("JavaFrame (copy)", (jobject) - 1);
@@ -74,6 +82,7 @@ jobject JPJavaFrame::keep(jobject obj)
 {
 	if (m_Outer)
 		JP_RAISE(PyExc_SystemError, "Keep on outer frame");
+	JP_JNI_RAISE();
 	JP_FRAME_CHECK();
 	m_Popped = true;
 	JP_TRACE_JAVA("Keep", obj);
@@ -88,6 +97,9 @@ JPJavaFrame::~JPJavaFrame()
 	// Check if we have already closed the frame.
 	if (!m_Popped)
 	{
+		// The pop of a thread that holds the GIL is what hangs on a JVM that
+		// has exited.  This is a destructor, so there is nothing to throw.
+		JP_JNI_NOOP();
 		JP_TRACE_JAVA("~JavaFrame", (jobject) - 2);
 		m_Env->PopLocalFrame(nullptr);
 		JP_FRAME_CHECK();
@@ -99,18 +111,21 @@ JPJavaFrame::~JPJavaFrame()
 
 void JPJavaFrame::DeleteLocalRef(jobject obj)
 {
+	JP_JNI_NOOP();
 	JP_TRACE_JAVA("Delete local", obj);
 	m_Env->DeleteLocalRef(obj);
 }
 
 void JPJavaFrame::DeleteGlobalRef(jobject obj)
 {
+	JP_JNI_NOOP();
 	JP_TRACE_JAVA("Delete global", obj);
 	m_Env->DeleteGlobalRef(obj);
 }
 
 jweak JPJavaFrame::NewWeakGlobalRef(jobject obj)
 {
+	JP_JNI_RAISE();
 	JP_FRAME_CHECK();
 	JP_TRACE_JAVA("New weak", obj);
 	jweak obj2 = m_Env->NewWeakGlobalRef(obj);
@@ -120,12 +135,14 @@ jweak JPJavaFrame::NewWeakGlobalRef(jobject obj)
 
 void JPJavaFrame::DeleteWeakGlobalRef(jweak obj)
 {
+	JP_JNI_NOOP();
 	JP_TRACE_JAVA("Delete weak", obj);
 	return m_Env->DeleteWeakGlobalRef(obj);
 }
 
 jobject JPJavaFrame::NewLocalRef(jobject obj)
 {
+	JP_JNI_RAISE();
 	JP_FRAME_CHECK();
 	JP_TRACE_JAVA("New local", obj);
 	obj = m_Env->NewLocalRef(obj);
@@ -135,6 +152,7 @@ jobject JPJavaFrame::NewLocalRef(jobject obj)
 
 jobject JPJavaFrame::NewGlobalRef(jobject obj)
 {
+	JP_JNI_RAISE();
 	JP_TRACE_JAVA("New Global", obj);
 	obj = m_Env->NewGlobalRef(obj);
 	JP_TRACE_JAVA("Global", obj);
@@ -146,31 +164,37 @@ jobject JPJavaFrame::NewGlobalRef(jobject obj)
 // TODO: why is this never used? Should be deleted if obsolete.
 bool JPJavaFrame::ExceptionCheck()
 {
+	JP_JNI_NOOP(false);
 	return m_Env->ExceptionCheck() != 0;
 }
 
 void JPJavaFrame::ExceptionDescribe()
 {
+	JP_JNI_NOOP();
 	m_Env->ExceptionDescribe();
 }
 
 void JPJavaFrame::ExceptionClear()
 {
+	JP_JNI_NOOP();
 	m_Env->ExceptionClear();
 }
 
 jint JPJavaFrame::ThrowNew(jclass clazz, const char* msg)
 {
+	JP_JNI_PARK();
 	return m_Env->ThrowNew(clazz, msg);
 }
 
 jint JPJavaFrame::Throw(jthrowable th)
 {
+	JP_JNI_PARK();
 	return m_Env->Throw(th);
 }
 
 jthrowable JPJavaFrame::ExceptionOccurred()
 {
+	JP_JNI_NOOP(nullptr);
 	JP_FRAME_CHECK();
 	jthrowable obj;
 
@@ -189,32 +213,38 @@ jthrowable JPJavaFrame::ExceptionOccurred()
 
 #ifdef JP_INSTRUMENTATION
 #define JAVA_RETURN(X,Y,Z) \
+  JP_JNI_RAISE(); \
   PyJPModuleFault_throw(compile_hash(Y)); \
   X ret = Z; \
   check(); \
   return ret;
 #define JAVA_RETURN_OBJ(X,Y,Z) \
+  JP_JNI_RAISE(); \
   PyJPModuleFault_throw(compile_hash(Y)); \
   X ret = Z; \
   check(); \
   return ret;
 #define JAVA_CHECK(Y,Z) \
+  JP_JNI_RAISE(); \
   PyJPModuleFault_throw(compile_hash(Y)); \
   Z; \
   check();
 #else
 #define JAVA_RETURN(X,Y,Z) \
+  JP_JNI_RAISE(); \
   X ret = Z; \
   JP_TRACE_JAVA(Y, 0); \
   check(); \
   return ret;
 #define JAVA_RETURN_OBJ(X,Y,Z) \
+  JP_JNI_RAISE(); \
   JP_FRAME_CHECK(); \
   X ret = Z; \
   JP_TRACE_JAVA(Y, ret); \
   check(); \
   return ret;
 #define JAVA_CHECK(Y,Z) \
+  JP_JNI_RAISE(); \
   Z; \
   JP_TRACE_JAVA(Y, 0); \
   check();
@@ -223,6 +253,10 @@ jthrowable JPJavaFrame::ExceptionOccurred()
 void JPJavaFrame::check()
 {
 	JP_FRAME_CHECK();
+	// The raise fires for a thread that holds the GIL.  A thread returning
+	// from a call made with the GIL released does not hold it here, and
+	// meets the flag at its next wrapper call.
+	JP_JNI_RAISE();
 	if (m_Env && m_Env->ExceptionCheck() == JNI_TRUE)
 	{
 		jthrowable th = m_Env->ExceptionOccurred();
@@ -949,6 +983,7 @@ jboolean JPJavaFrame::IsInstanceOf(jobject a0, jclass a1)
 
 jboolean JPJavaFrame::IsSameObject(jobject a0, jobject a1)
 {
+	JP_JNI_RAISE();
 	return m_Env->IsSameObject(a0, a1);
 }
 
@@ -1133,6 +1168,8 @@ static bool rawStringUTF8(JNIEnv* env, jstring str, string& out)
 
 string JPJavaFrame::describeThrowable(jthrowable th)
 {
+	// Runs inside the constructor of JPJavaError; it must not throw.
+	JP_JNI_NOOP("Java exception");
 	// Raw JNI calls: a checked call would report a failure through check(),
 	// which builds a JPJavaError, which describes the throwable again.  The
 	// method ids are unset if this runs during early startup.
@@ -1172,6 +1209,7 @@ string JPJavaFrame::describeThrowable(jthrowable th)
 
 string JPJavaFrame::describeMessage(jthrowable th)
 {
+	JP_JNI_NOOP("");
 	// getMessage() is user code too, and the default toString() calls it.
 	JPContext* context = getContext();
 	if (context->m_Throwable_GetMessageID != nullptr)
@@ -1309,6 +1347,7 @@ JPClass *JPJavaFrame::findClassForObject(jobject obj)
 
 jint JPJavaFrame::compareTo(jobject obj, jobject obj2)
 {
+	JP_JNI_RAISE();
 	jvalue v;
 	v.l = obj2;
 	jint ret = m_Env->CallIntMethodA(obj, getContext()->m_CompareToID, &v);

@@ -138,7 +138,15 @@ void JPGarbageCollection::triggered()
 			// Lock Python so we can trigger a GC
 			JPPyCallAcquire callback;
 			if (running)
-				PyGC_Collect();
+			{
+				try
+				{
+					PyGC_Collect();
+				}
+				// As for a released object, a __del__ may have waited until
+				// the interpreter began to finalize.
+				JP_PY_CATCH_THREAD_EXIT
+			}
 		} catch (...) // GCOVR_EXCL_LINE
 		{
 		}
@@ -213,7 +221,7 @@ void JPGarbageCollection::onEnd()
 	// GCOVR_EXCL_START
 	// GC is triggered outside of user control.  Including it in
 	// coverage just creates random statistics.
-	if (!running || forcing_collection)
+	if (!running || forcing_collection || JPContext_jniBlocked())
 		return;
 	if (in_python_gc.exchange(false))
 	{
