@@ -16,11 +16,8 @@
 package org.jpype.manager;
 
 import java.lang.reflect.Executable;
-import java.lang.reflect.GenericArrayType;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
-import java.lang.reflect.Type;
-import java.lang.reflect.TypeVariable;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.BitSet;
@@ -211,25 +208,7 @@ public class MethodResolution
    */
   private static boolean isErased(Executable method)
   {
-    if (method instanceof Method && ((Method) method).isBridge())
-      return true;
-    try
-    {
-      for (Type type : method.getGenericParameterTypes())
-      {
-        while (type instanceof GenericArrayType)
-          type = ((GenericArrayType) type).getGenericComponentType();
-        if (type instanceof TypeVariable
-                && ((TypeVariable<?>) type).getGenericDeclaration() instanceof Class)
-          return true;
-      }
-      return false;
-    } catch (RuntimeException | LinkageError ex)
-    {
-      // The signature names a class that is missing, or is malformed. The
-      // method itself can still be called.
-      return true;
-    }
+    return method instanceof Method && TypeManager.isErased((Method) method);
   }
 
   // Table for primitive rules

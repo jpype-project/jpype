@@ -20,6 +20,8 @@
 #include <frameobject.h>
 #include <structmember.h>
 #include <limits>
+#include <set>
+#include <string>
 #include "jpype.h"
 #include "pyjp.h"
 #include "jp_array.h"
@@ -1867,9 +1869,22 @@ void PyJPClass_hook(JPJavaFrame &frame, JPClass* cls)
 
 	if (cls->isInterface())
 	{
+		// An interface has the methods of Object as well.  A dispatch of its
+		// own that overloads one of them already includes Object's.
+		std::set<string> overloaded;
+		for (auto m_Method : m_Methods)
+		{
+			for (auto overload : m_Method->getMethodOverloads())
+			{
+				if (overload->getClass() == context->_java_lang_Object)
+					overloaded.insert(m_Method->getName());
+			}
+		}
 		const JPMethodDispatchList& m_Methods2 = context->_java_lang_Object->getMethods();
 		for (auto m_Method : m_Methods2)
 		{
+			if (overloaded.count(m_Method->getName()) != 0)
+				continue;
 			JPPyObject methodName(JPPyString::fromStringUTF8(m_Method->getName()));
 			PyDict_SetItem(members.get(), methodName.get(),
 					PyJPMethod_create(m_Method, nullptr).get());

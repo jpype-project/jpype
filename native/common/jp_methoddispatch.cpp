@@ -118,9 +118,19 @@ bool JPMethodDispatch::findOverload(JPJavaFrame& frame, JPMethodMatch &bestMatch
 		}
 	}
 
+#ifdef JP_INSTRUMENTATION
+	// Lets a test tell whether a call was answered by the cache.
+	PyJPModuleFault_throw(compile_hash("JPMethodDispatch::findOverload::resolve"));
+#endif
+
 	// We need two copies of the match.  One to hold the best match we have
 	// found, and one to hold the test of the next overload.
 	JPMethodMatch match = bestMatch;
+
+	// Set if a variable arity method needs its last arguments packed into an
+	// array, and if another overload matched, or was not tried, without that.
+	bool expanded = false;
+	bool fixed = false;
 
 	// Check each overload in order (the TypeManager orders them by priority
 	// according to Java overload rules).
@@ -137,6 +147,8 @@ bool JPMethodDispatch::findOverload(JPJavaFrame& frame, JPMethodMatch &bestMatch
 		{
 			// We can bypass the process here as there is no better match than exact.
 			bestMatch = match;
+			expanded = expanded || match.m_IsVarIndirect;
+			fixed = fixed || current != m_Overloads.back();
 			ambiguous.clear();
 			if (callInstance || !hasStatic() || !current->isInstance())
 				break;
@@ -147,6 +159,7 @@ bool JPMethodDispatch::findOverload(JPJavaFrame& frame, JPMethodMatch &bestMatch
 		}
 		if (exactInstance || match.m_Type < JPMatch::_implicit)
 			continue;
+		(match.m_IsVarIndirect ? expanded : fixed) = true;
 
 		// If this is the first match then make it the best.
 		if (bestMatch.m_Overload == nullptr)
@@ -246,6 +259,12 @@ bool JPMethodDispatch::findOverload(JPJavaFrame& frame, JPMethodMatch &bestMatch
 		}
 	}
 
+	// Java packs arguments into an array only if no method takes them as they
+	// are, however well the elements match.
+	if (expanded && fixed
+			&& findFixedArity(frame, bestMatch, match, arg, callInstance))
+		ambiguous.clear();
+
 	// If we have an ambiguous overload report an error.
 	if (!ambiguous.empty())
 	{
@@ -325,6 +344,65 @@ bool JPMethodDispatch::findOverload(JPJavaFrame& frame, JPMethodMatch &bestMatch
 	JP_TRACE("Best match", bestMatch.m_Overload->toString());
 	return true;
 	JP_TRACE_OUT;
+}
+
+bool JPMethodDispatch::findFixedArity(JPJavaFrame& frame, JPMethodMatch& bestMatch, JPMethodMatch& match,
+		JPPyObjectVector& arg, bool callInstance)
+{
+	JP_TRACE_IN("JPMethodDispatch::findFixedArity");
+	// Collect the methods of the first phase of JLS 15.12.2 that has any.
+	JPMethodList candidates;
+	int best = 0;
+	for (auto & current : m_Overloads)
+	{
+		// This one is known to need the packing.
+		if (current == bestMatch.m_Overload && bestMatch.m_IsVarIndirect)
+			continue;
+		// In a call on the class the first argument may be the instance, but
+		// a static method comes first.
+		bool direct = callInstance || current->isStatic();
+		if (!direct && bestMatch.m_Overload->isStatic())
+			continue;
+		// Java calls the method with the narrower parameters instead.
+		if (current->isErased() && current->isBridge())
+			continue;
+		current->matches(frame, match, callInstance, arg);
+		if (match.m_Type < JPMatch::_implicit || match.m_IsVarIndirect)
+			continue;
+		JPMethod::Invocation phase = current->getInvocation(frame, match);
+		if (phase == JPMethod::_variable)
+			continue;
+		int rank = (direct ? 2 : 0) + phase;
+		if (rank > best)
+			candidates.clear();
+		if (rank < best)
+			continue;
+		best = rank;
+		candidates.push_back(current);
+	}
+
+	// Java may not take the arguments for the type that a type variable stands
+	// for, so the choice is not known.
+	for (auto & current : candidates)
+	{
+		if (current->isErased())
+			return false;
+	}
+
+	// Of these take the most specific one (JLS 15.12.2.5).
+	for (auto & current : candidates)
+	{
+		bool specific = true;
+		for (auto & other : candidates)
+			specific = specific && current->isMoreSpecificInvocation(frame, other);
+		if (!specific)
+			continue;
+		current->matches(frame, match, callInstance, arg);
+		bestMatch = match;
+		return true;
+	}
+	return false;
+	JP_TRACE_OUT; // GCOVR_EXCL_LINE
 }
 
 JPPyObject JPMethodDispatch::invoke(JPJavaFrame& frame, JPPyObjectVector& args, bool instance)

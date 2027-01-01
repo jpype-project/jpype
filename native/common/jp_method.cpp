@@ -231,10 +231,31 @@ static bool isNumber(PyObject* obj)
 	return PyIndex_Check(obj) || (number != nullptr && number->nb_float != nullptr);
 }
 
-// Get the Java type with the size of a numpy scalar, or null if there is none.
-// An unsigned one needs the next larger type.
-static JPClass* getScalarType(JPContext* context, PyObject* obj)
+// Get the value of an int, or return false if it does not fit in a long.
+static bool getLong(PyObject* obj, long long& value)
 {
+	JPPyObject index = JPPyObject::call(PyNumber_Index(obj));
+	int overflow;
+	value = PyLong_AsLongLongAndOverflow(index.get(), &overflow);
+	return overflow == 0;
+}
+
+// Check if a floating point type with this many bits of precision holds an int
+// without a loss of digits.
+static bool isWhole(long long value, int precision)
+{
+	unsigned long long digits = value < 0 ? 0 - (unsigned long long) value : (unsigned long long) value;
+	while (digits != 0 && (digits & 1) == 0)
+		digits >>= 1;
+	return (digits >> precision) == 0;
+}
+
+// Get the Java type with the size of a numpy scalar, or null if there is none.
+// An unsigned one needs the next larger type.  One of 64 bits is a long if the
+// value fits.
+static JPClass* getScalarType(JPContext* context, JPMatch& arg)
+{
+	PyObject* obj = arg.object;
 	Py_buffer view;
 	if (PyObject_GetBuffer(obj, &view, PyBUF_FULL_RO) == -1)
 	{
@@ -256,6 +277,13 @@ static JPClass* getScalarType(JPContext* context, PyObject* obj)
 		return context->_byte;
 	if (size == 2)
 		return context->_short;
+	long long value;
+	if (size > 8)
+	{
+		arg.contentDependent = true;
+		if (!getLong(obj, value))
+			return nullptr;
+	}
 	return size == 4 ? (JPClass*) context->_int : context->_long;
 }
 
@@ -279,26 +307,22 @@ static JPMethod::Invocation getArgumentInvocation(JPJavaFrame &frame, JPMatch& a
 	}
 	if (from == nullptr && isNumber(arg.object) && PyObject_CheckBuffer(arg.object))
 	{
-		from = getScalarType(context, arg.object);
+		from = getScalarType(context, arg);
 		// A numpy array also has the methods of a number.
 		if (from == nullptr)
 			return JPMethod::_variable;
 	} else if (from == nullptr && PyIndex_Check(arg.object))
 	{
-		from = context->_int;
-		// Any int converts to a float or double.  For the others, one that
-		// does not fit is a long, or nothing that Java has.
-		if (to != context->_float && to != context->_double)
-		{
-			arg.contentDependent = true;
-			JPPyObject value = JPPyObject::call(PyNumber_Index(arg.object));
-			int overflow;
-			long long v = PyLong_AsLongLongAndOverflow(value.get(), &overflow);
-			if (overflow != 0)
-				return JPMethod::_variable;
-			if (v < INT32_MIN || v > INT32_MAX)
-				from = context->_long;
-		}
+		// One that does not fit in an int is a long, or nothing that Java has.
+		arg.contentDependent = true;
+		long long value;
+		if (!getLong(arg.object, value))
+			return JPMethod::_variable;
+		// Java rounds a literal, but a Python int must not change silently.
+		if ((to == context->_float && !isWhole(value, 24))
+				|| (to == context->_double && !isWhole(value, 53)))
+			return JPMethod::_variable;
+		from = value < INT32_MIN || value > INT32_MAX ? (JPClass*) context->_long : context->_int;
 	} else if (from == nullptr && isNumber(arg.object))
 		from = context->_double;
 
@@ -307,6 +331,26 @@ static JPMethod::Invocation getArgumentInvocation(JPJavaFrame &frame, JPMatch& a
 	// Other Python objects have no Java type, and a sequence may be meant for
 	// the variable arity array.
 	return to->isArray() ? JPMethod::_variable : JPMethod::_strict;
+}
+
+JPMethod::Invocation JPMethod::getInvocation(JPJavaFrame &frame, JPMethodMatch& match)
+{
+	Invocation phase = _strict;
+	for (size_t i = isInstance() ? 1 : 0; i < m_ParameterTypes.size(); i++)
+		phase = std::min(phase, getArgumentInvocation(frame, match[i + match.m_Offset], m_ParameterTypes[i]));
+	return phase;
+}
+
+bool JPMethod::isMoreSpecificInvocation(JPJavaFrame &frame, JPMethod* other)
+{
+	size_t skip = isInstance() ? 1 : 0;
+	size_t otherSkip = other->isInstance() ? 1 : 0;
+	for (size_t i = skip; i < m_ParameterTypes.size(); ++i)
+	{
+		if (getConversion(frame, m_ParameterTypes[i], other->m_ParameterTypes[i - skip + otherSkip]) != _strict)
+			return false;
+	}
+	return true;
 }
 
 void JPMethod::packArgs(JPJavaFrame &frame, JPMethodMatch &match,

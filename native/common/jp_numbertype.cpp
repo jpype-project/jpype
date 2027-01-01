@@ -32,12 +32,18 @@ JPNumberType::~JPNumberType()
 
 JPMatch::Type JPNumberType::findJavaConversion(JPMatch& match)
 {
-	// Rules for java.lang.Object
+	// Rules for java.lang.Number
 	JP_TRACE_IN("JPNumberType::canConvertToJava");
+	// A Java boolean, Boolean or Character has the methods of a Python number,
+	// but the constructor of a boxed number does not take it.
+	JPContext *context = JPContext_global;
+	JPClass *oc = match.getJPClass();
+	bool boxable = oc == nullptr || (oc != context->_boolean
+			&& oc != context->_java_lang_Boolean && oc != context->_java_lang_Character);
 	if (nullConversion->matches(this, match)
 			|| javaNumberAnyConversion->matches(this, match)
-			|| boxLongConversion->matches(this, match)
-			|| boxDoubleConversion->matches(this, match)
+			|| (boxable && boxLongConversion->matches(this, match))
+			|| (boxable && boxDoubleConversion->matches(this, match))
 			|| hintsConversion->matches(this, match)
 			)
 		return match.type;

@@ -69,6 +69,19 @@ public:
 		_strict = 2 // by subtyping and widening alone
 	} ;
 
+	/** Get the phase in which Java finds this method for the arguments of a
+	 * successful match.
+	 *
+	 * JPype converts more than Java does, such as an int to a byte.  Such a
+	 * match gives _variable.  An int, float, bool or str has the type that
+	 * the same literal has in Java, and a numpy scalar that of its size.  An
+	 * int has none if it does not fit in a long, or would lose digits.
+	 */
+	Invocation getInvocation(JPJavaFrame &frame, JPMethodMatch& match);
+
+	/** Check that every parameter of this method could be passed on to
+	 * another method with as many. */
+	bool isMoreSpecificInvocation(JPJavaFrame &frame, JPMethod* other);
 	JPPyObject invoke(JPJavaFrame &frame, JPMethodMatch& match, JPPyObjectVector& arg, bool instance);
 	JPPyObject invokeCallerSensitive(JPMethodMatch& match, JPPyObjectVector& arg, bool instance);
 	jobject getReceiver(JPJavaFrame& frame, JPMethodMatch& match);
@@ -118,6 +131,17 @@ public:
 	bool isCallerSensitive() const
 	{
 		return JPModifier::isCallerSensitive(m_Modifiers);
+	}
+
+	/** True if the parameters may take more than they do in Java. */
+	bool isErased() const
+	{
+		return JPModifier::isErased(m_Modifiers);
+	}
+
+	bool isBridge() const
+	{
+		return JPModifier::isBridge(m_Modifiers);
 	}
 
 	/** Check if Java takes the arguments of a match as this method does, and
