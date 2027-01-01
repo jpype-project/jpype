@@ -1335,8 +1335,15 @@ jboolean JPJavaFrame::isPackage(const string& str)
 	JPContext* context = getContext();
 	jvalue v;
 	v.l = fromStringUTF8(str);
-	JAVA_RETURN(jboolean, "JPJavaFrame::isPackage",
-			CallBooleanMethodA(context->m_JavaContext.get(), context->m_Context_IsPackageID, &v));
+	jboolean found;
+	{
+		// This runs class loaders, which may wait for another thread.
+		JPPyCallRelease call;
+		found = CallBooleanMethodA(context->m_JavaContext.get(), context->m_Context_IsPackageID, &v);
+	}
+	// The JVM may have been shut down meanwhile, which deletes the classes.
+	assertJVMRunning(context, JP_STACKINFO());
+	return found;
 }
 
 jobject JPJavaFrame::getPackage(const string& str)
@@ -1344,23 +1351,44 @@ jobject JPJavaFrame::getPackage(const string& str)
 	JPContext* context = getContext();
 	jvalue v;
 	v.l = fromStringUTF8(str);
-	JAVA_RETURN(jobject, "JPJavaFrame::getPackage",
-			CallObjectMethodA(context->m_JavaContext.get(), context->m_Context_GetPackageID, &v));
+	jobject pkg;
+	{
+		// This runs class loaders, as above.
+		JPPyCallRelease call;
+		pkg = CallObjectMethodA(context->m_JavaContext.get(), context->m_Context_GetPackageID, &v);
+	}
+	assertJVMRunning(context, JP_STACKINFO());
+	return pkg;
 }
 
 jobject JPJavaFrame::getPackageObject(jobject pkg, const string& str)
 {
 	jvalue v;
 	v.l = fromStringUTF8(str);
-	JAVA_RETURN(jobject, "JPJavaFrame::getPackageObject",
-			CallObjectMethodA(pkg, getContext()->m_Package_GetObjectID, &v));
+	// The caller borrowed pkg from the module, which another thread can change.
+	pkg = NewLocalRef(pkg);
+	jobject obj;
+	{
+		// This runs the static initializer of a class.
+		JPPyCallRelease call;
+		obj = CallObjectMethodA(pkg, getContext()->m_Package_GetObjectID, &v);
+	}
+	// The JVM may have been shut down meanwhile, which deletes the classes.
+	assertJVMRunning(getContext(), JP_STACKINFO());
+	return obj;
 }
 
 jarray JPJavaFrame::getPackageContents(jobject pkg)
 {
-	jvalue v;
-	JAVA_RETURN(auto, "JPJavaFrame::getPackageContents",
-			(jarray) CallObjectMethodA(pkg, getContext()->m_Package_GetContentsID, &v));
+	pkg = NewLocalRef(pkg);
+	jarray contents;
+	{
+		// This runs class loaders, as above.
+		JPPyCallRelease call;
+		contents = (jarray) CallObjectMethodA(pkg, getContext()->m_Package_GetContentsID, nullptr);
+	}
+	assertJVMRunning(getContext(), JP_STACKINFO());
+	return contents;
 }
 
 void JPJavaFrame::newWrapper(JPClass* cls)

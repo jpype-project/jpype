@@ -73,6 +73,10 @@ public class JPypePackageManager
    * are open, which must not happen while another thread is still reading
    * through a path of that file system.  Everything that obtains a path and
    * uses it therefore runs under this (reentrant) lock.
+   *
+   * Never call a class loader, or use the Enumeration or the URLs it returned,
+   * with this lock held.  A class loader may take a lock of its own, and the
+   * thread that has that lock may be waiting for this one.
    */
   final static Object FS_LOCK = new Object();
 
@@ -86,11 +90,9 @@ public class JPypePackageManager
   public static boolean isPackage(String name)
   {
     String path = name.indexOf('.') != -1 ? name.replace(".", "/") : name;
-    synchronized (FS_LOCK)
-    {
-      if (isModulePackage(path) || isBasePackage(path) || isJarPackage(path))
-        return true;
-    }
+    // The module and base file systems are never closed.
+    if (isModulePackage(path) || isBasePackage(path) || isJarPackage(path))
+      return true;
     if (jfsp == null && modules.isEmpty())
       return isPackageAsset(path);
     return false;
@@ -322,12 +324,9 @@ public class JPypePackageManager
     Map<String, URI> out = new HashMap<>();
     packageName = packageName.replace(".", "/");
     // We need to merge all the file systems into one view like the classloader
-    synchronized (FS_LOCK)
-    {
-      getJarContents(out, packageName);
-      getBaseContents(out, packageName);
-      getModuleContents(out, packageName);
-    }
+    getJarContents(out, packageName);
+    getBaseContents(out, packageName);
+    getModuleContents(out, packageName);
     return out;
   }
 
@@ -624,8 +623,11 @@ public class JPypePackageManager
       while (resources.hasMoreElements())
       {
         URI uri = resources.nextElement().toURI();
-        if (Files.isDirectory(getPath(uri)))
-          return true;
+        synchronized (FS_LOCK)
+        {
+          if (Files.isDirectory(getPath(uri)))
+            return true;
+        }
       }
     } catch (IOException | URISyntaxException ex)
     {
@@ -665,13 +667,11 @@ public class JPypePackageManager
             int index2 = schemePart.indexOf('/', index + 20);
             schemePart = schemePart.substring(0, index + 1) + schemePart.substring(index2);
             URI resource2 = new URI(resource.getScheme() + ":" + schemePart);
-            Path path3 = getPath(resource2);
-            collectContents(out, path3);
+            collectContents(out, resource2);
           }
         }
 
-        Path path2 = getPath(resource);
-        collectContents(out, path2);
+        collectContents(out, resource);
       }
     } catch (IOException | URISyntaxException ex)
     {
@@ -680,6 +680,14 @@ public class JPypePackageManager
 
 //</editor-fold>
 //<editor-fold desc="utility" defaultstate="collapsed">
+  private static void collectContents(Map<String, URI> out, URI uri)
+  {
+    synchronized (FS_LOCK)
+    {
+      collectContents(out, getPath(uri));
+    }
+  }
+
   /**
    * Collect the contents from a path.
    *

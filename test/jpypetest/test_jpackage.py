@@ -15,11 +15,20 @@
 #   See NOTICE file for details.
 #
 # *****************************************************************************
+import importlib
+import os
+import shutil
+import sys
+import tempfile
+import threading
+import unittest
+
 import _jpype
 import jpype
 from jpype.types import *
 from jpype import JPackage
 import common
+import subrun
 
 
 class JPackageTestCase(common.JPypeTestCase):
@@ -196,3 +205,206 @@ class JPackageConcurrentScanTestCase(common.JPypeTestCase):
             return True
 
         self.assertTrue(all(common.runConcurrently(worker, 8)))
+
+    def testConcurrentLookup(self):
+        # These calls release the GIL, so they overlap on every build.
+        names = self.names
+        manager = jpype.JClass("org.jpype.pkg.JPypePackageManager")
+        package = jpype.JClass("org.jpype.pkg.JPypePackage")
+
+        def worker(index):
+            for k in range(40):
+                name = names[(index * 5 + k) % len(names)]
+                if index % 2:
+                    self.assertTrue(manager.isPackage(name))
+                else:
+                    self.assertIn("inner", list(package(name).getContents()))
+            return True
+
+        self.assertTrue(all(common.runConcurrently(worker, 8)))
+
+
+@subrun.TestCase(individual=True)
+class JPackageLoaderLockTestCase(unittest.TestCase):
+    """A package lookup in two threads with a class loader that takes a lock.
+
+    One thread has the lock of the loader and looks up a package while the
+    other is in the loader and waits for that lock.
+    """
+
+    classes = os.path.join(os.path.dirname(os.path.dirname(
+        os.path.abspath(__file__))), "classes")
+
+    def setUp(self):
+        jpype.startJVM("-Djava.system.class.loader=jpype.classloader.LockingClassLoader",
+                       classpath=[self.classes])
+        self.loader = jpype.JClass("jpype.classloader.LockingClassLoader")
+        self.manager = jpype.JClass("org.jpype.pkg.JPypePackageManager")
+        self.package = jpype.JClass("org.jpype.pkg.JPypePackage")
+
+    def check(self, lookup, other=None, lateness=(False, True)):
+        if other is None:
+            # This package is in a jar
+            def other():
+                self.manager.isPackage("org.jpype")
+
+        for late in lateness:
+            self.loader.watch("jpype/attr", late)
+            first = threading.Thread(target=lookup, daemon=True)
+
+            def holder():
+                with jpype.synchronized(self.loader.LOCK):
+                    first.start()
+                    self.loader.entered.await_()
+                    other()
+
+            second = threading.Thread(target=holder, daemon=True)
+            second.start()
+            second.join(5)
+            self.assertFalse(second.is_alive(), "hangs with late=%s" % late)
+            first.join(5)
+            self.assertFalse(first.is_alive(), "hangs with late=%s" % late)
+
+    @common.requireAscii
+    def testIsPackage(self):
+        self.check(lambda: self.manager.isPackage("jpype.attr"))
+
+    @common.requireAscii
+    def testCreate(self):
+        self.check(lambda: self.package("jpype.attr"))
+
+    @common.requireAscii
+    def testPythonIsPackage(self):
+        self.check(lambda: _jpype.isPackage("jpype.attr"),
+                   lambda: _jpype.isPackage("org.jpype"))
+
+    @common.requireAscii
+    def testImport(self):
+        import jpype.imports
+        found = []
+
+        def lookup():
+            # Forget the package, also in the parent
+            sys.modules.pop("jpype_attr.attr", None)
+            parent = importlib.import_module("jpype_attr")
+            parent.__dict__.pop("attr", None)
+            found.append(importlib.import_module("jpype_attr.attr"))
+
+        jpype.imports.registerDomain("jpype_attr", alias="jpype")
+        self.check(lookup, lambda: _jpype.isPackage("org.jpype"))
+        self.assertEqual(len(found), 2)
+
+    @common.requireAscii
+    def testGetAttr(self):
+        found = []
+
+        def lookup():
+            # An attribute is looked up in Java only once
+            package = JPackage("jpype")
+            package.__dict__.pop("attr", None)
+            found.append(package.attr)
+
+        self.check(lookup, lambda: getattr(JPackage("org"), "jpype"))
+        self.assertEqual(found, [JPackage("jpype.attr")] * 2)
+
+    @common.requireAscii
+    def testDir(self):
+        found = []
+
+        def lookup():
+            # The Java package is made once for each Python object
+            package = JPackage("jpype.attr")
+            package.__dict__.pop("_jpackage", None)
+            found.append("Test1" in dir(package))
+
+        self.check(lookup, lambda: dir(JPackage("org.jpype")))
+        self.assertEqual(found, [True] * 2)
+
+    @common.requireAscii
+    def testDirAfterClassPathChange(self):
+        package = JPackage("jpype.attr")
+        dir(package)
+        found = []
+
+        def lookup():
+            # The package is scanned again once the class path has changed
+            jpype.addClassPath(os.path.join(self.classes, "jpype"))
+            found.append("Test1" in dir(package))
+
+        self.check(lookup, lambda: dir(JPackage("org.jpype")))
+        self.assertEqual(found, [True] * 2)
+
+    def checkShutdown(self, lookup):
+        """ The JVM shuts down during the lookup. """
+        found = []
+
+        def work():
+            try:
+                lookup()
+            except jpype.JVMNotRunning as ex:
+                found.append(type(ex))
+
+        self.loader.holdUntilShutdown()
+        self.loader.watch("jpype/attr", False)
+        worker = threading.Thread(target=work, daemon=True)
+        worker.start()
+        self.loader.entered.await_()
+        jpype.shutdownJVM()
+        worker.join(5)
+        self.assertEqual(found, [jpype.JVMNotRunning])
+
+    @common.requireAscii
+    def testShutdownInIsPackage(self):
+        self.checkShutdown(lambda: _jpype.isPackage("jpype.attr"))
+
+    @common.requireAscii
+    def testShutdownInGetAttr(self):
+        self.checkShutdown(lambda: JPackage("jpype").attr)
+
+    @common.requireAscii
+    def testShutdownInPackage(self):
+        self.checkShutdown(lambda: dir(JPackage("jpype.attr")))
+
+    @common.requireAscii
+    def testShutdownInDir(self):
+        package = JPackage("jpype.attr")
+        dir(package)
+        # The package is scanned again once the class path has changed
+        jpype.addClassPath(os.path.join(self.classes, "jpype"))
+        self.checkShutdown(lambda: dir(package))
+
+    @common.requireAscii
+    def testContentsAfterClassPathChange(self):
+        package = self.package("jpype.attr")
+        before = list(package.getContents())
+        after = []
+
+        def lookup():
+            # The package is scanned again once the class path has changed
+            jpype.addClassPath(os.path.join(self.classes, "jpype"))
+            after.append(list(package.getContents()))
+
+        self.check(lookup)
+        self.assertIn("Test1", before)
+        self.assertEqual(after, [before, before])
+
+    @common.requireAscii
+    def testContentsWhileScanned(self):
+        # A thread that lists the package while another scans it again must
+        # not get the old contents.
+        package = self.package("jpype.attr")
+        self.assertNotIn("added", list(package.getContents()))
+        found = []
+
+        def contents():
+            found.append("added" in list(package.getContents()))
+
+        tmp = tempfile.mkdtemp()
+        try:
+            os.makedirs(os.path.join(tmp, "jpype", "attr", "added"))
+            for late in (False, True):
+                jpype.addClassPath(tmp)
+                self.check(contents, contents, [late])
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+        self.assertEqual(found, [True] * 4)
