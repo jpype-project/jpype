@@ -243,6 +243,11 @@ public class FixedFirst extends FixedFirstBase implements FixedFirstInterface
     return "int...";
   }
 
+  public String lead(double a, Object... b)
+  {
+    return "double,Object...";
+  }
+
   public String fromInterface(int... a)
   {
     return "int...";

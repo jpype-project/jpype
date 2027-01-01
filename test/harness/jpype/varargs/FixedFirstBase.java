@@ -21,4 +21,9 @@ public class FixedFirstBase
   {
     return "long";
   }
+
+  public String lead(double a)
+  {
+    return "double";
+  }
 }
