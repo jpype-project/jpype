@@ -151,6 +151,7 @@ class ClassLoaderTestCase(common.JPypeTestCase):
         self.assertEqual(test_obj.getRoleAsString(), "Slave")
 
 
+@common.threadUnsafe
 class JPypeClassLoaderAddURLTestCase(common.JPypeTestCase):
     """addURL accepts URLs that are not local files (#1627)."""
 
