@@ -15,6 +15,8 @@
 #   See NOTICE file for details.
 #
 import gc
+import subprocess
+import sys
 import sysconfig
 import threading
 import time
@@ -121,3 +123,57 @@ class GCMemoryTriggerTest(unittest.TestCase):
             gc.collect()
         self.assertGreater(_jpype.gcStats()["triggered"], before)
         del hold
+
+
+# Child process for GCCallbackErrorTest.  The Java heap is full, so a new
+# thread can't be attached to the JVM, and the memory of the process has grown
+# past the collection limit, so the end of a Python collection asks for a Java
+# one.
+_FULL_HEAP_SCRIPT = """
+import gc, threading, weakref
+import jpype
+from jpype.types import JArray, JByte
+
+jpype.startJVM("-Xmx32m", "-XX:-CreateCoredumpOnCrash")
+OutOfMemoryError = jpype.JClass("java.lang.OutOfMemoryError")
+gc.disable()
+gc.collect()
+hold = []
+for size in (1 << 20, 1 << 12, 64):
+    try:
+        while True:
+            hold.append(JArray(JByte)(size))
+    except OutOfMemoryError:
+        pass
+grown = [bytes(100000) for _ in range(1000)]
+thread = threading.Thread(target=gc.collect)
+thread.start()
+thread.join()
+hold.clear()
+
+
+class Cycle:
+    pass
+
+
+cycle = Cycle()
+cycle.me = cycle
+ref = weakref.ref(cycle)
+del cycle
+gc.collect()
+print("FREED" if ref() is None else "KEPT", flush=True)
+"""
+
+
+class GCCallbackErrorTest(unittest.TestCase):
+    """An error while the gc callback asks for a Java collection must not
+    reach Python's collector: that ends the process, or the collector stays
+    marked as running and never frees a cycle again."""
+
+    def testCollectorWorksAfterError(self):
+        p = subprocess.run([sys.executable, "-c", _FULL_HEAP_SCRIPT],
+                           stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                           universal_newlines=True, timeout=120)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn("FREED", p.stdout)
+        self.assertNotIn("_collect", p.stderr)

@@ -623,6 +623,7 @@ static PyObject *PyJPModule_arrayFromBuffer(PyObject *module, PyObject *args, Py
 
 PyObject *PyJPModule_collect(PyObject* module, PyObject *obj)
 {
+	JP_PY_TRY("PyJPModule_collect");
 	// This is a gc.callbacks entry, invoked by Python's own cyclic GC
 	// whenever it happens to run - which can be in the middle of unwinding
 	// from an unrelated pending exception (GC isn't aware of, or triggered
@@ -657,6 +658,7 @@ PyObject *PyJPModule_collect(PyObject* module, PyObject *obj)
 		context->m_GC->onEnd();
 	}
 	Py_RETURN_NONE;
+	JP_PY_CATCH(nullptr); // GCOVR_EXCL_LINE
 }
 
 // GCOVR_EXCL_START

@@ -749,6 +749,7 @@ static void PyJPClass_dealloc(PyJPClass *self)
 
 PyObject* PyJPClass_mro(PyTypeObject *self)
 {
+	JP_PY_TRY("PyJPClass_mro");
 	Py_ssize_t sz = PySequence_Size(self->tp_bases);
 	std::list<PyObject*> bases;
 	bases.push_back((PyObject*) self);
@@ -806,6 +807,7 @@ PyObject* PyJPClass_mro(PyTypeObject *self)
 		PyTuple_SetItem(obj, j++, *iter);
 	}
 	return obj;
+	JP_PY_CATCH(nullptr); // GCOVR_EXCL_LINE
 }
 
 PyObject *PyJPClass_getattro(PyObject *obj, PyObject *name)
