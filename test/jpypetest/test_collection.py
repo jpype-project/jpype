@@ -80,6 +80,143 @@ class CollectionListCase(common.JPypeTestCase):
         self.assertEqual(jlist[1], 5)
         self.assertEqual(jlist[2], 6)
 
+    def testListSliceFromIterable(self):
+        jlist = JClass("java.util.ArrayList")([1, 2, 3, 4])
+        jlist[1:3] = (i for i in (5, 6, 7))
+        self.assertEqual(list(jlist), [1, 5, 6, 7, 4])
+
+    def testListSliceFromItself(self):
+        jlist = JClass("java.util.ArrayList")([1, 2, 3])
+        jlist[0:2] = jlist
+        self.assertEqual(list(jlist), [1, 2, 3, 3])
+
+    def testListSliceFromJava(self):
+        jlist = JClass("java.util.ArrayList")([1, 2, 3])
+        src = JClass("java.util.LinkedList")([JString("a"), JString("b")])
+        jlist[0:1] = src
+        self.assertEqual(list(jlist), ["a", "b", 2, 3])
+        jlist[3:] = JArray(JInt)([7, 8])
+        self.assertEqual(list(jlist), ["a", "b", 2, 7, 8])
+
+    def testListSliceRefusedKeepsList(self):
+        # A list that refuses the new items is left as it was.
+        Collections = JClass("java.util.Collections")
+        jlist = Collections.checkedList(JClass("java.util.ArrayList")([JLong(1), JLong(2), JLong(3)]),
+                                        JClass("java.lang.Long"))
+        with self.assertRaises(JClass("java.lang.ClassCastException")):
+            jlist[0:2] = ["a"]
+        self.assertEqual(list(jlist), [1, 2, 3])
+
+    def testListSliceFailureKeepsList(self):
+        # A replacement that cannot be converted leaves the list as it was.
+        jlist = JClass("java.util.ArrayList")([1, 2, 3])
+        with self.assertRaises(TypeError):
+            jlist[0:2] = [object()]
+        with self.assertRaises(TypeError):
+            jlist[0:2] = 5
+        self.assertEqual(list(jlist), [1, 2, 3])
+
+    def testListSliceLooksUpClassesOnce(self):
+        # Assigning a slice must not look classes up by name each time.
+        import _jpype
+        jlist = JClass("java.util.ArrayList")([1, 2, 3, 4])
+        jlist[0:2] = [5, 6]
+        calls = []
+        real = _jpype.JClass
+
+        def counting(*args, **kwargs):
+            calls.append(args)
+            return real(*args, **kwargs)
+        _jpype.JClass = counting
+        try:
+            for i in range(3):
+                jlist[0:2] = [i, i]
+        finally:
+            _jpype.JClass = real
+        self.assertEqual(calls, [])
+        self.assertEqual(list(jlist), [2, 2, 3, 4])
+
+    def testListSliceClearFailureKeepsList(self):
+        # The old items cannot be removed: the list is left as it was, not
+        # holding both the new and the old items.
+        jlist = JClass("jpype.collection.FailingRangeList")()
+        jlist.addAll([1, 2, 3, 4])
+        with self.assertRaises(JClass("java.lang.IllegalStateException")):
+            jlist[0:2] = [9, 9]
+        self.assertEqual(list(jlist), [1, 2, 3, 4])
+        with self.assertRaises(JClass("java.lang.IllegalStateException")):
+            jlist[1:3] = [7, 8, 9]
+        self.assertEqual(list(jlist), [1, 2, 3, 4])
+        with self.assertRaises(JClass("java.lang.IllegalStateException")):
+            jlist[2:] = []
+        self.assertEqual(list(jlist), [1, 2, 3, 4])
+
+    def testListSliceUndoFailureKeepsOriginalError(self):
+        # The list refuses to remove the old items and then refuses the
+        # attempt to take the new items out again.  The caller still sees the
+        # first failure, with the second chained as its cause.
+        jlist = JClass("jpype.collection.FailingRemoveList")()
+        jlist.addAll([1, 2, 3, 4])
+        ISE = JClass("java.lang.IllegalStateException")
+        UOE = JClass("java.lang.UnsupportedOperationException")
+        with self.assertRaises(ISE) as cm:
+            jlist[0:2] = [9, 9]
+        self.assertIsInstance(cm.exception.__cause__, UOE)
+
+    def testListSliceFromStr(self):
+        jlist = JClass("java.util.ArrayList")([1, 2, 3, 4])
+        jlist[0:2] = "ab"
+        self.assertEqual(list(jlist), ["a", "b", 3, 4])
+
+    def testListSliceFromDict(self):
+        jlist = JClass("java.util.ArrayList")([1, 2, 3, 4])
+        jlist[0:2] = {"k": 1, "j": 2}
+        self.assertEqual(list(jlist), ["k", "j", 3, 4])
+
+    def testListSliceFromNone(self):
+        jlist = JClass("java.util.ArrayList")([1, 2, 3, 4])
+        with self.assertRaises(TypeError):
+            jlist[0:2] = None
+        self.assertEqual(list(jlist), [1, 2, 3, 4])
+
+    def testListSliceFromInt(self):
+        jlist = JClass("java.util.ArrayList")([1, 2, 3, 4])
+        with self.assertRaises(TypeError):
+            jlist[0:2] = 5
+        self.assertEqual(list(jlist), [1, 2, 3, 4])
+
+    @common.requireNumpy
+    def testListSliceFromNumpy(self):
+        import numpy as np
+        jlist = JClass("java.util.ArrayList")([1, 2, 3, 4])
+        jlist[0:2] = np.array([5, 6])
+        self.assertEqual(list(jlist), [5, 6, 3, 4])
+        jlist[0:2] = np.array([5.5, 6.5])
+        self.assertEqual(list(jlist), [5.5, 6.5, 3, 4])
+
+    def testListSliceFromLinkedList(self):
+        jlist = JClass("java.util.ArrayList")([1, 2, 3, 4])
+        jlist[0:2] = JClass("java.util.LinkedList")([7, 8])
+        self.assertEqual(list(jlist), [7, 8, 3, 4])
+
+    def testListSliceUnconvertibleItem(self):
+        jlist = JClass("java.util.ArrayList")([1, 2, 3, 4])
+        with self.assertRaises(TypeError):
+            jlist[1:3] = [object(), 1]
+        self.assertEqual(list(jlist), [1, 2, 3, 4])
+
+    def testListSliceFromJavaArrayItemWidths(self):
+        # The items of a Java primitive array keep their width.
+        jlist = JClass("java.util.ArrayList")([1, 2, 3, 4])
+        jlist[0:2] = JArray(JInt)([7, 8, 9])
+        self.assertEqual(list(jlist), [7, 8, 9, 3, 4])
+        self.assertEqual(str(jlist.get(0).getClass().getName()), "java.lang.Integer")
+        jlist[0:3] = JArray(JByte)([5, 6])
+        self.assertEqual(list(jlist), [5, 6, 3, 4])
+        self.assertEqual(str(jlist.get(0).getClass().getName()), "java.lang.Byte")
+        jlist[0:2] = JArray(JLong)([5, 6])
+        self.assertEqual(str(jlist.get(0).getClass().getName()), "java.lang.Long")
+
     def testListDel(self):
         jlist = JClass("java.util.ArrayList")()
         jlist.addAll([1, 2, 3, 4])
