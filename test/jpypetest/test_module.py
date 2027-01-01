@@ -119,3 +119,56 @@ class JInitTestCase(common.JPypeTestCase):
             self.assertEqual(len(A), 1)
             jpype._jinit.runJVMInitializers()
             self.assertEqual(len(A), 2)
+
+    def testJInitRunsAllOnError(self):
+        with mock.patch("_jpype.isStarted") as started:
+            started.return_value = False
+            self.assertEqual(len(jpype._jinit.JInitializers), 0)
+            called = []
+
+            def before():
+                called.append("before")
+
+            def failing():
+                called.append("failing")
+                raise RuntimeError("boom")
+
+            def after():
+                called.append("after")
+
+            jpype.onJVMStart(before)
+            jpype.onJVMStart(failing)
+            jpype.onJVMStart(after)
+            with self.assertRaisesRegex(RuntimeError, "boom"):
+                jpype._jinit.runJVMInitializers()
+            self.assertEqual(called, ["before", "failing", "after"])
+            self.assertEqual(len(jpype._jinit.JInitializers), 0)
+
+    def testJInitMultipleErrors(self):
+        with mock.patch("_jpype.isStarted") as started:
+            started.return_value = False
+            self.assertEqual(len(jpype._jinit.JInitializers), 0)
+            called = []
+
+            def first():
+                called.append("first")
+                raise ValueError("first error")
+
+            def second():
+                called.append("second")
+                raise RuntimeError("second error")
+
+            def third():
+                called.append("third")
+
+            jpype.onJVMStart(first)
+            jpype.onJVMStart(second)
+            jpype.onJVMStart(third)
+            with self.assertRaisesRegex(ValueError, "first error") as ctx:
+                jpype._jinit.runJVMInitializers()
+            self.assertEqual(called, ["first", "second", "third"])
+            self.assertEqual(len(jpype._jinit.JInitializers), 0)
+            if hasattr(ctx.exception, "__notes__"):
+                self.assertTrue(
+                    any("RuntimeError: second error" in note
+                        for note in ctx.exception.__notes__))

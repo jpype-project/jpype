@@ -34,7 +34,9 @@ def onJVMStart(func):
     immediately.
 
     Errors from the function will either be raised immediately if the JVM is started, or 
-    from startJVM if the JVM is not yet started.
+    from startJVM if the JVM is not yet started.  If a deferred function raises an
+    exception, the remaining functions still run and the list is cleared before the
+    first error is raised.
 
     Args:
        func (callable): a function to call when the JVM is started.
@@ -52,6 +54,18 @@ def registerJVMInitializer(func):
 
 
 def runJVMInitializers():
-    for func in JInitializers:
-        func()
+    initializers = list(JInitializers)
     JInitializers.clear()
+    errors: List[Exception] = []
+    for func in initializers:
+        try:
+            func()
+        except Exception as exc:
+            errors.append(exc)
+    if errors:
+        first = errors[0]
+        if hasattr(first, 'add_note'):
+            for exc in errors[1:]:
+                first.add_note(
+                    f"Additional onJVMStart error: {type(exc).__name__}: {exc}")
+        raise first
