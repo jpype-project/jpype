@@ -563,7 +563,7 @@ static PyTypeObject* PyJPNumber_createLeaf(PyType_Spec *spec, PyTypeObject *base
 	// never freed, exactly like every other permanent resource this family
 	// of types already holds onto for the process lifetime.
 	type->tp_name = attrName;
-	PyDict_SetItemString(type->tp_dict, "__module__", PyUnicode_FromString("jpype.types"));
+	PyDict_SetItemString(type->tp_dict, "__module__", JPPyObject::call(PyUnicode_FromString("jpype.types")).get());
 	JP_PY_CHECK(); // GCOVR_EXCL_LINE
 	PyModule_AddObject(module, attrName, (PyObject*) type);
 	JP_PY_CHECK(); // GCOVR_EXCL_LINE
