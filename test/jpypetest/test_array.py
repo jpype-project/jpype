@@ -867,3 +867,182 @@ class ArrayFromCtypesTestCase(common.JPypeTestCase):
         import ctypes
         buf = JClass("java.nio.IntBuffer").wrap((ctypes.c_int32 * 3)(1, 2, 3))
         self.assertEqual(list(buf.array()), [1, 2, 3])
+
+
+class ArraySliceAssignTestCase(common.JPypeTestCase):
+    """Assigning to a slice of a primitive array writes the elements of the
+    slice and no others, so what Java writes to the rest is kept."""
+
+    SLICES = (slice(2, 5), slice(1, 8, 3), slice(8, 2, -1), slice(8, 1, -3),
+              slice(4, 5))
+
+    # Element type, buffer type code, a value already in the array, the
+    # value Java writes, and the values to assign.
+    CASES = ((JBoolean, 'b', False, True, [True, False, True] * 2),
+             (JByte, 'b', 0, 99, [1, -2, 3, 4, 5, 6]),
+             (JChar, None, 'a', 'z', list("bcdefg")),
+             (JShort, 'h', 0, 99, [1, -2, 3, 4, 5, 6]),
+             (JInt, 'i', 0, 99, [1, -2, 3, 4, 5, 6]),
+             (JLong, 'q', 0, 99, [1, -2, 3, 4, 5, 6]),
+             (JFloat, 'f', 0, 99, [1.5, -2.5, 3.5, 4.5, 5.5, 6.5]),
+             (JDouble, 'd', 0, 99, [1.5, -2.5, 3.5, 4.5, 5.5, 6.5]))
+
+    def setUp(self):
+        common.JPypeTestCase.setUp(self)
+        self.Arrays = JClass("java.util.Arrays")
+
+    def cases(self):
+        for jtype, code, old, written, values in self.CASES:
+            for key in self.SLICES:
+                items = values[:len(range(10)[key])]
+                yield jtype, code, old, written, key, items
+
+    def testValues(self):
+        import array
+        for jtype, code, old, _, key, items in self.cases():
+            with self.subTest(jtype=jtype.__name__, slice=key):
+                expected = [old] * 10
+                expected[key] = items
+                sources = [items, tuple(items)]
+                if code is not None:
+                    sources.append(array.array(code, items))
+                    # Every second item of a buffer
+                    spaced = [i for item in items for i in (item, 0)]
+                    sources.append(memoryview(array.array(code, spaced))[::2])
+                for source in sources:
+                    ja = JArray(jtype)([old] * 10)
+                    ja[key] = source
+                    self.assertEqual(list(ja), expected)
+                    # The same through a view of a larger array
+                    ja = JArray(jtype)([old] * 24)
+                    ja[21:1:-2][key] = source
+                    whole = [old] * 24
+                    whole[21:1:-2] = expected
+                    self.assertEqual(list(ja), whole)
+
+    def testJavaWriteDuringSequence(self):
+        for jtype, _, old, written, key, items in self.cases():
+            with self.subTest(jtype=jtype.__name__, slice=key):
+                ja = JArray(jtype)([old] * 10)
+                Arrays = self.Arrays
+
+                class Source:
+                    def __len__(self):
+                        return len(items)
+
+                    def __getitem__(self, i):
+                        if i == len(items) - 1:
+                            Arrays.fill(ja, JInt(0), JInt(10), jtype(written))
+                        return items[i]
+
+                ja[key] = Source()
+                expected = [written] * 10
+                expected[key] = items
+                self.assertEqual(list(ja), expected)
+
+    @common.unittest.skipIf(sys.version_info < (3, 12), "__buffer__ needs Python 3.12")
+    def testJavaWriteDuringBuffer(self):
+        import array
+        for jtype, code, old, written, key, items in self.cases():
+            with self.subTest(jtype=jtype.__name__, slice=key):
+                if code is None:
+                    continue  # char[] does not read buffers
+                ja = JArray(jtype)([old] * 10)
+                Arrays = self.Arrays
+
+                class Source:
+                    def __len__(self):
+                        return len(items)
+
+                    def __getitem__(self, i):
+                        raise AssertionError("the buffer should be used")
+
+                    def __buffer__(self, flags):
+                        Arrays.fill(ja, JInt(0), JInt(10), jtype(written))
+                        return memoryview(array.array(code, items))
+
+                ja[key] = Source()
+                expected = [written] * 10
+                expected[key] = items
+                self.assertEqual(list(ja), expected)
+
+    def testErrorChangesNothing(self):
+        # An item that fails to convert leaves the whole array as it was.
+        for jtype, _, old, _, key, items in self.cases():
+            with self.subTest(jtype=jtype.__name__, slice=key):
+                ja = JArray(jtype)([old] * 10)
+
+                class Source:
+                    def __len__(self):
+                        return len(items)
+
+                    def __getitem__(self, i):
+                        if i == len(items) - 1:
+                            raise LookupError("last")
+                        return items[i]
+
+                with self.assertRaisesRegex(LookupError, "last"):
+                    ja[key] = Source()
+                with self.assertRaisesRegex(ValueError, "equal lengths"):
+                    ja[key] = items + items
+                self.assertEqual(list(ja), [old] * 10)
+
+    def testBadItemChangesNothing(self):
+        # The same when reading the item works and converting it raises.
+        class Bad:
+            def fail(self):
+                raise LookupError("bad item")
+            __bool__ = __index__ = __float__ = fail
+
+        for jtype, _, old, _, key, items in self.cases():
+            with self.subTest(jtype=jtype.__name__, slice=key):
+                ja = JArray(jtype)([old] * 10)
+                # char takes a str only, so there it is a TypeError.
+                with self.assertRaises((LookupError, TypeError)):
+                    ja[key] = list(items[:-1]) + [Bad()]
+                self.assertEqual(list(ja), [old] * 10)
+
+    def testEmptySlice(self):
+        for jtype, _, old, _, _ in self.CASES:
+            with self.subTest(jtype=jtype.__name__):
+                ja = JArray(jtype)([old] * 3)
+                ja[2:2] = []
+                ja[3:] = []
+                self.assertEqual(list(ja), [old] * 3)
+
+
+class ArrayIndirectBufferTestCase(common.JPypeTestCase):
+    """Values taken from a buffer with a suboffset, where every element is
+    reached through a pointer of its own."""
+
+    CASES = ((JBoolean, '?', [True, False, False, True, False]),
+             (JByte, 'b', [1, -2, 3, 4, 5]),
+             (JShort, 'h', [1, -2, 3, 4, 5]),
+             (JInt, 'i', [1, -2, 3, 4, 5]),
+             (JLong, 'q', [1, -2, 3, 4, 5]),
+             (JFloat, 'f', [1.5, -2.5, 3.5, 4.5, 5.5]),
+             (JDouble, 'd', [1.5, -2.5, 3.5, 4.5, 5.5]))
+
+    def sources(self):
+        try:
+            from _testbuffer import ndarray, ND_PIL  # type: ignore[import-not-found]
+        except ImportError:
+            self.skipTest("needs the _testbuffer module")
+        for jtype, code, values in self.CASES:
+            # The exporter has no len(), a memoryview of it has.
+            view = memoryview(ndarray(values, shape=[5], format=code, flags=ND_PIL))
+            self.assertEqual(view.suboffsets, (0,))
+            for key in (slice(None), slice(None, None, -1), slice(1, None, 2), slice(2, 2)):
+                yield jtype, key, view[key], values[key]
+
+    def testSliceAssignment(self):
+        for jtype, key, source, values in self.sources():
+            with self.subTest(jtype=jtype.__name__, slice=key):
+                ja = JArray(jtype)(len(values))
+                ja[:] = source
+                self.assertEqual(list(ja), values)
+
+    def testConstructor(self):
+        for jtype, key, source, values in self.sources():
+            with self.subTest(jtype=jtype.__name__, slice=key):
+                self.assertEqual(list(JArray(jtype)(source)), values)

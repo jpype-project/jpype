@@ -206,19 +206,18 @@ void JPCharType::setArrayRange(JPJavaFrame& frame, jarray a,
 {
 	JP_TRACE_IN("JPCharType::setArrayRange");
 
-	JPPrimitiveArrayAccessor<array_t, type_t*> accessor(frame, a,
-			&JPJavaFrame::GetCharArrayElements, &JPJavaFrame::ReleaseCharArrayElements);
+	JPPrimitiveArrayRange<array_t, type_t> range(frame, a, start, length, step,
+			&JPJavaFrame::SetCharArrayRegion);
 
-	type_t* val = accessor.get();
+	type_t* val = range.get();
 	JPPySequence seq = JPPySequence::use(sequence);
-	jsize index = start;
-	for (Py_ssize_t i = 0; i < length; ++i, index += step)
+	for (Py_ssize_t i = 0; i < length; ++i)
 	{
 		jchar v = JPPyString::asCharUTF16(seq[i].get());
 		JP_PY_CHECK();
-		val[index] = (type_t) v;
+		val[i] = (type_t) v;
 	}
-	accessor.commit();
+	range.commit();
 	JP_TRACE_OUT;
 }
 

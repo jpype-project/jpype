@@ -1,0 +1,5 @@
+Fixed assignment to a slice of a primitive Java array (``array[0:2] = values``)
+undoing what Java wrote to the rest of the array in the meantime; only the
+elements of the slice are written now.  Assigning to a short slice of a
+long array is much faster; a long slice with a step other than 1 or -1 is
+slower, because each element is written on its own.
