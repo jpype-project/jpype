@@ -96,9 +96,9 @@ int hasInterrupt();
  * not yet fully configured and thus an exception issued during that period
  * can lead to using a resource that is not yet configured.
  *
- * Second shutdown is a vital period. If the user calls shutdown from within
+ * Second shutdown is a vital period. The user can call shutdown from within
  * a callback in which there are still JPype context elements on the call
- * stack, it can lead to a crash.
+ * stack. That is refused, see JPJavaFrame::isOpen.
  *
  * After shutdown, the JVM is set to NULL and all actions should assert that
  * it is running and thus fail. Aside from the context and the services, all

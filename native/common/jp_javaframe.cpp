@@ -16,6 +16,32 @@
 #include <Python.h>
 #include "jpype.h"
 #include "jp_reference_queue.h"
+#include <atomic>
+
+// The frames that this thread has open.  Each is a JPype call that is going to
+// use Java again, or a native method that is going to return to Java.
+static thread_local int openFrames = 0;
+
+// The same for the thread that started the JVM, mostly the main one.  Finding a
+// thread_local costs up to 9% of a short call, and a frame knows its JNIEnv.
+// The count goes with the JNIEnv, which only one thread has at a time.
+static std::atomic<JNIEnv*> starterEnv{nullptr};
+static int starterFrames = 0;
+
+void JPJavaFrame::setStarter(JNIEnv* env)
+{
+	starterEnv.store(env, std::memory_order_relaxed);
+}
+
+static int* findCount(JNIEnv* env)
+{
+	return env == starterEnv.load(std::memory_order_relaxed) ? &starterFrames : &openFrames;
+}
+
+bool JPJavaFrame::isOpen(JNIEnv* env)
+{
+	return *findCount(env) != 0;
+}
 
 /*****************************************************************************/
 // Local frames represent the JNIEnv for memory handling all java
@@ -53,6 +79,8 @@ JPJavaFrame::JPJavaFrame(JNIEnv* p_env, int size, bool outer)
 
 	// Create a memory management frame to live in
 	m_Env->PushLocalFrame(size);
+	m_Open = findCount(m_Env);
+	++*m_Open;
 	JP_TRACE_JAVA("JavaFrame", (jobject) - 1);
 }
 
@@ -61,6 +89,8 @@ JPJavaFrame::JPJavaFrame(const JPJavaFrame& frame)
 {
 	// Create a memory management frame to live in
 	m_Env->PushLocalFrame(LOCAL_FRAME_DEFAULT);
+	m_Open = frame.m_Open;
+	++*m_Open;
 	JP_TRACE_JAVA("JavaFrame (copy)", (jobject) - 1);
 }
 
@@ -85,6 +115,7 @@ jobject JPJavaFrame::keep(jobject obj)
 
 JPJavaFrame::~JPJavaFrame()
 {
+	--*m_Open;
 	// Check if we have already closed the frame.
 	if (!m_Popped)
 	{
