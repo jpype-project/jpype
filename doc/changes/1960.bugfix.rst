@@ -1,0 +1,4 @@
+Fixed a crash on the first use of Java after :obj:`jpype.startJVM` failed
+because the support library ``org.jpype.jar`` could not be loaded.
+:obj:`jpype.isJVMStarted` now returns ``False`` after such a failure, and using
+Java raises ``JVMNotRunning``.  The JVM cannot be started again in that process.
