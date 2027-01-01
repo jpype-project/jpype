@@ -69,6 +69,107 @@ class ThreadTestCase(common.JPypeTestCase):
         finally:
             java.lang.Thread.attachAsDaemon()
 
+    def dropOnThread(self, count, drop):
+        """ Make Java objects and drop them on a thread that is not attached.
+
+        Returns Java weak references to the objects, and whether the thread was
+        attached at its end.
+        """
+        import threading
+        import _jpype
+        from java.lang import Object
+        from java.lang.ref import WeakReference
+        objects = [Object() for i in range(count)]
+        refs = [WeakReference(obj) for obj in objects]
+        attached = []
+
+        def run():
+            self.assertFalse(_jpype.isThreadAttachedToJVM())
+            drop(objects)
+            attached.append(_jpype.isThreadAttachedToJVM())
+
+        thread = threading.Thread(target=run)
+        thread.start()
+        thread.join()
+        return refs, attached[0]
+
+    def assertCollected(self, refs):
+        import time
+        from java.lang import System
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            System.gc()
+            if all(ref.get() is None for ref in refs):
+                return
+            time.sleep(0.01)
+        self.fail("%d of %d objects were not released" % (
+            sum(ref.get() is not None for ref in refs), len(refs)))
+
+    def testReleaseOnUnattachedThread(self):
+        # An object dropped on a thread that never used Java is released
+        refs, attached = self.dropOnThread(100, lambda objects: objects.clear())
+        self.assertFalse(attached)
+        self.assertCollected(refs)
+
+    def testNextCallReleases(self):
+        # The next call to Java releases the objects, so the collection that
+        # this call asks for takes them already.
+        from java.lang import System
+        refs, attached = self.dropOnThread(100, lambda objects: objects.clear())
+        System.gc()
+        self.assertEqual(sum(ref.get() is not None for ref in refs), 0)
+
+    def testCollectOnUnattachedThread(self):
+        # Any thread can run the garbage collector of Python
+        import gc
+
+        def drop(objects):
+            for obj in objects:
+                cycle = [obj]
+                cycle.append(cycle)
+            del obj, cycle
+            objects.clear()
+            gc.collect()
+
+        # The thread may be attached now: after a collection JPype can ask
+        # Java for one too.
+        refs, attached = self.dropOnThread(100, drop)
+        self.assertCollected(refs)
+
+    def testReleaseOnDetachedThread(self):
+        from java.lang import Object, Thread
+        from java.lang.ref import WeakReference
+        obj = Object()
+        ref = WeakReference(obj)
+        Thread.detach()
+        try:
+            del obj
+            self.assertFalse(Thread.isAttached())
+        finally:
+            Thread.attachAsDaemon()
+        self.assertCollected([ref])
+
+    @common.skipOnAndroid("relies on the collections of a desktop JVM")
+    def testReleaseWithoutJavaCalls(self):
+        # The collections of Java alone free the objects, while Python makes
+        # no call to Java.
+        import time
+        from java.lang import Runnable, System
+        from java.lang.invoke import MethodHandles, MethodHandleProxies, MethodType
+        from java.util.concurrent import Executors, TimeUnit
+        handle = MethodHandles.publicLookup().findStatic(
+            System, "gc", MethodType.methodType(jpype.JClass("java.lang.Void").TYPE))
+        collect = MethodHandleProxies.asInterfaceInstance(Runnable, handle)
+        executor = Executors.newSingleThreadScheduledExecutor()
+        try:
+            executor.scheduleWithFixedDelay(collect, 0, 20, TimeUnit.MILLISECONDS)
+            refs, attached = self.dropOnThread(100, lambda objects: objects.clear())
+            time.sleep(2)
+            # This call would release them, but only for the next collection.
+            self.assertIsNone(refs[0].get())
+        finally:
+            executor.shutdownNow()
+
     @pytest.mark.filterwarnings("ignore::jpype.JPypeDeprecationWarning")
     def testAttachTwiceRegistersAutoDetachOnce(self):
         # Attaching an already-attached thread a second time without an
