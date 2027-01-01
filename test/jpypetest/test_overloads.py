@@ -847,8 +847,8 @@ class DeclaringTypeTestCase(common.JPypeTestCase):
         # The choice for an int depends on its size, so it is not remembered.
         for _ in range(2):
             self.assertEqual(obj.boxed(1), "Value.boxed(Integer)")
-            with self.assertRaises(TypeError):
-                obj.boxed(2**40)
+            # No Integer holds this one.
+            self.assertEqual(obj.boxed(2**40), "ValueObject.boxed(Object)")
             with self.assertRaises(TypeError):
                 obj.whole(1)
             # Java has no type for this one, nor for a list.
@@ -866,9 +866,10 @@ class DeclaringTypeTestCase(common.JPypeTestCase):
                           obj.boxed(np.int32(1))], list(self.DT.javaValue())[:4])
         for call in (lambda: obj.flag(np.bool_(True)), lambda: obj.single(np.float64(1.5)),
                      lambda: obj.whole(np.int32(1)), lambda: obj.boxed(np.int64(1)),
-                     lambda: obj.boxed(np.int64(2**40)), lambda: obj.boxed(np.array([1]))):
+                     lambda: obj.boxed(np.array([1]))):
             with self.assertRaisesRegex(TypeError, "Ambiguous"):
                 call()
+        self.assertEqual(obj.boxed(np.int64(2**40)), "ValueObject.boxed(Object)")
 
     def testGeneralMethod(self):
         # Java runs general(Number).  If JPype can not tell it from
@@ -994,6 +995,57 @@ class StaticTypeTestCase(common.JPypeTestCase):
         obj = self.ST.Circle()
         self.assertEqual(obj.order(self.string), "Circle.order(String)")
         self.assertEqual(obj.order(self.string, None), "CircleBase.order(Object,CircleBase...)")
+
+
+class IntegerRangeTestCase(common.JPypeTestCase):
+    """An int does not go to a boxed type that can not hold it."""
+
+    def setUp(self):
+        common.JPypeTestCase.setUp(self)
+        self.cls = JClass('jpype.overloads.IntegerRange')
+
+    def testRange(self):
+        # Twice, as the choice for one int is not right for another.
+        for _ in range(2):
+            values = [self.cls.packed(v) for v in (2, 2**31 - 1, 2**31, -2**31 - 1, 2**40)]
+            self.assertEqual(values + [self.cls.object(2**40)], list(self.cls.java()))
+
+    @common.requireNumpy
+    def testNumpyRange(self):
+        import numpy as np
+        for value in (np.int64(2**40), np.uint64(2**40), np.array(2**40)):
+            with self.subTest(type=type(value)):
+                self.assertEqual(self.cls.packed(value), "long... %d" % 2**40)
+
+    def testOther(self):
+        # Without Integer or Byte, Double, Boolean or Character must not be next.
+        self.assertEqual(self.cls.whole(2**53 + 1), "Number %d" % (2**53 + 1))
+        self.assertEqual(self.cls.other(2**40), "Object %d" % 2**40)
+        self.assertEqual(self.cls.small(300), "Object 300")
+
+    def testAfterSmall(self):
+        for value, name in ((1, "Integer"), (2**40, "Object"), (1, "Integer")):
+            self.assertEqual(self.cls.object(value), "%s %d" % (name, value))
+
+    def testAmbiguous(self):
+        # No other method takes the int as it is, so the error names them all.
+        for method, value in ((self.cls.rounded, 2**53 + 1), (self.cls.truth, 2**40), (self.cls.letter, 300)):
+            with self.subTest(value=value), self.assertRaisesRegex(TypeError, "Ambiguous"):
+                method(value)
+
+    def testNotKept(self):
+        # An error is better than another value.
+        for method, value in ((self.cls.rounded, 2**53 + 1), (self.cls.rounded, 2**64 + 1),
+                              (self.cls.truth, 2**40), (self.cls.narrow, 2**40), (self.cls.packed, 2**70)):
+            with self.subTest(value=value), self.assertRaises((TypeError, OverflowError)):
+                method(value)
+        with self.assertRaises(OverflowError):
+            self.cls.alone(2**40)
+
+    def testTypeVariable(self):
+        # Java calls compareTo(Short) only, and the bridge beside it takes any object.
+        with self.assertRaises(OverflowError):
+            java.lang.Short(1).compareTo(2**40)
 
 
 class PhaseTypeTestCase(common.JPypeTestCase):

@@ -96,6 +96,10 @@ public:
 
 	/** Check if a match turns an int from Python into a boolean. */
 	bool isIntToBoolean(JPMethodMatch& match);
+
+	/** Check if a match rounds an int from Python, or makes a boolean or a
+	 * character of it. */
+	bool isChangingInt(JPMethodMatch& match);
 	JPPyObject invoke(JPJavaFrame &frame, JPMethodMatch& match, JPPyObjectVector& arg, bool instance);
 	JPPyObject invokeCallerSensitive(JPMethodMatch& match, JPPyObjectVector& arg, bool instance);
 	jobject getReceiver(JPJavaFrame& frame, JPMethodMatch& match);
@@ -186,6 +190,11 @@ private:
 	void packArgs(JPJavaFrame &frame, JPMethodMatch &match, vector<jvalue> &v, JPPyObjectVector &arg);
 	void ensureTypeCache();
 
+	/** Get the type that an argument of a match converts to. */
+	JPClass* getArgumentType(const JPMethodMatch& match, size_t i) const;
+
+	bool isIntTo(JPMethodMatch& match, JPClass* type);
+
 	JPMethod(const JPMethod& o);
 
 private:
@@ -193,6 +202,13 @@ private:
 	string                   m_Name;
 	JPObjectRef              m_Method;
 	jmethodID                m_MethodID{};
+	/** Check if an int from Python is out of the range of the type that it
+	 * converts to.
+	 *
+	 * @param boxed is true to look at boxed types only.
+	 */
+	bool isOutOfRange(JPMethodMatch& match, bool boxed);
+
 	/** Get the type that an argument of a match converts to, or the primitive
 	 * type if that is a boxed one. */
 	JPClass* getUnboxedType(JPMethodMatch& match, size_t i) const;

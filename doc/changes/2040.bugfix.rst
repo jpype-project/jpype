@@ -1,0 +1,6 @@
+Fixed calls with an ``int`` that is too large for an overload with a boxed type.
+With ``f(Integer)`` and ``f(long...)``, ``f(2**40)`` was ambiguous, and with
+``f(Object)`` in place of ``f(long...)`` it raised ``OverflowError``. An overload
+with a boxed type that can not hold the value is now left out if another one
+takes the value without changing it. If there is no other, the call still raises
+``OverflowError``.

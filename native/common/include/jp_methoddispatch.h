@@ -93,8 +93,11 @@ private:
 	 *
 	 * @param searchInstance is true if the first argument is to be skipped
 	 * when matching with a non-static.
+	 * @param inRange is true to leave out the overloads that isRangeAvoidable
+	 * finds.
 	 */
-	bool findOverload(JPJavaFrame& frame, JPMethodMatch &bestMatch, JPPyObjectVector& vargs, bool searchInstance, bool raise);
+	bool findOverload(JPJavaFrame& frame, JPMethodMatch &bestMatch, JPPyObjectVector& vargs, bool searchInstance, bool raise,
+			bool inRange = false);
 
 	/** Check if this belongs to an interface that overloads a method of
 	 * Object. */
@@ -121,6 +124,10 @@ private:
 	 */
 	bool findFixedArity(JPJavaFrame& frame, JPMethodMatch& bestMatch, JPMethodMatch& match,
 			JPPyObjectVector& arg, bool callInstance);
+
+	/** Check if a match needs a boxed type that can not hold an int, and another
+	 * overload takes that int as it is. */
+	bool isRangeAvoidable(JPJavaFrame& frame, JPMethodMatch& match, JPPyObjectVector& arg, bool callInstance);
 
 	JPClass*      m_Class;
 	string        m_Name;

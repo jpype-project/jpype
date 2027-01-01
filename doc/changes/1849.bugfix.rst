@@ -12,8 +12,7 @@ such as ``True`` for ``equals(Number)`` or a ``numpy.int16`` for
 ``equals(Integer)``, can now run that method where it ran
 ``Object.equals(Object)``. So can a Java primitive that Java boxes to another
 type, such as ``JByte(1)`` for ``equals(Integer)``. Such a conversion can lose
-the value or fail: ``equals(2)`` with ``equals(Boolean)`` passes ``true``, and
-``equals(2**31)`` with ``equals(Integer)`` raises ``OverflowError``. An ``int``
+the value: ``equals(2)`` with ``equals(Boolean)`` passes ``true``. An ``int``
 or numpy integer that ``equals(Double)`` would round is ambiguous instead. A
 Java ``Boolean`` or ``Character`` no longer matches a parameter of type
 ``Number``, which always ended in a ``TypeError``. A method such as

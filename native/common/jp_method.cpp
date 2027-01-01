@@ -432,23 +432,86 @@ bool JPMethod::isInfinite(JPMethodMatch& match)
 
 bool JPMethod::isIntToBoolean(JPMethodMatch& match)
 {
+	return isIntTo(match, JPContext_global->_boolean);
+}
+
+bool JPMethod::isChangingInt(JPMethodMatch& match)
+{
+	return isRounding(match, match) || isIntToBoolean(match) || isIntTo(match, JPContext_global->_char);
+}
+
+bool JPMethod::isIntTo(JPMethodMatch& match, JPClass* type)
+{
 	for (size_t i = match.m_Skip; i < match.m_Arguments.size(); i++)
 	{
 		JPMatch& arg = match.m_Arguments[i];
 		if (arg.getJPClass() == nullptr && PyIndex_Check(arg.object) && !PyBool_Check(arg.object)
-				&& getUnboxedType(match, i) == JPContext_global->_boolean)
+				&& getUnboxedType(match, i) == type)
 			return true;
 	}
 	return false;
 }
 
-JPClass* JPMethod::getUnboxedType(JPMethodMatch& match, size_t i) const
+bool JPMethod::isOutOfRange(JPMethodMatch& match, bool boxed)
+{
+	JPContext* context = JPContext_global;
+	for (size_t i = match.m_Skip; i < match.m_Arguments.size(); i++)
+	{
+		JPMatch& arg = match.m_Arguments[i];
+		if (arg.getJPClass() != nullptr || !PyIndex_Check(arg.object))
+			continue;
+		JPClass* type = getUnboxedType(match, i);
+		if (boxed && type == getArgumentType(match, i))
+			continue;
+		long long low;
+		long long high;
+		if (type == context->_byte)
+		{
+			low = INT8_MIN;
+			high = INT8_MAX;
+		} else if (type == context->_char)
+		{
+			low = 0;
+			high = UINT16_MAX;
+		} else if (type == context->_short)
+		{
+			low = INT16_MIN;
+			high = INT16_MAX;
+		} else if (type == context->_int)
+		{
+			low = INT32_MIN;
+			high = INT32_MAX;
+		} else if (type == context->_float || type == context->_double || type == context->_boolean)
+		{
+			continue;
+		} else
+		{
+			// An object is made of a long.
+			low = INT64_MIN;
+			high = INT64_MAX;
+		}
+		arg.contentDependent = true;
+		if (getIndex(arg).isNull())
+			continue;
+		long long value;
+		if (!getLong(arg, value) || value < low || value > high)
+			return true;
+	}
+	return false;
+}
+
+JPClass* JPMethod::getArgumentType(const JPMethodMatch& match, size_t i) const
 {
 	size_t last = m_ParameterTypes.size() - 1;
 	size_t j = i - match.m_Offset;
-	JPClass *type = m_ParameterTypes[std::min(j, last)];
 	if (match.m_IsVarIndirect && j >= last)
-		type = dynamic_cast<JPArrayClass*>( type)->getComponentType();
+		return dynamic_cast<JPArrayClass*>( m_ParameterTypes[last])->getComponentType();
+	return m_ParameterTypes[j];
+}
+
+JPClass* JPMethod::getUnboxedType(JPMethodMatch& match, size_t i) const
+{
+	JPClass* type = getArgumentType(match, i);
 	auto* boxed = dynamic_cast<JPBoxedType*>( type);
 	return boxed != nullptr ? boxed->getPrimitive() : type;
 }
