@@ -420,9 +420,22 @@ bool JPMethod::isInfinite(JPMethodMatch& match)
 				|| getUnboxedType(match, i) != JPContext_global->_float)
 			continue;
 		arg.contentDependent = true;
-		double value = PyFloat_AsDouble(arg.object);
+		// Neither of these runs user code.  An int may be too large.
+		double value = PyFloat_Check(arg.object) ? PyFloat_AS_DOUBLE(arg.object) : PyLong_AsDouble(arg.object);
 		PyErr_Clear();
 		if (std::isfinite(value) && std::isinf((float) value))
+			return true;
+	}
+	return false;
+}
+
+bool JPMethod::isIntToBoolean(JPMethodMatch& match)
+{
+	for (size_t i = match.m_Skip; i < match.m_Arguments.size(); i++)
+	{
+		JPMatch& arg = match.m_Arguments[i];
+		if (arg.getJPClass() == nullptr && PyIndex_Check(arg.object) && !PyBool_Check(arg.object)
+				&& getUnboxedType(match, i) == JPContext_global->_boolean)
 			return true;
 	}
 	return false;

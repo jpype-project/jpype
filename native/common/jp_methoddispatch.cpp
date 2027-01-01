@@ -299,8 +299,12 @@ bool JPMethodDispatch::isInfinityAvoidable(JPJavaFrame& frame, JPMethodMatch& ma
 	bool finite = false;
 	for (auto & current : m_Overloads)
 	{
-		if (current->matches(frame, match, callInstance, arg) >= JPMatch::_implicit)
-			(current->isInfinite(match) ? infinite : finite) = true;
+		if (current->matches(frame, match, callInstance, arg) < JPMatch::_implicit)
+			continue;
+		if (current->isInfinite(match))
+			infinite = true;
+		else if (!current->isIntToBoolean(match))
+			finite = true;
 	}
 	return infinite && finite;
 }

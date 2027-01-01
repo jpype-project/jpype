@@ -244,6 +244,88 @@ public class ObjectOverloads
     };
   }
 
+  public interface FloatOrBoolean
+  {
+    default String toString(float a)
+    {
+      return "float " + a;
+    }
+
+    default String toString(boolean a)
+    {
+      return "boolean " + a;
+    }
+  }
+
+  public interface FloatOrBoxed
+  {
+    default String toString(float a)
+    {
+      return "float " + a;
+    }
+
+    default String toString(Boolean a)
+    {
+      return "Boolean " + a;
+    }
+  }
+
+  public interface FloatOrBooleans
+  {
+    default String toString(float a)
+    {
+      return "float " + a;
+    }
+
+    default String toString(boolean... a)
+    {
+      return "boolean... " + a[0];
+    }
+  }
+
+  public interface FloatOrDoubleBoolean
+  {
+    default String toString(float a, long b)
+    {
+      return "float, long";
+    }
+
+    default String toString(Double a, boolean b)
+    {
+      return "Double, boolean " + b;
+    }
+  }
+
+  public static Object[] floats()
+  {
+    return new Object[]
+    {
+      new FloatOrBoolean() {}, new FloatOrBoxed() {}, new FloatOrBooleans() {}
+    };
+  }
+
+  public static Object floatOrDoubleBoolean()
+  {
+    return new FloatOrDoubleBoolean() {};
+  }
+
+  public interface OfIntegers
+  {
+    default String equals(Integer... a)
+    {
+      return "OfIntegers.equals(Integer...) " + a.length;
+    }
+  }
+
+  public static class OfIntegersImpl implements OfIntegers
+  {
+  }
+
+  public static Object javaIntegers()
+  {
+    return ((OfIntegers) new OfIntegersImpl()).equals(new Integer[]{1, 2});
+  }
+
   public static class OfNumberImpl implements OfNumber
   {
   }

@@ -89,7 +89,7 @@ private:
 			bool callInstance);
 
 	/** Check if one overload would make Infinity of a number that another one
-	 * takes as it is.
+	 * takes as it is.  One that makes a boolean of an int does not.
 	 *
 	 * @param match is a working copy.
 	 */
