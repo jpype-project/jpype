@@ -64,14 +64,30 @@ public class FixedFirstGeneric<T>
     {
       return "long";
     }
+
+    public String wide(Object a)
+    {
+      return "Object";
+    }
   }
 
-  // The compiler adds a bridge method for visible(long).
+  // The compiler adds bridge methods for visible(long) and wide(Object). The
+  // second one does not call wide(Integer).
   public static class Visible extends NotPublic
   {
     public String visible(int... a)
     {
       return "int...";
+    }
+
+    public String wide(Integer a)
+    {
+      return "Integer";
+    }
+
+    public String wide(String... a)
+    {
+      return "String...";
     }
   }
 
@@ -177,7 +193,7 @@ public class FixedFirstGeneric<T>
       o.plain("a"), o.plain(1), o.replaced("a"), o.replaced((String) null), o.replaced(1),
       new OfNumber().narrow(1), o.array(new String[0]), o.array(new Integer[0]), o.ofMethod("a"),
       new BoundedInteger().bounded("a"), new BoundedInteger().bounded(1),
-      new Visible().visible(1),
+      new Visible().visible(1), new Visible().wide("a"), new Visible().wide(1),
       new VisibleOfLong().hidden('a'), new VisibleOfLong().hidden(1L)
     };
   }
