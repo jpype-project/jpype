@@ -15,6 +15,7 @@
 #   See NOTICE file for details.
 #
 # *****************************************************************************
+import math
 import sys
 import jpype
 import common
@@ -598,3 +599,45 @@ class BoxedIdentityTestCase(common.JPypeTestCase):
         self.assertEqual(result.size(), 1)
         s = self.identitySet(java.lang.Boolean.TRUE)
         self.assertTrue(s.containsAll(result))
+
+
+class HashErrorTestCase(common.JPypeTestCase):
+
+    def testHashError(self):
+        # hash() of an object whose hashCode() throws raises the Java
+        # exception.
+        bad = JClass("jpype.common.BadHash")()
+        with self.assertRaises(JClass("java.lang.IllegalStateException")):
+            hash(bad)
+        d = {}
+        with self.assertRaises(JClass("java.lang.IllegalStateException")):
+            d[bad] = 1
+
+    def testNullBoxedHash(self):
+        for cls in ("java.lang.Integer", "java.lang.Double", "java.lang.Boolean"):
+            self.assertEqual(hash(JObject(None, JClass(cls))), hash(None))
+
+    def testNullBoxedReadsAsDocumented(self):
+        # The user guide documents what a null boxed number does in Python.
+        i = JObject(None, JClass("java.lang.Integer"))
+        d = JObject(None, JClass("java.lang.Double"))
+        c = JObject(None, JClass("java.lang.Character"))
+        # Reads as zero.
+        self.assertEqual(i + 1, 1)
+        self.assertEqual(d + 1, 1.0)
+        self.assertFalse(i)
+        self.assertFalse(d)
+        self.assertEqual([10, 20][i], 10)
+        self.assertEqual("%d" % i, "0")
+        # Does not read as zero.
+        for box in (i, d):
+            with self.assertRaises(TypeError):
+                float(box)
+            with self.assertRaises(TypeError):
+                int(box)
+            with self.assertRaises(TypeError):
+                box < 1
+        with self.assertRaises(TypeError):
+            math.sqrt(i)
+        with self.assertRaises(TypeError):
+            c + 1
