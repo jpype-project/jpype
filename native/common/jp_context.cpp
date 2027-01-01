@@ -291,6 +291,8 @@ void JPContext::startJVM(const string& vmPath, const StringVector& args,
 		JP_RAISE(PyExc_RuntimeError, "Unable to start JVM");
 	}
 
+	JPJavaFrame::setStarter(env);
+
 	// Mark running for assert
 	m_Running = true;
 
@@ -520,6 +522,14 @@ void JPContext::shutdownJVM(bool destroyJVM, bool freeJVM)
 	// destroy it twice.
 	if (m_Destroyed)
 		return;
+	// This thread would go on with a JVM that is gone.  If it is inside Java,
+	// DestroyJavaVM also fails (JDK 21 and later) or frees the Java thread that
+	// is still in use.
+	JNIEnv* env = nullptr;
+	m_JavaVM->functions->GetEnv(m_JavaVM, (void**) &env, USE_JNI_VERSION);
+	if ((destroyJVM || freeJVM) && JPJavaFrame::isOpen(env))
+		JP_RAISE(PyExc_RuntimeError, "Shutdown must not be called during a call to Java, "
+				"such as from a proxy method or a conversion");
 	//	if (m_Embedded)
 	//		JP_RAISE(PyExc_RuntimeError, "Cannot shutdown from embedded Python");
 

@@ -3082,7 +3082,9 @@ How to Shut Down the JVM
 
 If you must shut down the JVM manually, you can use the `jpype.shutdownJVM()`
 function. This should only be called from the main Python thread. Calling it
-from any other thread will raise an exception.
+from any other thread will raise an exception.  So will calling it during a call
+to Java, for example from a method of a proxy or from a conversion, as Java can
+not stop while it waits for Python.  Return from the call first, then shut down.
 
 .. code-block:: python
 

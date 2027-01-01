@@ -1,0 +1,1 @@
+Calling :obj:`jpype.shutdownJVM` during a call to Java, for example from a proxy method or from ``__index__`` of an argument, now raises ``RuntimeError``.  It ended the process or made it hang.

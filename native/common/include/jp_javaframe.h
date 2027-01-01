@@ -48,6 +48,8 @@ class JPJavaFrame
 	JNIEnv* m_Env;
 	bool m_Popped;
 	bool m_Outer;
+	// The count of open frames of this thread
+	int* m_Open;
 
 private:
 	JPJavaFrame(JNIEnv* env, int size, bool outer);
@@ -108,6 +110,18 @@ public:
 	 * by the keep method will be kept alive.
 	 */
 	~JPJavaFrame();
+
+	/** Does this thread have a frame open?
+	 *
+	 * If so it is inside a JPype call or a Java call, and the JVM can not be
+	 * destroyed under it.
+	 *
+	 * @param env is that of this thread, or null if it is not attached.
+	 */
+	static bool isOpen(JNIEnv* env);
+
+	/** Tell which JNIEnv the thread that started the JVM has. */
+	static void setStarter(JNIEnv* env);
 
 	JPContext* getContext();
 

@@ -258,6 +258,148 @@ class ShutdownParkedDaemonProxyTest(unittest.TestCase):
                   self._SPAWN_PYTHON_THREAD)
 
 
+class ShutdownInsideCallTest(unittest.TestCase):
+    """Python code that runs during a call to Java can't shut the JVM down:
+    the call goes on to use Java (#2060), or Java itself waits for the code to
+    return (#2061).  This crashed or hung, so each test has its own process.
+    """
+
+    _SETUP = (
+        "import ctypes, sys\n"
+        "if sys.platform == 'linux':\n"
+        "    ctypes.CDLL(None).prctl(4, 0, 0, 0, 0)\n"
+        "import jpype\n"
+        "from jpype import JArray, JClass, JImplementationFor, JInt\n"
+        "refused = []\n"
+        "def shutdown():\n"
+        "    try:\n"
+        "        jpype.shutdownJVM()\n"
+        "    except RuntimeError as ex:\n"
+        "        assert 'during a call to Java' in str(ex), ex\n"
+        "        refused.append(ex)\n"
+        "    else:\n"
+        "        raise AssertionError('the JVM was shut down')\n"
+    )
+
+    # Once the calls have returned the JVM can be shut down.
+    _END = (
+        "assert JClass('java.lang.Integer').toString(5) == '5'\n"
+        "jpype.shutdownJVM()\n"
+        "assert not jpype.isJVMStarted()\n"
+        "print('DONE')\n"
+    )
+
+    def _run(self, script):
+        result = subprocess.run([sys.executable, "-c", self._SETUP + script + self._END],
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                timeout=60)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(b"DONE", result.stdout)
+
+    def testConversion(self):
+        self._run(
+            "class Index:\n"
+            "    def __index__(self):\n"
+            "        shutdown()\n"
+            "        return 1\n"
+            "class Items:\n"
+            "    def __len__(self):\n"
+            "        return 1\n"
+            "    def __getitem__(self, i):\n"
+            "        shutdown()\n"
+            "        return 7\n"
+            "jpype.startJVM(convertStrings=False)\n"
+            "assert JClass('java.lang.Integer').toString(Index()) == '1'\n"
+            "assert JClass('java.util.Arrays').toString(JArray(JInt)(Items())) == '[7]'\n"
+            "array = JArray(JInt)(3)\n"
+            "array[Index()] = Index()\n"
+            "assert list(array) == [0, 1, 0]\n"
+            "assert JInt(Index()) == 1\n"
+            "assert len(refused) == 5, refused\n")
+
+    def testCustomizer(self):
+        self._run(
+            "@JImplementationFor('java.util.zip.CRC32')\n"
+            "class _CRC32:\n"
+            "    def __jclass_init__(cls):\n"
+            "        shutdown()\n"
+            "jpype.startJVM(convertStrings=False)\n"
+            "assert JClass('java.util.zip.CRC32')().getValue() == 0\n"
+            "assert len(refused) == 1, refused\n")
+
+    def testProxy(self):
+        self._run(
+            "jpype.startJVM(convertStrings=False)\n"
+            "run = jpype.JProxy('java.lang.Runnable', dict={'run': shutdown})\n"
+            "JClass('java.lang.Thread')(run).run()\n"
+            "assert len(refused) == 1, refused\n")
+
+    def testProxyNotCaught(self):
+        # The error reaches the Python code that called Java.
+        self._run(
+            "jpype.startJVM(convertStrings=False)\n"
+            "run = jpype.JProxy('java.lang.Runnable', dict={'run': jpype.shutdownJVM})\n"
+            "try:\n"
+            "    JClass('java.lang.Thread')(run).run()\n"
+            "except RuntimeError as ex:\n"
+            "    assert 'during a call to Java' in str(ex), ex\n"
+            "else:\n"
+            "    raise AssertionError('no error')\n")
+
+    def testStartedByWorker(self):
+        # The frames of the thread that started the JVM are counted apart.
+        for alive in (True, False):
+            self._run(
+                "import threading\n"
+                "started, end = threading.Event(), threading.Event()\n"
+                "def start():\n"
+                "    jpype.startJVM(convertStrings=False)\n"
+                "    started.set()\n"
+                "    end.wait()\n"
+                "worker = threading.Thread(target=start, daemon=True)\n"
+                "worker.start()\n"
+                "assert started.wait(30)\n"
+                "if not %s:\n"
+                "    end.set()\n"
+                "    worker.join()\n"
+                "run = jpype.JProxy('java.lang.Runnable', dict={'run': shutdown})\n"
+                "JClass('java.lang.Thread')(run).run()\n"
+                "assert len(refused) == 1, refused\n" % alive)
+
+    def testNotDestroyed(self):
+        # Without destroy_jvm the JVM stays, so there is nothing to refuse.
+        self._run(
+            "import jpype.config\n"
+            "jpype.config.destroy_jvm = False\n"
+            "jpype.startJVM(convertStrings=False)\n"
+            "class Index:\n"
+            "    def __index__(self):\n"
+            "        jpype.shutdownJVM()\n"
+            "        return 1\n"
+            "def get():\n"
+            "    jpype.shutdownJVM()\n"
+            "    return Index()\n"
+            "supplier = jpype.JProxy('java.util.function.IntSupplier', dict={'getAsInt': get})\n"
+            "stream = JClass('java.util.stream.IntStream').generate(supplier)\n"
+            "assert stream.limit(3).sum() == 3\n"
+            "assert JClass('java.lang.Integer').toString(Index()) == '1'\n"
+            "assert jpype.isJVMStarted()\n"
+            "jpype.config.destroy_jvm = True\n")
+
+    def testAfterJavaException(self):
+        # A frame that an exception leaves is closed too.
+        self._run(
+            "jpype.startJVM(convertStrings=False)\n"
+            "try:\n"
+            "    JClass('java.lang.Integer').parseInt('x')\n"
+            "except JClass('java.lang.NumberFormatException'):\n"
+            "    pass\n"
+            "try:\n"
+            "    JClass('java.lang.Integer').parseInt(object())\n"
+            "except TypeError:\n"
+            "    pass\n")
+
+
 @subrun.TestCase
 class AutoDetachAfterShutdownTest(unittest.TestCase):
     """Regression test for the JVM thread-attachment-leak fix

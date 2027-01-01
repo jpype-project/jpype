@@ -647,6 +647,10 @@ def shutdownJVM():
     This method shuts down the JVM and disables access to existing
     Java objects. Due to limitations in the JPype, it is not possible to
     restart the JVM after being terminated.
+
+    Raises:
+      RuntimeError: if called from another thread than the main one, or during
+        a call to Java, such as from a proxy method or a conversion.
     """
     import jpype.config
     # Checked before the lock: a Java thread (a shutdown hook, or one that
