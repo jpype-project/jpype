@@ -127,6 +127,12 @@ bool JPMethodDispatch::findOverload(JPJavaFrame& frame, JPMethodMatch &bestMatch
 	PyJPModuleFault_throw(compile_hash("JPMethodDispatch::findOverload::resolve"));
 #endif
 
+	for (auto & a : bestMatch.m_Arguments)
+	{
+		if (PyIndex_Check(a.object) && !PyLong_Check(a.object))
+			a.index = std::make_shared<JPPyObject>();
+	}
+
 	// We need two copies of the match.  One to hold the best match we have
 	// found, and one to hold the test of the next overload.
 	JPMethodMatch match = bestMatch;
@@ -398,8 +404,12 @@ bool JPMethodDispatch::isInfinityAvoidable(JPJavaFrame& frame, JPMethodMatch& ma
 	bool finite = false;
 	for (auto & current : m_Overloads)
 	{
-		if (current->matches(frame, match, callInstance, arg) >= JPMatch::_implicit)
-			(current->isInfinite(match) ? infinite : finite) = true;
+		if (current->matches(frame, match, callInstance, arg) < JPMatch::_implicit)
+			continue;
+		if (current->isInfinite(match))
+			infinite = true;
+		else if (!current->isIntToBoolean(match))
+			finite = true;
 	}
 	return infinite && finite;
 }

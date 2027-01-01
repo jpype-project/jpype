@@ -232,10 +232,33 @@ static bool isNumber(PyObject* obj)
 	return PyIndex_Check(obj) || (number != nullptr && number->nb_float != nullptr);
 }
 
-// Get the value of an int, or return false if it does not fit in a long.
-static bool getLong(PyObject* obj, long long& value)
+// Get the int that an argument stands for.  This is null for a numpy array that
+// does not hold one int, which its type can not tell.
+static JPPyObject getIndex(JPMatch& arg)
 {
-	JPPyObject index = JPPyObject::call(PyNumber_Index(obj));
+	if (arg.index != nullptr && !arg.index->isNull())
+		return *arg.index;
+	PyObject* result = PyNumber_Index(arg.object);
+	if (result == nullptr)
+	{
+		// Only an array may fail.  Pass on an error of a user's __index__.
+		if (!PyObject_CheckBuffer(arg.object) || !PyErr_ExceptionMatches(PyExc_TypeError))
+			JP_RAISE_PYTHON();
+		PyErr_Clear();
+		return JPPyObject();
+	}
+	JPPyObject index = JPPyObject::claim(result);
+	if (arg.index != nullptr)
+		*arg.index = index;
+	return index;
+}
+
+// Get the value of an int, or return false if it does not fit in a long.
+static bool getLong(JPMatch& arg, long long& value)
+{
+	JPPyObject index = getIndex(arg);
+	if (index.isNull())
+		return false;
 	int overflow;
 	value = PyLong_AsLongLongAndOverflow(index.get(), &overflow);
 	return overflow == 0;
@@ -257,15 +280,10 @@ static bool isRounded(JPContext* context, JPMatch& arg, JPClass* to)
 	if ((to != context->_float && to != context->_double) || !PyIndex_Check(arg.object))
 		return false;
 	arg.contentDependent = true;
-	// The type of a numpy array can not tell if it holds one int.
-	JPPyObject index = JPPyObject::accept(PyNumber_Index(arg.object));
-	if (index.isNull())
-	{
-		PyErr_Clear();
+	if (getIndex(arg).isNull())
 		return false;
-	}
 	long long value;
-	return !getLong(index.get(), value) || !isWhole(value, to == context->_float ? 24 : 53);
+	return !getLong(arg, value) || !isWhole(value, to == context->_float ? 24 : 53);
 }
 
 // Get the Java type with the size of a numpy scalar, or null if there is none.
@@ -277,6 +295,9 @@ static JPClass* getScalarType(JPContext* context, JPMatch& arg)
 	Py_buffer view;
 	if (PyObject_GetBuffer(obj, &view, PyBUF_FULL_RO) == -1)
 	{
+		// Numpy raises these for a type that has no buffer.
+		if (!PyErr_ExceptionMatches(PyExc_BufferError) && !PyErr_ExceptionMatches(PyExc_ValueError))
+			JP_RAISE_PYTHON();
 		PyErr_Clear();
 		return nullptr;
 	}
@@ -299,7 +320,7 @@ static JPClass* getScalarType(JPContext* context, JPMatch& arg)
 	if (size > 8)
 	{
 		arg.contentDependent = true;
-		if (!getLong(obj, value))
+		if (!getLong(arg, value))
 			return nullptr;
 	}
 	return size == 4 ? (JPClass*) context->_int : context->_long;
@@ -341,7 +362,7 @@ static JPMethod::Invocation getArgumentInvocation(JPJavaFrame &frame, JPMatch& a
 		// One that does not fit in an int is a long, or nothing that Java has.
 		arg.contentDependent = true;
 		long long value;
-		if (!getLong(arg.object, value))
+		if (!getLong(arg, value))
 			return JPMethod::_variable;
 		from = value < INT32_MIN || value > INT32_MAX ? (JPClass*) context->_long : context->_int;
 	} else if (from == nullptr && isNumber(arg.object))
@@ -400,9 +421,22 @@ bool JPMethod::isInfinite(JPMethodMatch& match)
 				|| getUnboxedType(match, i) != JPContext_global->_float)
 			continue;
 		arg.contentDependent = true;
-		double value = PyFloat_AsDouble(arg.object);
+		// Neither of these runs user code.  An int may be too large.
+		double value = PyFloat_Check(arg.object) ? PyFloat_AS_DOUBLE(arg.object) : PyLong_AsDouble(arg.object);
 		PyErr_Clear();
 		if (std::isfinite(value) && std::isinf((float) value))
+			return true;
+	}
+	return false;
+}
+
+bool JPMethod::isIntToBoolean(JPMethodMatch& match)
+{
+	for (size_t i = match.m_Skip; i < match.m_Arguments.size(); i++)
+	{
+		JPMatch& arg = match.m_Arguments[i];
+		if (arg.getJPClass() == nullptr && PyIndex_Check(arg.object) && !PyBool_Check(arg.object)
+				&& getUnboxedType(match, i) == JPContext_global->_boolean)
 			return true;
 	}
 	return false;

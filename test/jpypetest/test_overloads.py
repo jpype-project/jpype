@@ -653,6 +653,46 @@ class ObjectOverloadsTestCase(common.JPypeTestCase):
             self.assertEqual([obj.hashCode(1e300) for obj in hashes], list(self.cls.javaHashes()))
             self.assertEqual(hashes[0].hashCode(1.5), "Hashes.hashCode(float) 1.5")
 
+    def testNoInfinityBoolean(self):
+        """A boolean does not keep a large int."""
+        for obj in self.cls.floats():
+            for value in (2**200, 10**39):
+                with self.subTest(cls=type(obj), value=value):
+                    with self.assertRaisesRegex(TypeError, "Ambiguous"):
+                        obj.toString(value)
+        with self.assertRaisesRegex(TypeError, "Ambiguous"):
+            self.cls.floatOrDoubleBoolean().toString(1e300, 5)
+
+    def testIndexError(self):
+        """An error of __index__ is raised, whenever it happens."""
+        class Index:
+            def __init__(self, error=None, fail=0):
+                self.error = error
+                self.fail = fail
+                self.calls = 0
+
+            def __index__(self):
+                self.calls += 1
+                if self.calls == self.fail:
+                    raise self.error("index")
+                return 5
+        name = 'jpype.overloads.ObjectOverloads$OfDouble'
+        obj = JObject(JClass(name + 'Impl')(), JClass(name))
+        value = Index()
+        self.assertEqual(obj.equals(value), "OfDouble.equals(Double) 5")
+        self.assertEqual(value.calls, 2)
+        for error in (KeyboardInterrupt, ValueError, TypeError):
+            for fail in (1, 2):
+                with self.subTest(error=error, fail=fail), self.assertRaisesRegex(error, "index"):
+                    obj.equals(Index(error, fail))
+
+    def testBoxedArray(self):
+        """An array goes to the overload if its type is known."""
+        name = 'jpype.overloads.ObjectOverloads$OfIntegers'
+        obj = JObject(JClass(name + 'Impl')(), JClass(name))
+        array = JArray(java.lang.Integer)([1, 2])
+        self.assertEqual(obj.equals(array), self.cls.javaIntegers())
+
     def testDeclaredAgain(self):
         """An interface that overloads nothing keeps Object's methods."""
         obj = JObject(self.impl, self.Same)
