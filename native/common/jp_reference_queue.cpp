@@ -72,7 +72,14 @@ JNIEXPORT void JNICALL Java_org_jpype_ref_JPypeReferenceNative_removeHostReferen
 		if (cleanup != 0)
 		{
 			auto func = (JCleanupHook) cleanup;
-			(*func)((void*) host);
+			try
+			{
+				(*func)((void*) host);
+			}
+			// This may run a __del__, which can give up the GIL.  If the
+			// interpreter began to finalize meanwhile, nothing in this
+			// frame may be destroyed.
+			JP_PY_CATCH_THREAD_EXIT
 		}
 	} catch (...) // GCOVR_EXCL_LINE
 	{
