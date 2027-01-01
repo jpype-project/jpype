@@ -118,6 +118,22 @@ public:
 				return false;
 		return true;
 	}
+
+	/** Take over what another copy of this match found to depend on the
+	 * contents of an argument. */
+	void addContentDependent(const JPMethodMatch& other)
+	{
+		for (size_t i = 0; i < m_Arguments.size(); i++)
+			m_Arguments[i].contentDependent |= other.m_Arguments[i].contentDependent;
+	}
+
+	/** Become a copy of another match.  Both keep what either of them found to
+	 * depend on the contents of an argument. */
+	void take(JPMethodMatch& other)
+	{
+		other.addContentDependent(*this);
+		*this = other;
+	}
 } ;
 
 #endif /* JP_MATCH_H */
