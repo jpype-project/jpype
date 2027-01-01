@@ -356,6 +356,42 @@ static void PyJPArray_releaseBuffer(PyJPArray *self, Py_buffer *view)
 	JP_PY_CATCH_NONE(); // GCOVR_EXCL_LINE
 }
 
+/**
+ * Set the Python error for a view that could not be made.  Call it from a
+ * catch block.
+ *
+ * BufferError says that the request can't be met, for the reason given.  No
+ * memory for the copy is another matter.
+ */
+static void setViewError(JPJavaFrame& frame, const char* reason)
+{
+	try
+	{
+		throw;
+	} catch (std::bad_alloc&)
+	{
+		PyErr_NoMemory();
+		return;
+	} catch (JPInternalError& ex)
+	{
+		if (ex.getPyExcType() == PyExc_MemoryError)
+		{
+			PyErr_SetString(PyExc_MemoryError, ex.what());
+			return;
+		}
+	} catch (JPJavaError& ex)
+	{
+		if (frame.isOutOfMemory(ex.getThrowable()))
+		{
+			PyErr_SetString(PyExc_MemoryError, ex.what());
+			return;
+		}
+	} catch (...)
+	{
+	}
+	PyErr_SetString(PyExc_BufferError, reason);
+}
+
 int PyJPArray_getBuffer(PyJPArray *self, Py_buffer *view, int flags)
 {
 	JP_PY_TRY("PyJPArray_getBuffer");
@@ -388,8 +424,7 @@ int PyJPArray_getBuffer(PyJPArray *self, Py_buffer *view, int flags)
 		result = frame.collectRectangular(obj);
 	} catch (...)
 	{
-		// No matter what happens we are only allowed to throw BufferError
-		PyErr_SetString(PyExc_BufferError, "Problem in Java buffer extraction");
+		setViewError(frame, "Problem in Java buffer extraction");
 		return -1;
 	}
 
@@ -432,8 +467,7 @@ int PyJPArray_getBuffer(PyJPArray *self, Py_buffer *view, int flags)
 		// Release the partial buffer so we don't leak
 		PyJPArray_releaseBuffer(self, view);
 
-		// We are only allowed to raise BufferError
-		PyErr_SetString(PyExc_BufferError, "Java array view failed");
+		setViewError(frame, "Java array view failed");
 		return -1;
 		// GCOVR_EXCL_STOP
 	}
@@ -491,8 +525,7 @@ int PyJPArrayPrimitive_getBuffer(PyJPArray *self, Py_buffer *view, int flags)
 	{
 		PyJPArray_releaseBuffer(self, view);
 
-		// We are only allowed to raise BufferError
-		PyErr_SetString(PyExc_BufferError, "Java array view failed");
+		setViewError(frame, "Java array view failed");
 		return -1;
 	}
 	JP_PY_CATCH(-1);

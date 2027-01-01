@@ -113,6 +113,25 @@ public:
 
 	void check();
 
+	/** Check the result of a JNI function that may have to copy.
+	 *
+	 * These return null if there is no memory for the copy.  Some JVMs leave
+	 * an OutOfMemoryError behind, others nothing.
+	 *
+	 * @throws MemoryError if the pointer is null, or the Java exception if it
+	 * is not an OutOfMemoryError.
+	 */
+	template <typename T> T* checkMemory(T* ptr)
+	{
+		if (ptr == nullptr)
+			raiseNoMemory();
+		return ptr;
+	}
+
+	void raiseNoMemory();
+
+	bool isOutOfMemory(jthrowable th);
+
 	/** Exit the local frame and keep a local reference to an object
 	 *
 	 * This must be called only once when the frame is about to leave
