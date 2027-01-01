@@ -249,6 +249,23 @@ static bool isWhole(long long value, int precision)
 	return (digits >> precision) == 0;
 }
 
+// Check if an argument is an int that a float or double would round.
+static bool isRounded(JPContext* context, JPMatch& arg, JPClass* to)
+{
+	if ((to != context->_float && to != context->_double) || !PyIndex_Check(arg.object))
+		return false;
+	arg.contentDependent = true;
+	// The type of a numpy array can not tell if it holds one int.
+	JPPyObject index = JPPyObject::accept(PyNumber_Index(arg.object));
+	if (index.isNull())
+	{
+		PyErr_Clear();
+		return false;
+	}
+	long long value;
+	return !getLong(index.get(), value) || !isWhole(value, to == context->_float ? 24 : 53);
+}
+
 // Get the Java type with the size of a numpy scalar, or null if there is none.
 // An unsigned one needs the next larger type.  One of 64 bits is a long if the
 // value fits.
@@ -313,6 +330,10 @@ static JPMethod::Invocation getArgumentInvocation(JPJavaFrame &frame, JPMatch& a
 		from = getScalarType(context, arg);
 		if (from == nullptr)
 			return JPMethod::_variable;
+		// Any array claims to be an int, so JPype can not box one of a float.
+		if ((from == context->_float || from == context->_double) && PyIndex_Check(arg.object)
+				&& dynamic_cast<JPPrimitiveType*>( to) == nullptr && dynamic_cast<JPBoxedType*>( to) == nullptr)
+			return JPMethod::_variable;
 	} else if (from == nullptr && PyIndex_Check(arg.object))
 	{
 		// One that does not fit in an int is a long, or nothing that Java has.
@@ -320,16 +341,18 @@ static JPMethod::Invocation getArgumentInvocation(JPJavaFrame &frame, JPMatch& a
 		long long value;
 		if (!getLong(arg.object, value))
 			return JPMethod::_variable;
-		// Java rounds a literal, but a Python int must not change silently.
-		if ((to == context->_float && !isWhole(value, 24))
-				|| (to == context->_double && !isWhole(value, 53)))
-			return JPMethod::_variable;
 		from = value < INT32_MIN || value > INT32_MAX ? (JPClass*) context->_long : context->_int;
 	} else if (from == nullptr && isNumber(arg.object))
 		from = context->_double;
 
 	if (from != nullptr)
-		return getConversion(frame, from, to);
+	{
+		JPMethod::Invocation phase = getConversion(frame, from, to);
+		// Java rounds its own values, but one from Python must not change silently.
+		if (phase != JPMethod::_variable && arg.getJPClass() == nullptr && isRounded(context, arg, to))
+			return JPMethod::_variable;
+		return phase;
+	}
 	// Other Python objects have no Java type, and a sequence may be meant for
 	// the variable arity array.
 	return to->isArray() ? JPMethod::_variable : JPMethod::_strict;
