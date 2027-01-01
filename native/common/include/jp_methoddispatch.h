@@ -17,6 +17,7 @@
 #define _JPMETHODDISPATCH_H_
 
 #include <atomic>
+#include <cstdint>
 #include <memory>
 #include "jp_class.h"
 
@@ -92,7 +93,7 @@ private:
 	// and its subclasses, which have different candidate sets.  The two
 	// are read separately, but any hash stored for an overload is a valid
 	// result for that overload, so a mixed read is still correct.
-	std::unique_ptr<std::atomic<long>[]> m_CachedHash;
+	std::unique_ptr<std::atomic<uint64_t>[]> m_CachedHash;
 	std::atomic<int> m_LastIndex{-1};
 } ;
 

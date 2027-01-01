@@ -51,6 +51,8 @@ public:
 		// Notes:
 		// - keywords vargs does not remove restriction 1
 		// - keyword only arguments are not counted.
+		// What is read of the function here is part of the key of the
+		// overload cache (addFunctionToKey in jp_classhints.cpp).
 		if (PyFunction_Check(match.object))
 		{
 			PyObject* func = match.object; 

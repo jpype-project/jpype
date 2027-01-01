@@ -15,6 +15,7 @@
  *****************************************************************************/
 #ifndef JP_MATCH_H
 #define JP_MATCH_H
+#include <cstdint>
 
 class JPConversion;
 
@@ -62,6 +63,10 @@ private:
 
 public:
 	JPMatch::Type type;
+	// Set by a conversion that looked at this object's contents (length,
+	// elements, attributes, ...) rather than only its type.  A match
+	// depending on contents must not be cached by type.
+	bool contentDependent{false};
 	JPConversion *conversion;
 	JPJavaFrame *frame;
 	PyObject *object;
@@ -94,8 +99,21 @@ public:
 	bool m_IsVarIndirect;
 	char m_Offset;
 	char m_Skip;
-	long m_Hash{-1};
+	// Key of the call in the overload cache.  NO_HASH if the result must not
+	// be cached.  It has 64 bits everywhere, where long has 32 on Windows.
+	static constexpr uint64_t NO_HASH = ~(uint64_t) 0;
+	uint64_t m_Hash{NO_HASH};
 	JPMethod* m_Overload{nullptr};
+
+	/** True if no conversion tried so far depended on an argument's
+	 * contents, so the result is decided by the argument types. */
+	bool isCacheable() const
+	{
+		for (const auto& arg : m_Arguments)
+			if (arg.contentDependent)
+				return false;
+		return true;
+	}
 } ;
 
 #endif /* JP_MATCH_H */

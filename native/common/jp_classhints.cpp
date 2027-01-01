@@ -65,40 +65,174 @@ jvalue JPMatch::convert()
 	return conversion->convert(*this);
 }
 
+// Add one word to the key of a call.  For a given key each value gives a
+// different result, and for a given value each key does, so two keys that
+// differ in one word are never equal.
+static inline uint64_t addToKey(uint64_t key, uint64_t value)
+{
+	key = (key ^ value) * 0x9E3779B97F4A7C15ULL;
+	return key ^ (key >> 32);
+}
+
+// What the functional conversion (jp_functional.cpp) reads of a function:
+// the arguments its code takes and the number of defaults.  They are added by
+// value.  The address of the function or of its code would not do, as both can
+// be freed and the address given to another one, and a function can be given
+// other code or defaults.
+static uint64_t addFunctionToKey(uint64_t key, PyObject* func)
+{
+	// A method can be bound to any callable, whose arguments are not counted.
+	if (!PyFunction_Check(func))
+		return addToKey(key, 1);
+	auto* code = (PyCodeObject*) PyFunction_GET_CODE(func);
+	PyObject* defaults = PyFunction_GET_DEFAULTS(func);
+	key = addToKey(key, ((uint64_t) code->co_argcount << 2)
+			| ((code->co_flags & CO_VARARGS) != 0 ? 2 : 0));
+	return addToKey(key, defaults == nullptr ? 0 : (uint64_t) PyTuple_GET_SIZE(defaults));
+}
+
+std::atomic<long> JPClassHints::s_Generation{0};
+
+// The type's version tag, which CPython changes whenever the type is
+// modified and does not give to another type; 0 when the type has none.
+static unsigned int typeVersionTag(PyTypeObject *type)
+{
+#if PY_VERSION_HEX >= 0x030D0000
+	// The tag is 0 when unassigned or invalidated (the valid-tag flag is no
+	// longer maintained).  Read without the type lock, which a free-threaded
+	// build takes in PyUnstable_Type_AssignVersionTag.
+	unsigned int tag = *(volatile unsigned int*) &type->tp_version_tag;
+	if (tag != 0 || !PyUnstable_Type_AssignVersionTag(type))
+		return tag;
+	return *(volatile unsigned int*) &type->tp_version_tag;
+#elif PY_VERSION_HEX >= 0x030C0000
+	if (!PyType_HasFeature(type, Py_TPFLAGS_VALID_VERSION_TAG)
+			&& !PyUnstable_Type_AssignVersionTag(type))
+		return 0;
+	return type->tp_version_tag;
+#else
+	if (!PyType_HasFeature(type, Py_TPFLAGS_VALID_VERSION_TAG))
+	{
+		// Before 3.12 a type is given a tag by a lookup through the
+		// method cache.
+		static PyObject *name = PyUnicode_InternFromString("__jpype_version_tag__");
+		if (name != nullptr)
+			_PyType_Lookup(type, name);
+		if (!PyType_HasFeature(type, Py_TPFLAGS_VALID_VERSION_TAG))
+			return 0;
+	}
+	return type->tp_version_tag;
+#endif
+}
+
+// abc.register changes what an argument is an instance of without changing
+// the argument's type, so a conversion declared for an abstract base class
+// may start to apply to a type with the same version tag.  The ABC cache
+// token changes on every register and is part of the key of any call with a
+// Python argument.
+static PyObject *abcCacheTokenFunction()
+{
+	static PyObject *func = []() -> PyObject*
+	{
+		PyObject *mod = PyImport_ImportModule("abc");
+		PyObject *f = mod == nullptr ? nullptr
+				: PyObject_GetAttrString(mod, "get_cache_token");
+		Py_XDECREF(mod);
+		if (f == nullptr)
+			PyErr_Clear();
+		return f;
+	}();
+	return func;
+}
+
+static uint64_t abcCacheToken()
+{
+	PyObject *func = abcCacheTokenFunction();
+	if (func == nullptr)
+		return 0;
+#if PY_VERSION_HEX >= 0x03090000
+	PyObject *r = PyObject_CallNoArgs(func);
+#else
+	PyObject *r = PyObject_CallObject(func, nullptr);
+#endif
+	if (r == nullptr)
+	{
+		PyErr_Clear();
+		return 0;
+	}
+	uint64_t v = PyLong_Check(r) ? PyLong_AsUnsignedLongLongMask(r) : 0;
+	Py_DECREF(r);
+	return v;
+}
+
 JPMethodMatch::JPMethodMatch(JPJavaFrame &frame, JPPyObjectVector& args, bool callInstance)
 	: m_Arguments(args.size()), m_Type(JPMatch::_none), m_IsVarIndirect(false),// m_Overload(nullptr),
 	  m_Offset(0), m_Skip(0)
 {
-	m_Hash = callInstance ? 0 : 1000;
+	// The key of the call in the overload cache.  Whatever a conversion reads
+	// to choose an overload is part of it, or marks the match as dependent on
+	// contents (see JPMatch), as an overload found by the key is used without
+	// trying the others.  Nothing is kept alive for the cache, so an address
+	// alone is enough only for an object that is never freed.
+	//
+	// A conversion added since a result was cached may choose another
+	// overload, so the key includes the conversions' generation.
+	uint64_t key = addToKey(args.size() * 2 + (callInstance ? 0 : 1),
+			(uint64_t) JPClassHints::s_Generation.load(std::memory_order_acquire));
+	bool cacheable = true;
+	bool tokenAdded = false;
 	for (size_t i = 0; i < args.size(); ++i)
 	{
 		PyObject *arg = args[i];
 		m_Arguments[i] = JPMatch(&frame, arg);
 
-		// This is an LCG used to compute a hash code for the incoming
-		// arguments using (A*X+A_i) mod2^64 where A_i is the address of each
-		// type the argument list.  The hash will be checked to avoid needing
-		// to resolve the method if the same overload is called twice. There
-		// is only a speed cost if there is a collision, so we don't need to
-		// prove this is a perfect hash function.
-		m_Hash *= 0x10523C01;
 		PyTypeObject* type = Py_TYPE(arg);
-		m_Hash += (long)type;
+		key = addToKey(key, (uintptr_t) type);
+		// The version tag changes when the type is modified (a method such
+		// as __index__ added) and differs for a later type allocated at the
+		// same address.  A type without one is not cached.  JPype's own
+		// classes have none from 3.13 (their metaclass defines mro()) and
+		// are changed by JPype itself as they are set up, so they are keyed
+		// by address alone, on every version.  An argument's Java class is
+		// kept until the JVM ends.
+		if (!PyJPClass_Check((PyObject*) type))
+		{
+			unsigned int tag = typeVersionTag(type);
+			if (tag == 0)
+				cacheable = false;
+			key = addToKey(key, tag);
 
-		// Specialized fast-check for functional types
-		if (type == &PyFunction_Type)
-		{
-			// A single pointer dereference is much faster than PyFunction_GetCode
-			// co_argcount is at a fixed offset in the code object.
-			PyObject* code = ((PyFunctionObject*)arg)->func_code;
-			m_Hash ^= (long)code; 
+			// Read once per call, for the first argument it applies to.
+			if (!tokenAdded)
+			{
+				tokenAdded = true;
+				key = addToKey(key, abcCacheToken());
+			}
 		}
+
+		if (type == &PyFunction_Type)
+			key = addFunctionToKey(key, arg);
 		else if (type == &PyMethod_Type)
+			key = addFunctionToKey(key, PyMethod_GET_FUNCTION(arg));
+		// A string or bytes of length one also converts to char.
+		else if ((PyUnicode_Check(arg) && PyUnicode_GetLength(arg) == 1)
+				|| (PyBytes_Check(arg) && PyBytes_Size(arg) == 1))
+			key = addToKey(key, 1);
+		// A proxy converts according to its interfaces.  A JProxy has its
+		// own, while a JImplements class shares them, but both are added.
+		// A JPClass is not freed while the JVM runs.
+		else if (PyObject_TypeCheck(arg, PyJPProxy_Type))
 		{
-			PyObject* func = ((PyMethodObject*)arg)->im_func;
-			m_Hash ^= (long)func;
+			JPProxy *proxy = ((PyJPProxy*) arg)->m_Proxy;
+			if (proxy != nullptr)
+			{
+				for (JPClass *itf : proxy->getInterfaces())
+					key = addToKey(key, (uintptr_t) itf);
+			}
 		}
 	}
+	if (cacheable)
+		m_Hash = key;
 }
 
 JPConversion::~JPConversion() = default;
@@ -191,6 +325,49 @@ void JPNumberConversion::getInfo(JPClass *cls, JPConversionInfo &info)
 /**
  * Conversion for all user specified conversions.
  */
+// The instance check of a plain class, an abstract base class, or a typing
+// alias such as typing.Sequence is decided by the object's type.  Another
+// __instancecheck__, such as a runtime checkable typing.Protocol's, can look
+// at the object itself.
+static PyObject *getAttr(PyObject *obj, const char *name)
+{
+	if (obj == nullptr)
+		return nullptr;
+	return PyObject_GetAttrString(obj, name);
+}
+
+// An object of a built-in type without an instance dictionary gets its
+// attributes from its type, so even an instance check that reads the object
+// gives the same answer for every object of that type.  A type that
+// overrides attribute lookup (weakref.proxy forwards it to the referent)
+// does not.
+static bool attributesFromType(PyObject *obj)
+{
+	PyTypeObject *type = Py_TYPE(obj);
+	return !(type->tp_flags & Py_TPFLAGS_HEAPTYPE) && type->tp_dictoffset == 0
+			&& type->tp_getattro == PyObject_GenericGetAttr;
+}
+
+static bool instanceCheckReadsObject(PyObject *type)
+{
+	PyObject *meta = (PyObject*) Py_TYPE(type);
+	if (meta == (PyObject*) &PyType_Type)
+		return false;
+	JPPyObject check = JPPyObject::accept(getAttr(meta, "__instancecheck__"));
+	JPPyObject plain = JPPyObject::accept(getAttr((PyObject*) &PyType_Type, "__instancecheck__"));
+	JPPyObject abc = JPPyObject::accept(PyImport_ImportModule("abc"));
+	JPPyObject abcMeta = JPPyObject::accept(getAttr(abc.get(), "ABCMeta"));
+	JPPyObject abcCheck = JPPyObject::accept(getAttr(abcMeta.get(), "__instancecheck__"));
+	JPPyObject typing = JPPyObject::accept(PyImport_ImportModule("typing"));
+	JPPyObject alias = JPPyObject::accept(getAttr(typing.get(), "_BaseGenericAlias"));
+	JPPyObject aliasCheck = JPPyObject::accept(getAttr(alias.get(), "__instancecheck__"));
+	PyErr_Clear();
+	if (check.isNull())
+		return true;
+	PyObject *c = check.get();
+	return c != plain.get() && c != abcCheck.get() && c != aliasCheck.get();
+}
+
 class JPPythonConversion : public JPConversion
 {
 public:
@@ -259,6 +436,7 @@ public:
 	JPMatch::Type matches(JPClass *cls, JPMatch &match) override
 	{
 		JP_TRACE_IN("JPAttributeConversion::matches");
+		match.contentDependent = true;
 		JPPyObject attr = JPPyObject::accept(PyObject_GetAttrString(match.object, attribute_.c_str()));
 		if (attr.isNull())
 			return JPMatch::_none;
@@ -285,6 +463,7 @@ void JPClassHints::addAttributeConversion(const string &attribute, PyObject *con
 	JP_TRACE(attribute);
 	auto *created = new JPAttributeConversion(attribute, conversion);
 	append(m_Conversions, created);
+	s_Generation++;
 	JP_TRACE_OUT;
 }
 
@@ -298,6 +477,7 @@ public:
 	explicit JPNoneConversion(PyObject *type)
 	{
 		type_ = JPPyObject::use(type);
+		readsObject_ = instanceCheckReadsObject(type);
 	}
 
 	~JPNoneConversion() override
@@ -306,6 +486,8 @@ public:
 	JPMatch::Type matches(JPClass *cls, JPMatch &match) override
 	{
 		JP_TRACE_IN("JPTypeConversion::matches");
+		if (readsObject_ && !attributesFromType(match.object))
+			match.contentDependent = true;
 		if (!PyObject_IsInstance(match.object, type_.get()))
 			return JPMatch::_none;
 		match.closure = cls;
@@ -327,6 +509,7 @@ public:
 
 private:
 	JPPyObject type_;
+	bool readsObject_;
 } ;
 
 class JPTypeConversion : public JPPythonConversion
@@ -337,6 +520,7 @@ public:
 	: JPPythonConversion(method), exact_(exact)
 	{
 		type_ = JPPyObject::use(type);
+		readsObject_ = instanceCheckReadsObject(type);
 	}
 
 	~JPTypeConversion() override
@@ -345,6 +529,8 @@ public:
 	JPMatch::Type matches(JPClass *cls, JPMatch &match) override
 	{
 		JP_TRACE_IN("JPTypeConversion::matches");
+		if (readsObject_ && !attributesFromType(match.object))
+			match.contentDependent = true;
 		if ((exact_ && ((PyObject*) Py_TYPE(match.object)) == type_.get())
 				|| PyObject_IsInstance(match.object, type_.get()))
 		{
@@ -364,6 +550,7 @@ public:
 private:
 	JPPyObject type_;
 	bool exact_;
+	bool readsObject_;
 } ;
 
 void JPClassHints::addTypeConversion(PyObject *type, PyObject *method, bool exact)
@@ -374,6 +561,7 @@ void JPClassHints::addTypeConversion(PyObject *type, PyObject *method, bool exac
 	if (PyJPClass_Check(type))
 		m_ConvertJava.store(true, std::memory_order_release);
 	append(m_Conversions, created);
+	s_Generation++;
 	JP_TRACE_OUT;
 }
 
@@ -382,6 +570,7 @@ void JPClassHints::excludeConversion(PyObject *type)
 	JP_TRACE_IN("JPClassHints::addTypeConversion", this);
 	auto *created = new JPNoneConversion(type);
 	append(m_Excludes, created);
+	s_Generation++;
 	JP_TRACE_OUT;
 }
 
@@ -564,6 +753,11 @@ public:
 		    (componentType == JPContext_global->_char || componentType == JPContext_global->_byte))
 			return match.type = JPMatch::_none;
 
+		// A sequence is matched by its first element.  Anything else,
+		// such as a numpy scalar, has no length and never matches.
+		if (PySequence_Check(match.object))
+			match.contentDependent = true;
+
 		// If is isn't a buffer we can skip
 		JPPyBuffer	buffer(match.object, PyBUF_ND | PyBUF_FORMAT);
 		if (!buffer.valid())
@@ -625,6 +819,8 @@ public:
 		JP_TRACE_IN("JPConversionSequence::matches");
 		if ( !PySequence_Check(match.object) || JPPyString::check(match.object))
 			return match.type = JPMatch::_none;
+		// Matched by its elements.
+		match.contentDependent = true;
 		auto *acls = dynamic_cast<JPArrayClass*>( cls);
 		JPClass *componentType = acls->getComponentType();
 		JPPySequence seq = JPPySequence::use(match.object);

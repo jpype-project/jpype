@@ -104,6 +104,11 @@ public:
 	void getInfo(JPClass *cls, JPConversionInfo &info);
 
 	std::atomic<bool> m_ConvertJava{false};
+
+	/** Changed whenever a conversion is added to any class, so an overload
+	 * chosen before can be chosen again. */
+	static std::atomic<long> s_Generation;
+
 private:
 	/** An append-only array of conversions that readers walk without a lock.
 	 *
