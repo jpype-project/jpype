@@ -36,6 +36,14 @@ static PyObject *PyJPObject_new(PyTypeObject *type, PyObject *pyargs, PyObject *
 		return nullptr;
 	}
 
+	// Java constructors have no keyword arguments.  As with object.__new__,
+	// leave them to an __init__ that a customizer may have added.
+	if (kwargs != nullptr && PyDict_Size(kwargs) > 0 && type->tp_init == PyBaseObject_Type.tp_init)
+	{
+		PyErr_Format(PyExc_TypeError, "%s() takes no keyword arguments", type->tp_name);
+		return nullptr;
+	}
+
 	// Create an instance (this may fail)
 	JPJavaFrame frame = JPJavaFrame::outer();
 	JPPyObjectVector args(pyargs);
@@ -327,6 +335,8 @@ static PyType_Spec objectSpec = {
 	objectSlots
 };
 
+static int PyJPException_init(PyObject *self, PyObject *pyargs, PyObject *kwargs);
+
 static PyObject *PyJPException_new(PyTypeObject *type, PyObject *pyargs, PyObject *kwargs)
 {
 	JP_PY_TRY("PyJPException_new");
@@ -343,6 +353,15 @@ static PyObject *PyJPException_new(PyTypeObject *type, PyObject *pyargs, PyObjec
 	JPPyObjectVector args(pyargs);
 	if (args.size() == 2 && args[0] == _JObjectKey)
 		return ((PyTypeObject*) PyExc_BaseException)->tp_new(type, args[1], kwargs);
+
+	// BaseException.__init__ rejects keyword arguments, but only after the
+	// Java constructor below has run.  Reject them first, unless a customizer
+	// replaced __init__ with one that takes them.
+	if (kwargs != nullptr && PyDict_Size(kwargs) > 0 && type->tp_init == PyJPException_init)
+	{
+		PyErr_Format(PyExc_TypeError, "%s() takes no keyword arguments", type->tp_name);
+		return nullptr;
+	}
 
 	// Create an instance (this may fail)
 	JPValue jv = cls->newInstance(frame, args);
