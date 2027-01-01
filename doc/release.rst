@@ -18,6 +18,14 @@ To release:
 Full process:
 (first copy the checklist to an issue)
 
+- [ ] Before starting: the downstream canary must be green on master, or
+      every regression it reports triaged (``doc/canary.md``).  Run it if the
+      last weekly run is older than the last change you are releasing:
+      ``gh workflow run canary.yml --repo jpype-project/jpype --ref master``
+      Releases originate from master only: the release branch carries the
+      version, changelog and distribution changes and nothing else.  A code
+      fix found during the release goes to master, and passes this gate again
+      before it is released.
 - [ ] Start from the release branch
       ``git checkout release``
 - [ ] Make a new branch for the release cycle
