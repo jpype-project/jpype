@@ -1,0 +1,7 @@
+Fixed ambiguous overloads between ``java.sql.Date`` and ``java.sql.Timestamp`` for
+Python ``datetime`` values. Passing a ``datetime`` to a ``java.sql.Date`` parameter
+now raises ``TypeError`` instead of silently dropping the time. Pass
+``value.date()`` to discard the time explicitly.
+In ``jpype.dbapi2``, binding a ``datetime`` to a ``DATE`` column now raises
+``InterfaceError`` with ``SETTERS_BY_META`` or a custom setter returning ``DATE``.
+The default setters are unchanged.

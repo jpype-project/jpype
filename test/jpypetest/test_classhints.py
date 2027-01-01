@@ -95,6 +95,23 @@ class ClassHintsTestCase(common.JPypeTestCase):
         dt = datetime.datetime(1969, 12, 31, 23, 59, 59, 500000)
         self.assertEqual(str(jpype.JObject(dt, Instant)), "1969-12-31T23:59:59.500Z")
 
+    def testSqlDateOverloads(self):
+        import datetime
+
+        class Day(datetime.date):
+            pass
+
+        dt = datetime.datetime(2024, 2, 29, 12, 34, 56, 123456)
+        self.assertEqual(self.ClassHintsTest.echo(dt)._py(), dt)
+        self.assertEqual(self.ClassHintsTest.echo(dt.date())._py(), dt.date())
+        self.assertEqual(self.ClassHintsTest.echo(Day(2024, 2, 29))._py(), dt.date())
+
+    def testSqlDateRejectsDatetime(self):
+        import datetime
+        Date = jpype.JClass("java.sql.Date")
+        with self.assertRaises(TypeError):
+            jpype.JObject(datetime.datetime(2024, 2, 29, 12), Date)
+
     def testPath(self):
         import pathlib
         JPath = jpype.JClass("java.nio.file.Path")

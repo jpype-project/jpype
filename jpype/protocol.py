@@ -158,7 +158,7 @@ def _toTime(jcls, x):
     return jcls(x.hour, x.minute, x.second)
 
 
-@_jcustomizer.JConversion("java.sql.Date", instanceof=datetime.date)
+@_jcustomizer.JConversion("java.sql.Date", instanceof=datetime.date, excludes=datetime.datetime)
 def _toDate(jcls, x):
     return jcls(x.year - 1900, x.month - 1, x.day)
 
