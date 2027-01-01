@@ -1,0 +1,3 @@
+Fixed the JVM ending the process with ``-Xcheck:jni`` at the first Java call
+after a Ctrl-C when JPype was started with ``interrupt=False``, the default of
+an interactive session.
