@@ -84,12 +84,14 @@ class JClassTestCase(common.JPypeTestCase):
 
     def testGetAttrStaticField_2(self):
         cls = JClass('jpype.common.Fixture')
-        cls.static_object_field = "fred"
-        self.assertEqual(cls.static_object_field, "fred")
+        with common.staticFixtureLock:
+            cls.static_object_field = "fred"
+            self.assertEqual(cls.static_object_field, "fred")
 
     def testSetAttrStaticField_3(self):
         cls = JClass('jpype.common.Fixture')
-        cls.static_object_field = "fred"
+        with common.staticFixtureLock:
+            cls.static_object_field = "fred"
 
     def testGetAttrField(self):
         cls = JClass('jpype.common.Fixture')
@@ -379,6 +381,7 @@ class JClassGenericWrapperTestCase(common.JPypeTestCase):
         self.assertIsInstance(jpype.JObject @ JString("a"), jpype.JObject)
         self.assertIsNotNone(jpype.JObject._hints)
 
+    @common.threadUnsafe  # other threads move the reference count
     def testIndexKeepsReference(self):
         # Indexing a wrapper with no Java class released the index object,
         # so repeating JArray[JInt] eventually freed JInt.

@@ -1,0 +1,9 @@
+``--enable-native-access`` can now be passed to ``startJVM()`` on any JDK.
+Code that needs native access had to set the option itself on some JDKs, but
+it can't easily tell the Java version before the JVM starts, so it couldn't
+add the option only where it applies.  JPype dropped it on every JDK before
+21, including 17 to 20, where the JVM accepts it.  Now, on a JDK not known to
+be 21 or later, JPype passes the option on and asks the JVM to ignore options
+it doesn't recognize, as if ``ignoreUnrecognized=True`` had been given: JDK 17
+to 20 apply it, and older JDKs skip it.  JPype still adds the option itself
+only on JDK 21 and later.
