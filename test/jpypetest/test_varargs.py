@@ -244,7 +244,7 @@ class VarArgsTestCase(common.JPypeTestCase):
             (o, 'replaced', null), (o, 'replaced', i), (G.OfNumber(), 'narrow', i),
             (o, 'array', self.StringA([])), (o, 'array', jpype.JArray(self.Integer)([])),
             (o, 'ofMethod', s), (bounded, 'bounded', s), (bounded, 'bounded', i),
-            (G.Visible(), 'visible', jpype.JInt(1)),
+            (G.Visible(), 'visible', jpype.JInt(1)), (G.Visible(), 'wide', s), (G.Visible(), 'wide', i),
             (G.VisibleOfLong(), 'hidden', jpype.JChar('a')), (G.VisibleOfLong(), 'hidden', jpype.JLong(1)),
         ]
         expected = [str(x) for x in G.javaChoices()]
