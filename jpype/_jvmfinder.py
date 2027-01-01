@@ -306,8 +306,11 @@ class DarwinJVMFinder(LinuxJVMFinder):
 
     def _javahome_binary(self):
         """
-        for osx > 10.5 we have the nice util /usr/libexec/java_home available. Invoke it and
-        return its output. It seems this tool has been removed in osx 10.9.
+        Retrieves the Java library path from the Java home folder reported by
+        /usr/libexec/java_home (osx > 10.5)
+
+        Returns:
+            The path to the JVM library, or None
         """
         import platform
         import subprocess
@@ -316,8 +319,11 @@ class DarwinJVMFinder(LinuxJVMFinder):
         current = Version(platform.mac_ver()[0][:4])
         # TODO: check if the java_home tool is still available and fix the version boundaries.
         if Version('10.6') <= current:  # < Version('10.9'):
-            return subprocess.check_output(
-                ['/usr/libexec/java_home']).strip()
+            try:
+                output = subprocess.check_output(['/usr/libexec/java_home'])
+            except (OSError, subprocess.CalledProcessError):
+                return None
+            return self.find_libjvm(os.fsdecode(output.strip()))
         return None
 
 

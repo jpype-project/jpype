@@ -20,13 +20,14 @@
 import os
 import pathlib
 import struct
+import subprocess
 import sys
 import tempfile
 import unittest
 from unittest import mock
 
 from jpype._jvmfinder import (_checkJVMArch, LinuxJVMFinder, JVMNotSupportedException,
-                              DarwinJVMFinder, WindowsJVMFinder)
+                              DarwinJVMFinder, WindowsJVMFinder, JVMNotFoundException)
 import common
 
 
@@ -133,20 +134,43 @@ class JVMFinderTest(unittest.TestCase):
         # this version has java_home binary
         mock_mac_ver.return_value = ('10.6.8', '', '')
 
-        expected = '/System/Library/Java/JavaVirtualMachines/1.6.0.jdk/Contents/Home\n'
-
         finder = DarwinJVMFinder()
 
-        # fake check_output
-        with mock.patch('subprocess.check_output') as mock_checkoutput:
-            mock_checkoutput.return_value = expected
-            p = finder._javahome_binary()
-            self.assertEqual(p, expected.strip())
+        with tempfile.TemporaryDirectory() as tmp:
+            java_home = os.path.join(tmp, 'Java \ud55c\uae00', 'Contents', 'Home')
+            libjli = os.path.join(java_home, 'lib', 'libjli.dylib')
+            os.makedirs(os.path.dirname(libjli))
+            open(libjli, 'w').close()
+
+            # fake check_output
+            with mock.patch('subprocess.check_output') as mock_checkoutput:
+                mock_checkoutput.return_value = os.fsencode(java_home) + b'\n'
+                self.assertEqual(finder._javahome_binary(), libjli)
 
         # this version has no java_home binary
         mock_mac_ver.return_value = ('10.5', '', '')
         p = finder._javahome_binary()
         self.assertEqual(p, None)
+
+    @common.skipOnAndroid("packaging module not bundled; tests macOS-only logic")
+    @mock.patch('platform.mac_ver')
+    def testDarwinBinaryNotFound(self, mock_mac_ver):
+        mock_mac_ver.return_value = ('11.2', '', '')
+        finder = DarwinJVMFinder()
+        finder._methods = [finder._javahome_binary]
+
+        with tempfile.TemporaryDirectory() as home_without_library:
+            cases = {
+                'command failed': {'side_effect': subprocess.CalledProcessError(1, 'java_home')},
+                'command missing': {'side_effect': FileNotFoundError()},
+                'empty output': {'return_value': b'\n'},
+                'no library': {'return_value': os.fsencode(home_without_library) + b'\n'},
+            }
+            for name, behavior in cases.items():
+                with self.subTest(name), \
+                        mock.patch('subprocess.check_output', **behavior), \
+                        self.assertRaises(JVMNotFoundException):
+                    finder.get_jvm_path()
 
     def testLinuxGetFromBin(self):
         finder = LinuxJVMFinder()
