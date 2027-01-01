@@ -1361,6 +1361,24 @@ trying to call a specific method overload.   For example, if we have a Java
 ``String`` and ``Object`` we would need to select the overload with
 ``foo(java.lang.Object@a)``.
 
+Casting a number to a primitive integral type, such as ``JInt@1e30`` or
+``JByte@300``, follows the Java cast rules (JLS 5.1.3), as if written
+``(int)1e30`` or ``(byte)300`` in Java.  An integer rolls, keeping the low
+bits that fit the target, so ``JByte@300`` is 44.  A floating point value
+saturates at the limits of the target, so ``JInt@1e30`` is
+``Integer.MAX_VALUE``, and NaN is 0.  A ``byte``, ``short`` or ``char`` target
+narrows through ``int``.
+
+This applies to the targets ``JByte``, ``JShort``, ``JChar``, ``JInt`` and
+``JLong``.  The source may be a real number, including a numpy scalar, or a
+Java primitive.  A Python ``bool`` or numpy bool is accepted as 0 or 1, as in
+the constructor.  Other numbers which are not integers, such as ``Decimal``
+and ``Fraction``, are truncated toward zero without losing precision and then
+saturate in the same way as a floating point value.  A ``JBoolean`` cannot be
+cast to these types and raises ``TypeError``.  The targets ``JBoolean``,
+``JFloat`` and ``JDouble`` and ``str`` sources are unchanged, and so is
+calling the type, as in ``JInt(v)``.
+
 .. _JObject:
 
 Casting is performed through the Python class ``JObject``.  JObject is called
