@@ -190,6 +190,16 @@ public class FixedFirst extends FixedFirstBase implements FixedFirstInterface
     return "Object... " + a[0];
   }
 
+  public static String floats(float a)
+  {
+    return "float " + a;
+  }
+
+  public static String floats(Object... a)
+  {
+    return "Object... " + a[0];
+  }
+
   public static String object(Object a)
   {
     return "Object " + a;
