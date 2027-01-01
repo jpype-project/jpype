@@ -1,0 +1,5 @@
+Fixed an object of a ``@JImplements`` class that also defines ``__index__`` or
+``__float__``. Given as a ``java.lang.Object``, for example to
+``ArrayList.add``, it arrived in Java as a ``Long`` or ``Double``. It is the
+proxy now, as it is for a class without these methods. To pass the number,
+convert the object first, for example with ``int(obj)``.
