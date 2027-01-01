@@ -75,6 +75,49 @@ public class FixedFirstGeneric<T>
     }
   }
 
+  static class NotPublicGeneric<T>
+  {
+    T kept;
+
+    public String hidden(T a)
+    {
+      kept = a;
+      return "T";
+    }
+
+    public String narrower(T a)
+    {
+      return "T";
+    }
+  }
+
+  // The bridge methods for these have no generic signature.
+  public static class VisibleOfLong extends NotPublicGeneric<Long>
+  {
+    public String hidden(char... a)
+    {
+      return "char...";
+    }
+
+    public Long get()
+    {
+      return kept;
+    }
+  }
+
+  public static class VisibleOfNumber extends NotPublicGeneric<Number>
+  {
+    public String narrower(long a)
+    {
+      return "long";
+    }
+
+    public String narrower(int... a)
+    {
+      return "int...";
+    }
+  }
+
   public static class OfInteger extends FixedFirstGeneric<Integer>
   {
     public String plain(String... a)
@@ -134,7 +177,8 @@ public class FixedFirstGeneric<T>
       o.plain("a"), o.plain(1), o.replaced("a"), o.replaced((String) null), o.replaced(1),
       new OfNumber().narrow(1), o.array(new String[0]), o.array(new Integer[0]), o.ofMethod("a"),
       new BoundedInteger().bounded("a"), new BoundedInteger().bounded(1),
-      new Visible().visible(1)
+      new Visible().visible(1),
+      new VisibleOfLong().hidden('a'), new VisibleOfLong().hidden(1L)
     };
   }
 }

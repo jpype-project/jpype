@@ -837,8 +837,12 @@ public class TypeManager
       }
       if (isCallerSensitive(target))
         modifiers |= ModifierCode.CALLER_SENSITIVE.value;
-      if (method.isBridge() ? hasBridged(method, overloads) : hasTypeVariable(method))
+      Method source = findSource(method, overloads);
+      if (isErased(source))
         modifiers |= ModifierCode.ERASED.value;
+      // Then the bridge counts like the method that it stands for.
+      if (source != method)
+        modifiers &= ~ModifierCode.BRIDGE.value;
 
       ov.ptr = typeFactory.defineMethod(context,
               desc.classPtr,
@@ -852,6 +856,45 @@ public class TypeManager
       desc.methodCounter++;
     }
     return overloadPtrs;
+  }
+
+  /**
+   * Get the method to ask for the parameters in Java. A bridge that only makes
+   * a method of a class that is not public accessible has no generic signature,
+   * so find the method of the superclass that it stands for.
+   */
+  private static Method findSource(Method method, List<MethodResolution> overloads)
+  {
+    if (!method.isBridge() || hasBridged(method, overloads))
+      return method;
+    Class<?> cls = method.getDeclaringClass().getSuperclass();
+    for (; cls != null; cls = cls.getSuperclass())
+    {
+      try
+      {
+        Method source = cls.getDeclaredMethod(method.getName(), method.getParameterTypes());
+        if (!source.isBridge())
+          return source;
+      } catch (NoSuchMethodException ex)
+      {
+        // A superclass further up has it.
+      } catch (LinkageError ex)
+      {
+        // A class that another method needs is missing.
+        break;
+      }
+    }
+    return method;
+  }
+
+  /**
+   * Check if a method may take more than it does in Java.
+   *
+   * @param source is the result of findSource.
+   */
+  private static boolean isErased(Method source)
+  {
+    return source.isBridge() || hasTypeVariable(source);
   }
 
   /**
