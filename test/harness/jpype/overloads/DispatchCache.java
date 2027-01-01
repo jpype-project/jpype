@@ -203,6 +203,38 @@ public class DispatchCache
   {
   }
 
+  /** Target of a Python conversion added after a call. */
+  public static class Tagged
+  {
+  }
+
+  public static String tag(Object o)
+  {
+    return "tag(Object)";
+  }
+
+  public static String tag(Tagged t)
+  {
+    return "tag(Tagged)";
+  }
+
+  /**
+   * An instance method and a static one that take the same Python arguments
+   * when they are called through the class.
+   */
+  public static class Mixed
+  {
+    public String s(Object o)
+    {
+      return "instance";
+    }
+
+    public static String s(Mixed m, Object o)
+    {
+      return "static";
+    }
+  }
+
   public static String take(Object o)
   {
     return "take(Object)";

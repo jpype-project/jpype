@@ -659,8 +659,26 @@ class DispatchCacheContentsTestCase(common.JPypeTestCase):
         f = self.Contents.f
         for ambiguous, other in ((lambda *a: a, lambda: 1),
                                  (lambda x=1: x, lambda x, y=1: x),
-                                 (lambda x=1: x, lambda x: x)):
+                                 (lambda x=1: x, lambda x: x),
+                                 (lambda x=1, y=1: x, lambda x, y=1: x)):
             self.checkHistory(f, ambiguous, other)
+
+    def testNumberOfDefaultsReplaced(self):
+        # One default and two are not the same, for a function and for the
+        # function of a bound method.
+        f = self.Contents.f
+
+        def g(x, y=1):
+            return x
+
+        class Holder:
+            def g(self, x, y=1):
+                return x
+        for function, arg in ((g, g), (Holder.g, Holder().g)):
+            self.assertEqual(f(arg), "f(Function)")
+            function.__defaults__ = (1, 1)
+            with self.assertRaisesRegex(TypeError, "Ambiguous"):
+                f(arg)
 
     def testBoundMethodDefaults(self):
         # The defaults of a bound method's function can change between two
@@ -973,6 +991,32 @@ class DispatchCacheStaleTestCase(common.JPypeTestCase):
         A.__index__ = lambda self: -5
         self.assertEqual(repr(Math.abs(A())), '5')
 
+    def testTypeWithoutVersionTag(self):
+        # From Python 3.13 a class whose metaclass has an mro() gets no
+        # version tag, so a change to it does not show and a call with it
+        # must not be cached.
+        Math = JClass('java.lang.Math')
+
+        class Meta(type):
+            def mro(cls):
+                return super().mro()
+
+        class A(metaclass=Meta):
+            def __float__(self):
+                return -5.0
+        self.assertEqual(repr(Math.abs(A())), '5.0')
+        A.__index__ = lambda self: -5
+        self.assertEqual(repr(Math.abs(A())), '5')
+
+    def testInstanceOrStatic(self):
+        # A call on an object and one through the class with the object as the
+        # first argument have the same arguments, but choose differently.
+        Mixed = JClass('jpype.overloads.DispatchCache$Mixed')
+        obj = Mixed()
+        for _ in range(2):
+            self.assertEqual(obj.s("a"), "instance")
+            self.assertEqual(Mixed.s(obj, "a"), "static")
+
     def atFreedAddress(self, use, first, second):
         """Pass an argument to use, free it, and return another one that has
         the address the cache could take for the first.
@@ -983,7 +1027,11 @@ class DispatchCacheStaleTestCase(common.JPypeTestCase):
         import gc
         import weakref
         for _ in range(50):
+            # Live neighbours keep the allocator from merging the freed block
+            # with a free one next to it, which would move the next object.
+            neighbours = [first() for _ in range(10)]
             part, arg = first()
+            neighbours += [first() for _ in range(10)]
             use(arg)
             address = id(part)
             ref = weakref.ref(part)
@@ -996,7 +1044,7 @@ class DispatchCacheStaleTestCase(common.JPypeTestCase):
                 if id(part) == address:
                     return arg
                 others.append((part, arg))
-            del part, arg, others
+            del part, arg, others, neighbours
         self.skipTest("no new object got the address of a freed one")
 
     def checkFreedCallable(self, first, second):
@@ -1082,7 +1130,11 @@ class DispatchCacheStaleTestCase(common.JPypeTestCase):
         self.assertEqual(DC.take(Plain()), "take(Object)")
 
     def testAttributeConversionAddedAfterUse(self):
+        # Tagged is used by this test only.  A call that tries a conversion
+        # by attribute is never cached, so one on a common class such as
+        # String would leave the other tests nothing to check.
         from jpype import JConversion
+        DC = JClass('jpype.overloads.DispatchCache')
 
         class Foo:
             tag = 1
@@ -1090,14 +1142,12 @@ class DispatchCacheStaleTestCase(common.JPypeTestCase):
         @JConversion('java.lang.Object', instanceof=Foo)
         def _o(jcls, obj):
             return JString('O')
-        sb = JClass('java.lang.StringBuilder')()
-        sb.append(Foo())
+        self.assertEqual(DC.tag(Foo()), "tag(Object)")
 
-        @JConversion('java.lang.String', attribute='tag')
-        def _s(jcls, obj):
-            return JString('S')
-        sb.append(Foo())
-        self.assertEqual(sb.toString(), 'OS')
+        @JConversion(JClass('jpype.overloads.DispatchCache$Tagged'), attribute='tag')
+        def _t(jcls, obj):
+            return jcls()
+        self.assertEqual(DC.tag(Foo()), "tag(Tagged)")
 
     def testJavaClassCustomizedCallable(self):
         # _customize of a special method drops the cached overloads as

@@ -155,9 +155,13 @@ static uint64_t abcCacheToken()
 #else
 	PyObject *r = PyObject_CallObject(func, nullptr);
 #endif
-	uint64_t v = (r != nullptr && PyLong_Check(r)) ? PyLong_AsUnsignedLongLongMask(r) : 0;
-	Py_XDECREF(r);
-	PyErr_Clear();
+	if (r == nullptr)
+	{
+		PyErr_Clear();
+		return 0;
+	}
+	uint64_t v = PyLong_Check(r) ? PyLong_AsUnsignedLongLongMask(r) : 0;
+	Py_DECREF(r);
 	return v;
 }
 
