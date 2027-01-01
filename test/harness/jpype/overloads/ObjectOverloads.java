@@ -126,6 +126,72 @@ public class ObjectOverloads
     }
   }
 
+  // In the class file the parameters are Numbers.
+  public interface Generic<T extends Number>
+  {
+    default String equals(T a)
+    {
+      return "Generic.equals(T)";
+    }
+
+    default String equals(T a, T b)
+    {
+      return "Generic.equals(T,T)";
+    }
+
+    @SuppressWarnings("unchecked")
+    default String equals(T... a)
+    {
+      return "Generic.equals(T...)";
+    }
+
+    default String hashCode(T a)
+    {
+      return "Generic.hashCode(T)";
+    }
+  }
+
+  // The compiler adds equals(Number), which casts to an Integer.
+  public interface GenericInteger extends Generic<Integer>
+  {
+    @Override
+    default String equals(Integer a)
+    {
+      return "GenericInteger.equals(Integer)";
+    }
+
+    default String equals(String a)
+    {
+      return "GenericInteger.equals(String)";
+    }
+  }
+
+  public static Generic<Integer> generic()
+  {
+    return new Generic<Integer>()
+    {
+    };
+  }
+
+  public static GenericInteger genericInteger()
+  {
+    return new GenericInteger()
+    {
+    };
+  }
+
+  public static Object[] javaGeneric()
+  {
+    Double d = 1.5;
+    return new Object[]
+    {
+      generic().equals(d), generic().equals(1, 1), generic().equals(1, 1, 1),
+      generic().hashCode(1),
+      genericInteger().equals(d), genericInteger().equals(1),
+      genericInteger().equals("a"), genericInteger().equals(1, 1)
+    };
+  }
+
   public static Base base()
   {
     return new Base()

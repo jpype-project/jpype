@@ -551,6 +551,22 @@ class ObjectOverloadsTestCase(common.JPypeTestCase):
                 self.assertEqual(obj.hashCode(1, 2), -1)
                 self.assertEqual(obj.wait("s"), "Variable.wait(String...)")
 
+    def testTypeVariable(self):
+        """A method that takes more than in Java because its type variable is
+        erased does not hide Object's."""
+        i = JClass('java.lang.Integer')(1)
+        d = JClass('java.lang.Double')(1.5)
+        s = JString("a")
+        generic, integer = self.cls.generic(), self.cls.genericInteger()
+        calls = [(generic, 'equals', d), (generic, 'equals', i, i), (generic, 'equals', i, i, i),
+                 (generic, 'hashCode', i),
+                 (integer, 'equals', d), (integer, 'equals', i), (integer, 'equals', s),
+                 (integer, 'equals', i, i)]
+        expected = list(self.cls.javaGeneric())
+        self.assertEqual([getattr(obj, name)(*args) for obj, name, *args in calls], expected)
+        self.assertEqual([getattr(type(obj), name)(obj, *args) for obj, name, *args in calls],
+                         expected)
+
     def testDeclaredAgain(self):
         """An interface that overloads nothing keeps Object's methods."""
         obj = JObject(self.impl, self.Same)

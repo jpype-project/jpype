@@ -734,6 +734,10 @@ public class TypeManager
    * are among the overloads. Both reach the same method, and Object's takes
    * any object.
    *
+   * Do the same with a method that competes with Object's and may take more
+   * than it does in Java, such as equals(T) where T extends Number. It would
+   * run for a Double although T stands for an Integer.
+   *
    * @param overloads is the list after the wrappers were created.
    * @param overloadPtrs is the wrappers, in the opposite order.
    * @return the wrappers to use.
@@ -741,13 +745,20 @@ public class TypeManager
   private static long[] withoutObjectRedeclarations(List<MethodResolution> overloads,
           long[] overloadPtrs)
   {
-    boolean hasObject = false;
+    Set<Integer> counts = new HashSet<>();
     for (MethodResolution ov : overloads)
-      hasObject |= ov.executable.getDeclaringClass() == Object.class;
-    if (!hasObject)
+    {
+      if (ov.executable.getDeclaringClass() == Object.class)
+        counts.add(ov.executable.getParameterCount());
+    }
+    if (counts.isEmpty())
       return overloadPtrs;
+    List<MethodResolution> all = new ArrayList<>(overloads);
     overloads.removeIf(ov -> ov.executable.getDeclaringClass() != Object.class
-            && findObjectMethod((Method) ov.executable) != null);
+            && (findObjectMethod((Method) ov.executable) != null
+            || (counts.contains(ov.executable.getParameterCount())
+            && !ov.executable.isVarArgs()
+            && isErased((Method) ov.executable, all))));
     long[] out = new long[overloads.size()];
     int n = out.length;
     for (MethodResolution ov : overloads)
@@ -902,7 +913,7 @@ public class TypeManager
       }
       if (isCallerSensitive(target))
         modifiers |= ModifierCode.CALLER_SENSITIVE.value;
-      if (method.isBridge() ? hasBridged(method, overloads) : hasTypeVariable(method))
+      if (isErased(method, overloads))
         modifiers |= ModifierCode.ERASED.value;
 
       ov.ptr = typeFactory.defineMethod(context,
@@ -917,6 +928,11 @@ public class TypeManager
       desc.methodCounter++;
     }
     return overloadPtrs;
+  }
+
+  private static boolean isErased(Method method, List<MethodResolution> overloads)
+  {
+    return method.isBridge() ? hasBridged(method, overloads) : hasTypeVariable(method);
   }
 
   /**
