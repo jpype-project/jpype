@@ -106,3 +106,72 @@ class ProxyUnwindParkTest(unittest.TestCase):
             raise
         self.assertEqual(p.returncode, 0, out[-600:])
         self.assertIn("PARKED", out, out[-600:])
+
+
+# A __del__ runs on the thread that releases Python objects for Java.  It is
+# still asleep when the interpreter finalizes, and wakes before the process
+# ends, so Python ends the thread inside the __del__.
+DEL_CHILD = r'''
+import gc, sys, threading, time
+import jpype, jpype.config
+# The thread is not stopped at exit
+jpype.config.onexit = False
+jpype.startJVM()
+inDel = threading.Event()
+where = []
+
+class SlowDel:
+    def __del__(self, sleep=time.sleep):
+        where.append(threading.current_thread() is threading.main_thread())
+        inDel.set()
+        sleep(1)
+
+@jpype.JImplements("java.lang.Runnable")
+class Target(SlowDel):
+    @jpype.JOverride
+    def run(self):
+        pass
+
+def released():
+    jpype.JObject(Target(), "java.lang.Runnable")
+
+def collected():
+    obj = SlowDel()
+    obj.cycle = obj
+
+# Only Java may collect the cycle
+gc.collect()
+gc.set_threshold(0)
+%s()
+System = jpype.JClass("java.lang.System")
+for _ in range(200):
+    System.gc()
+    if inDel.wait(0.1):
+        break
+assert where == [False], where
+
+class KeepFinalizing:
+    def __del__(self, sleep=time.sleep):
+        sleep(2)
+        print("finalized", flush=True)
+
+sys.last_value = KeepFinalizing()
+'''
+
+
+@unittest.skipIf(platform.libc_ver()[0] != "glibc", "needs glibc pthread_exit")
+@unittest.skipIf(hasattr(sys, "getandroidapilevel"), "not supported here")
+class SlowDelAtExitTest(unittest.TestCase):
+
+    def _run(self, name):
+        p = subprocess.run([sys.executable, "-c", DEL_CHILD % name],
+                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                           text=True, timeout=60)
+        self.assertEqual(p.returncode, 0, p.stdout[-600:])
+        self.assertIn("finalized", p.stdout)
+
+    def testReleasedByJava(self):
+        self._run("released")
+
+    def testCollectedForJava(self):
+        self._run("collected")

@@ -138,7 +138,15 @@ void JPGarbageCollection::triggered()
 			// Lock Python so we can trigger a GC
 			JPPyCallAcquire callback;
 			if (running)
-				PyGC_Collect();
+			{
+				try
+				{
+					PyGC_Collect();
+				}
+				// As for a released object, a __del__ may have waited until
+				// the interpreter began to finalize.
+				JP_PY_CATCH_THREAD_EXIT
+			}
 		} catch (...) // GCOVR_EXCL_LINE
 		{
 		}
