@@ -425,6 +425,15 @@ bool JPMethod::checkMoreSpecificThan(JPMethod* other) const
 	return false;
 }
 
+JPClass* JPMethod::getParameterType(const JPMethodMatch& match, size_t i) const
+{
+	i -= match.m_Offset;
+	size_t last = m_ParameterTypes.size() - 1;
+	if (match.m_IsVarIndirect && i >= last)
+		return dynamic_cast<JPArrayClass*>( m_ParameterTypes[last])->getComponentType();
+	return m_ParameterTypes[i];
+}
+
 void JPMethod::ensureTypeCache()
 {
 	if (m_ParametersReady.load(std::memory_order_acquire))

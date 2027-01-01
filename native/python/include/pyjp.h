@@ -328,6 +328,8 @@ extern PyObject* _num_bool_type;
 extern PyObject* _numpy_int8_type;
 extern PyObject* _numpy_int16_type;
 extern PyObject* _numpy_int32_type;
+extern PyObject* _numpy_float16_type;
+extern PyObject* _numpy_float32_type;
 extern PyObject* _numpy_bool_type;
 
 extern JPContext* JPContext_global;

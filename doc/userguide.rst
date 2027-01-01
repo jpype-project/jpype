@@ -2266,6 +2266,43 @@ This tells JPype to choose the byte version. When dealing with Java types,
 JPype follows the standard Java matching rules. Types can implicitly grow to
 larger types but will not shrink without an explicit cast.
 
+Methods for float and double
+----------------------------
+
+A Python number converts to a Java ``float`` as well as to a ``double``. If a
+method has a version for each, a number whose type is not an integer goes to the
+``double``, also if another argument is an integer. This applies to a Python
+``float`` and its subclasses, ``numpy.float64``, ``numpy.longdouble``,
+``decimal.Decimal``, ``fractions.Fraction`` and any other object with a
+``__float__`` method. The boxed types ``java.lang.Float`` and
+``java.lang.Double`` count as well.
+
+.. code-block:: python
+
+   java.lang.Math.abs(numpy.float64(0.1))   # calls abs(double)
+   java.lang.Math.abs(numpy.float32(0.1))   # calls abs(float)
+   java.lang.Math.abs(JFloat(0.1))          # calls abs(float)
+
+``numpy.float16``, ``numpy.float32`` and ``JFloat`` go to the ``float``. So do
+integers, as in Java, and a large one is then rounded; an object with an
+``__index__`` method counts as an integer. To call the version for ``float`` on
+purpose, cast the value with ``JFloat``.
+
+As in Java, another argument may be widened to reach the ``double``: with
+``foo(long, float)`` and ``foo(double, double)``, the call
+``foo(JLong(1), 0.1)`` calls the second, which rounds a large ``long``.
+
+Digits are still lost if no version takes every such argument as a ``double``,
+or if several versions do and none of them is the better match. A method that
+has a version for ``Object`` too, such as ``String.valueOf``, remains ambiguous
+for a ``numpy.float64``; cast the value with ``JDouble``.
+
+Only the type of an argument counts here, not its value. The rule does not apply
+to a call with a numpy array, even a zero-dimensional one, or with another object
+that can be both a number and a sequence. If a method takes both a ``float[]``
+and a ``double[]``, a list is ambiguous; pass a Java array such as
+``JArray(JDouble)(values)``.
+
 Caching Optimization for Method Resolution
 ------------------------------------------
 

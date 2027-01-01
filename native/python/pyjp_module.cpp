@@ -33,6 +33,8 @@ PyObject* _numpy_bool_type = nullptr;
 PyObject* _numpy_int8_type  = nullptr;
 PyObject* _numpy_int16_type = nullptr;
 PyObject* _numpy_int32_type = nullptr;
+PyObject* _numpy_float16_type = nullptr;
+PyObject* _numpy_float32_type = nullptr;
 
 
 extern void PyJPArray_initType(PyObject* module);
@@ -714,6 +716,8 @@ static void PyJPModule_InitNumpy()
     _numpy_int8_type   = PyObject_GetAttrString(numpy, "int8");
     _numpy_int16_type   = PyObject_GetAttrString(numpy, "int16");
     _numpy_int32_type   = PyObject_GetAttrString(numpy, "int32");
+    _numpy_float16_type = PyObject_GetAttrString(numpy, "float16");
+    _numpy_float32_type = PyObject_GetAttrString(numpy, "float32");
 
     // Check for nulls BEFORE you try to access internals
     if (_numpy_int32_type && _numpy_generic_type)

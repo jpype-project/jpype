@@ -1,0 +1,10 @@
+A number with more precision than a Java ``float`` now goes to the ``double``
+version of a method that has both. Before, ``java.lang.Math.abs(x)`` called
+``abs(float)`` for a ``numpy.float64``, a ``Decimal``, a ``Fraction`` or an
+instance of a subclass of ``float``, which rounded the value or made it infinite
+without an error. The same happened to a Python ``float`` next to an ``int``, as
+in ``Math.scalb(0.1, 2)``, and in a method called on a subclass of the class that
+declares it. **Such calls may give another result than before, of the type that
+the version called returns**: ``Math.abs`` gives a ``double``, and ``Math.round``
+a ``long`` instead of an ``int``. As in Java, a ``long`` beside such a number may
+be widened to a ``double``. To call the ``float`` version, pass a ``JFloat``.

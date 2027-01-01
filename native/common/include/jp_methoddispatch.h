@@ -77,8 +77,22 @@ private:
 	 *
 	 * @param searchInstance is true if the first argument is to be skipped
 	 * when matching with a non-static.
+	 * @param keepPrecision is true to skip an overload that would lose
+	 * precision if there is one that does not.
 	 */
-	bool findOverload(JPJavaFrame& frame, JPMethodMatch &bestMatch, JPPyObjectVector& vargs, bool searchInstance, bool raise);
+	bool findOverload(JPJavaFrame& frame, JPMethodMatch &bestMatch, JPPyObjectVector& vargs, bool searchInstance, bool raise,
+			bool keepPrecision = true);
+
+	/** Check for an overload that keeps the precision this one would lose.
+	 *
+	 * Java never passes a double to a float, but a Python number converts to
+	 * both.
+	 *
+	 * @param match is a successful match of the overload to check.
+	 * @return true if the match passes a value of more precision to a float
+	 * and another overload takes each such value as a double.
+	 */
+	bool hasDoubleVersion(JPJavaFrame& frame, JPMethodMatch& match, JPPyObjectVector& arg, bool callInstance);
 
 	JPClass*      m_Class;
 	string        m_Name;
