@@ -214,6 +214,52 @@ class VarArgsTestCase(common.JPypeTestCase):
             self.assertEqual(F.real(2**24), 'float 1.6777216E7')
             self.assertEqual(F.real(2**24 + 1), 'double 1.6777217E7')
 
+    def checkNotRounded(self, large, small):
+        """ large has 2**53 + 1 or 2**24 + 1, which needs one bit too many. """
+        F = jpype.JClass('jpype.varargs.FixedFirst')
+        for _ in range(2):
+            for value in large:
+                with self.subTest(type=type(value)), self.assertRaisesRegex(TypeError, 'Ambiguous'):
+                    F.digits(value)
+            for value in small:
+                with self.subTest(type=type(value)):
+                    with self.assertRaisesRegex(TypeError, 'Ambiguous'):
+                        F.floats(value)
+                    self.assertEqual(F.digits(value), 'double 1.6777217E7')
+
+    def testFixedFirstIndexDigits(self):
+        """ The same for other objects that are an int. """
+        class Int(int):
+            pass
+
+        class Index:
+            def __init__(self, value):
+                self.value = value
+
+            def __index__(self):
+                return self.value
+        self.checkNotRounded([Int(2**53 + 1), Index(2**53 + 1), Index(2**64 + 1)],
+                             [Int(2**24 + 1), Index(2**24 + 1)])
+
+    @common.requireNumpy
+    def testFixedFirstNumpyDigits(self):
+        import numpy as np
+        self.checkNotRounded([np.int64(2**53 + 1), np.uint64(2**53 + 1), np.array(2**53 + 1)],
+                             [np.int32(2**24 + 1), np.uint32(2**24 + 1), np.int64(2**24 + 1),
+                              np.array(2**24 + 1)])
+        F = jpype.JClass('jpype.varargs.FixedFirst')
+        self.assertEqual(F.digits(np.int64(2**53)), 'double 9.007199254740992E15')
+
+    @common.requireNumpy
+    def testFixedFirstNumpyFloatArray(self):
+        """ JPype can not convert this array to an Object. """
+        import numpy as np
+        F = jpype.JClass('jpype.varargs.FixedFirst')
+        for _ in range(2):
+            self.assertEqual(F.object(np.array(2.5)), 'double... 2.5')
+            self.assertEqual(F.object(np.array(2)), 'Object 2')
+            self.assertEqual(F.single(np.array(2.5)), 'Double')
+
     @common.requireNumpy
     def testFixedFirstNumpyUnsigned(self):
         """ An unsigned 64 bit value is a long only if it fits. """

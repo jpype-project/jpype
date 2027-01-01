@@ -605,6 +605,54 @@ class ObjectOverloadsTestCase(common.JPypeTestCase):
                 with self.assertRaises((TypeError, OverflowError)):
                     obj.equals(2**64 + 1)
 
+    def testLargeIntFloat(self):
+        """A float has fewer digits than a double."""
+        impl = JClass('jpype.overloads.ObjectOverloads$OfFloatImpl')()
+        interface = JClass('jpype.overloads.ObjectOverloads$OfFloat')
+        for obj in (impl, JObject(impl, interface)):
+            with self.subTest(cls=type(obj)):
+                self.assertEqual(obj.equals(2**24), "OfFloat.equals(Float) %d" % 2**24)
+                with self.assertRaisesRegex(TypeError, "Ambiguous"):
+                    obj.equals(2**24 + 1)
+
+    @common.requireNumpy
+    def testLargeIntNumpy(self):
+        import numpy as np
+        name = 'jpype.overloads.ObjectOverloads$OfDouble'
+        obj = JObject(JClass(name + 'Impl')(), JClass(name))
+        for _ in range(2):
+            self.assertEqual(obj.equals(np.int64(5)), "OfDouble.equals(Double) 5")
+            for value in (np.int64(2**53 + 1), np.uint64(2**53 + 1)):
+                with self.subTest(type=type(value)):
+                    with self.assertRaisesRegex(TypeError, "Ambiguous"):
+                        obj.equals(value)
+
+    def testLargeIntOwnMethod(self):
+        """A class that declares the overload itself was always called."""
+        obj = JClass('jpype.overloads.ObjectOverloads$OwnDouble')()
+        self.assertEqual(obj.equals(2**53 + 1), "OwnDouble.equals(Double) %d" % 2**53)
+
+    def testTypeVariableArray(self):
+        """An array goes to Object's method, as it may not be a T[]."""
+        name = 'jpype.overloads.ObjectOverloads$'
+        obj = JObject(JClass(name + 'OfSpread')(), JClass(name + 'Spread'))
+        array = JArray(JObject)(["a", java.lang.Integer(1)])
+        a = JString("a")
+        for _ in range(2):
+            self.assertEqual([obj.equals(array), obj.equals(JObject(a, java.lang.Object)), obj.equals(a, a)],
+                             list(self.cls.javaSpread()))
+        # A list is no object in Java.
+        self.assertEqual(obj.equals(["a", "b"]), "Spread.equals(T...) 2")
+
+    def testNoInfinity(self):
+        """A large number goes to the overload that keeps it."""
+        hashes = [JObject(JClass(name + 'Impl')(), JClass(name))
+                  for name in ('jpype.overloads.ObjectOverloads$Hashes',
+                               'jpype.overloads.ObjectOverloads$HashesObject')]
+        for _ in range(2):
+            self.assertEqual([obj.hashCode(1e300) for obj in hashes], list(self.cls.javaHashes()))
+            self.assertEqual(hashes[0].hashCode(1.5), "Hashes.hashCode(float) 1.5")
+
     def testDeclaredAgain(self):
         """An interface that overloads nothing keeps Object's methods."""
         obj = JObject(self.impl, self.Same)

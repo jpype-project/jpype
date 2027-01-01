@@ -158,6 +158,92 @@ public class ObjectOverloads
   {
   }
 
+  public interface OfFloat
+  {
+    default String equals(Float a)
+    {
+      return "OfFloat.equals(Float) " + a.longValue();
+    }
+  }
+
+  public static class OfFloatImpl implements OfFloat
+  {
+  }
+
+  // A class that overloads equals itself.
+  public static class OwnDouble
+  {
+    public String equals(Double a)
+    {
+      return "OwnDouble.equals(Double) " + a.longValue();
+    }
+  }
+
+  // Java takes only a String[] for T... in OfSpread.
+  public interface Spread<T>
+  {
+    @SuppressWarnings("unchecked")
+    default String equals(T... a)
+    {
+      return "Spread.equals(T...) " + a.length;
+    }
+  }
+
+  public static class OfSpread implements Spread<String>
+  {
+  }
+
+  public static Object[] javaSpread()
+  {
+    Spread<String> s = new OfSpread();
+    return new Object[]
+    {
+      s.equals(new Object[]{"a", 1}), s.equals((Object) "a"), s.equals("a", "b")
+    };
+  }
+
+  public interface Hashes
+  {
+    default String hashCode(float a)
+    {
+      return "Hashes.hashCode(float) " + a;
+    }
+
+    default String hashCode(Double a)
+    {
+      return "Hashes.hashCode(Double) " + a;
+    }
+  }
+
+  public interface HashesObject
+  {
+    default String hashCode(float a)
+    {
+      return "HashesObject.hashCode(float) " + a;
+    }
+
+    default String hashCode(Object a)
+    {
+      return "HashesObject.hashCode(Object) " + a;
+    }
+  }
+
+  public static class HashesImpl implements Hashes
+  {
+  }
+
+  public static class HashesObjectImpl implements HashesObject
+  {
+  }
+
+  public static String[] javaHashes()
+  {
+    return new String[]
+    {
+      ((Hashes) new HashesImpl()).hashCode(1e300), ((HashesObject) new HashesObjectImpl()).hashCode(1e300)
+    };
+  }
+
   public static class OfNumberImpl implements OfNumber
   {
   }

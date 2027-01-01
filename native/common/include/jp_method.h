@@ -75,7 +75,7 @@ public:
 	 * JPype converts more than Java does, such as an int to a byte.  Such a
 	 * match gives _variable.  An int, float, bool or str has the type that
 	 * the same literal has in Java, and a numpy scalar that of its size.  An
-	 * int has none if it does not fit in a long, or would lose digits.
+	 * int of either has none if it does not fit in a long, or would lose digits.
 	 */
 	Invocation getInvocation(JPJavaFrame &frame, JPMethodMatch& match);
 
@@ -83,12 +83,16 @@ public:
 	 * another method with as many. */
 	bool isMoreSpecificInvocation(JPJavaFrame &frame, JPMethod* other);
 
-	/** Check if a match rounds a Python int to a float or double.
+	/** Check if a match rounds an int from Python to a float or double.
 	 *
 	 * @param record is the working copy, which records that this depends on
 	 * the value.
 	 */
 	bool isRounding(JPMethodMatch& match, JPMethodMatch& record);
+
+	/** Check if a match makes Infinity of a Python number that is too large
+	 * for a float. */
+	bool isInfinite(JPMethodMatch& match);
 	JPPyObject invoke(JPJavaFrame &frame, JPMethodMatch& match, JPPyObjectVector& arg, bool instance);
 	JPPyObject invokeCallerSensitive(JPMethodMatch& match, JPPyObjectVector& arg, bool instance);
 	jobject getReceiver(JPJavaFrame& frame, JPMethodMatch& match);
@@ -186,6 +190,10 @@ private:
 	string                   m_Name;
 	JPObjectRef              m_Method;
 	jmethodID                m_MethodID{};
+	/** Get the type that an argument of a match converts to, or the primitive
+	 * type if that is a boxed one. */
+	JPClass* getUnboxedType(JPMethodMatch& match, size_t i) const;
+
 	JPClass*                 m_ReturnType{};
 	JPClassList              m_ParameterTypes;
 	std::atomic<bool>        m_ParametersReady{false};
