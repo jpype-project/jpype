@@ -135,6 +135,7 @@ class BoxedOverloadTestCase(common.JPypeTestCase):
         self.checkNoJavaType(np.uint8(200))
         self.checkNoJavaType(np.array(200))
         self.assertEqual(self.cls.BooleanObject.f(np.bool_(True)), "Boolean")
+        self.assertEqual(self.cls.FloatObject.f(np.bool_(True)), "Object")
         # Object does not take these.
         for value in (np.array(1.5), np.uint64(2**63)):
             self.assertEqual(self.cls.FloatObject.f(value), "Float")
