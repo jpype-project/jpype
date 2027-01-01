@@ -289,6 +289,7 @@ class FieldsTestCase(common.JPypeTestCase):
                 del cls.class_
             self.assertEqual(cls.class_.getName(), name)
 
+    @common.threadUnsafe
     def testUnderscoreStaticField(self):
         # A Java field whose name starts with "_" is still the Java field.
         old = self.cls._underscore_static_field
@@ -330,6 +331,7 @@ class FieldsTestCase(common.JPypeTestCase):
         self.obj._underscore_int_field = 11
         self.assertEqual(self.obj.getUnderscoreInt(), 11)
 
+    @common.threadUnsafe
     def testUnderscorePythonAttribute(self):
         # Other "_" names are ordinary Python attributes of the class.
         try:
@@ -340,6 +342,7 @@ class FieldsTestCase(common.JPypeTestCase):
             del self.cls._underscore_test
         self.assertFalse(hasattr(self.cls, "_underscore_test"))
 
+    @common.threadUnsafe
     def testUnderscoreInheritedField(self):
         # A "_" field declared in a base class is set on the base class, as a
         # field with any other name is.
@@ -366,6 +369,7 @@ class FieldsTestCase(common.JPypeTestCase):
         with self.assertRaisesRegex(AttributeError, "^Field 'caf\u00e9' is not found$"):
             setattr(self.cls, "caf\u00e9", 1)
 
+    @common.threadUnsafe
     def testFieldNotFoundLoneSurrogate(self):
         # A name that cannot be encoded as UTF-8 is an AttributeError, not a
         # crash of the interpreter.
@@ -381,6 +385,7 @@ class FieldsTestCase(common.JPypeTestCase):
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertIn("AttributeError", p.stdout)
 
+    @common.threadUnsafe
     def testUnderscoreMetaclassDescriptorNames(self):
         # Java fields named like the data descriptors of every Python type
         # do not replace them: the type attribute is the one assigned.
