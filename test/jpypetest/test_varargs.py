@@ -215,6 +215,16 @@ class VarArgsTestCase(common.JPypeTestCase):
             self.assertEqual(F.real(2**24 + 1), 'double 1.6777217E7')
 
     @common.requireNumpy
+    def testFixedFirstNumpyFloatArray(self):
+        """ JPype can not convert this array to an Object. """
+        import numpy as np
+        F = jpype.JClass('jpype.varargs.FixedFirst')
+        for _ in range(2):
+            self.assertEqual(F.object(np.array(2.5)), 'double... 2.5')
+            self.assertEqual(F.object(np.array(2)), 'Object 2')
+            self.assertEqual(F.single(np.array(2.5)), 'Double')
+
+    @common.requireNumpy
     def testFixedFirstNumpyUnsigned(self):
         """ An unsigned 64 bit value is a long only if it fits. """
         import numpy as np

@@ -313,6 +313,10 @@ static JPMethod::Invocation getArgumentInvocation(JPJavaFrame &frame, JPMatch& a
 		from = getScalarType(context, arg);
 		if (from == nullptr)
 			return JPMethod::_variable;
+		// Any array claims to be an int, so JPype can not box one of a float.
+		if ((from == context->_float || from == context->_double) && PyIndex_Check(arg.object)
+				&& dynamic_cast<JPPrimitiveType*>( to) == nullptr && dynamic_cast<JPBoxedType*>( to) == nullptr)
+			return JPMethod::_variable;
 	} else if (from == nullptr && PyIndex_Check(arg.object))
 	{
 		// One that does not fit in an int is a long, or nothing that Java has.
