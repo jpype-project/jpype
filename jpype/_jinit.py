@@ -65,7 +65,7 @@ def runJVMInitializers():
     if errors:
         first = errors[0]
         if hasattr(first, 'add_note'):
-            for exc in errors[1:]:
+            for other in errors[1:]:
                 first.add_note(
-                    f"Additional onJVMStart error: {type(exc).__name__}: {exc}")
+                    f"Additional onJVMStart error: {type(other).__name__}: {other}")
         raise first
