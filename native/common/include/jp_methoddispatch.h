@@ -93,8 +93,10 @@ private:
 	 *
 	 * @param searchInstance is true if the first argument is to be skipped
 	 * when matching with a non-static.
+	 * @param all is true to try the overloads that isHiddenByBox finds too.
 	 */
-	bool findOverload(JPJavaFrame& frame, JPMethodMatch &bestMatch, JPPyObjectVector& vargs, bool searchInstance, bool raise);
+	bool findOverload(JPJavaFrame& frame, JPMethodMatch &bestMatch, JPPyObjectVector& vargs, bool searchInstance, bool raise,
+			bool all = false);
 
 	/** Check if this belongs to an interface that overloads a method of
 	 * Object. */

@@ -83,7 +83,7 @@ bool JPMethodDispatch::isPackedForLess(JPJavaFrame& frame, JPMethodMatch& bestMa
 }
 
 bool JPMethodDispatch::findOverload(JPJavaFrame& frame, JPMethodMatch &bestMatch, JPPyObjectVector& arg,
-		bool callInstance, bool raise)
+		bool callInstance, bool raise, bool all)
 {
 	JP_TRACE_IN("JPMethodDispatch::findOverload");
 	JP_TRACE("Checking overload", m_Name);
@@ -146,6 +146,8 @@ bool JPMethodDispatch::findOverload(JPJavaFrame& frame, JPMethodMatch &bestMatch
 	bool withObject = hasObjectMethod();
 	bool avoidInfinity = withObject && isInfinityAvoidable(frame, match, arg, callInstance);
 
+	bool leftOut = false;
+
 	// Check each overload in order (the TypeManager orders them by priority
 	// according to Java overload rules).
 	bool exactInstance = false;
@@ -157,9 +159,10 @@ bool JPMethodDispatch::findOverload(JPJavaFrame& frame, JPMethodMatch &bestMatch
 		current->matches(frame, match, callInstance, arg);
 
 		JP_TRACE("  match ended", match.m_Type);
-		if (match.m_Type == JPMatch::_implicit && m_Overloads.size() > 1
+		if (!all && match.m_Type == JPMatch::_implicit && m_Overloads.size() > 1
 				&& isHiddenByBox(frame, match, arg, callInstance))
 		{
+			leftOut = true;
 			(match.m_IsVarIndirect ? expanded : fixed) = true;
 			continue;
 		}
@@ -301,6 +304,16 @@ bool JPMethodDispatch::findOverload(JPJavaFrame& frame, JPMethodMatch &bestMatch
 	if (expanded && fixed
 			&& findFixedArity(frame, bestMatch, match, arg, callInstance))
 		ambiguous.clear();
+
+	// The call may be ambiguous with all overloads, but that is better than
+	// another one that changes an int.
+	if (leftOut && bestMatch.m_Overload != nullptr && bestMatch.m_Overload->isChangedInt(frame, bestMatch))
+	{
+		bestMatch.m_Overload = nullptr;
+		bestMatch.m_Type = JPMatch::_none;
+		bestMatch.m_Hash = -1;
+		return findOverload(frame, bestMatch, arg, callInstance, raise, true);
+	}
 
 	// If we have an ambiguous overload report an error.
 	if (!ambiguous.empty())
@@ -491,21 +504,13 @@ bool JPMethodDispatch::isHiddenByBox(JPJavaFrame& frame, JPMethodMatch& match, J
 	if (!match.m_Overload->isOtherBox(frame, match))
 		return false;
 	JPMethodMatch other = match;
-	bool found = false;
-	for (auto & method : m_Overloads)
-	{
-		if (method == match.m_Overload || method->matches(frame, other, callInstance, arg) < JPMatch::_implicit
-				|| method->isOtherBox(frame, other))
-			continue;
-		// The call may be ambiguous, and must not change an int instead.
-		if (method->isChangedInt(frame, other))
-		{
-			match.m_Hash = -1;
-			return false;
-		}
-		found = found || (!method->isErased() && method->isMoreGeneral(frame, other, match));
-	}
-	// The choice may also depend on a value that is not rounded.
+	bool found = std::any_of(m_Overloads.begin(), m_Overloads.end(), [&](JPMethod* method)
+			{
+				return method != match.m_Overload && !method->isErased()
+						&& method->matches(frame, other, callInstance, arg) >= JPMatch::_implicit
+						&& method->isMoreGeneral(frame, other, match)
+						&& !method->isOtherBox(frame, other);
+			});
 	if (other.m_Hash == -1)
 		match.m_Hash = -1;
 	return found;

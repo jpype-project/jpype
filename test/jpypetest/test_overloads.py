@@ -623,8 +623,7 @@ class ObjectOverloadsTestCase(common.JPypeTestCase):
         for _ in range(2):
             self.assertEqual(obj.equals(np.float64(5)), "OfDouble.equals(Double) 5")
             self.assertIs(obj.equals(np.int64(2**53 + 1)), False)
-            with self.assertRaisesRegex(TypeError, "Ambiguous"):
-                obj.equals(np.uint64(2**53 + 1))
+            self.assertIs(obj.equals(np.uint64(2**53 + 1)), False)
 
     def testLargeIntOwnMethod(self):
         """The same for a class that declares the overload itself."""
@@ -678,12 +677,11 @@ class ObjectOverloadsTestCase(common.JPypeTestCase):
         name = 'jpype.overloads.ObjectOverloads$OfDouble'
         obj = JObject(JClass(name + 'Impl')(), JClass(name))
         value = Index()
-        self.assertEqual(obj.equals(value), "OfDouble.equals(Double) 5")
-        self.assertEqual(value.calls, 2)
+        self.assertIs(obj.equals(value), False)
+        self.assertEqual(value.calls, 1)
         for error in (KeyboardInterrupt, ValueError, TypeError):
-            for fail in (1, 2):
-                with self.subTest(error=error, fail=fail), self.assertRaisesRegex(error, "index"):
-                    obj.equals(Index(error, fail))
+            with self.subTest(error=error), self.assertRaisesRegex(error, "index"):
+                obj.equals(Index(error, 1))
 
     def testBoxedArray(self):
         """An array goes to the overload if its type is known."""

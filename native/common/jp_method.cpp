@@ -16,11 +16,11 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include "jpype.h"
 #include "jp_arrayclass.h"
 #include "jp_boxedtype.h"
 #include "jp_method.h"
-#include "jp_stringtype.h"
 #include "jp_stringtype.h"
 #include "pyjp.h"
 
@@ -493,7 +493,26 @@ static JPClass* getJavaBox(JPJavaFrame &frame, JPMethodMatch& match, JPMatch& ar
 		return context->_java_lang_Byte;
 	if (name == "numpy.float32")
 		return context->_java_lang_Float;
+	if (name == "numpy.bool_" || name == "numpy.bool")
+		return context->_java_lang_Boolean;
 	return nullptr;
+}
+
+static bool isNumpy(PyObject* obj)
+{
+	return PyIndex_Check(obj) && strncmp(Py_TYPE(obj)->tp_name, "numpy.", 6) == 0;
+}
+
+// Check if a numpy object is an int that fits in a long.
+static bool isLong(JPMethodMatch& match, PyObject* obj)
+{
+	match.m_Hash = -1;
+	JPPyObject index = JPPyObject::accept(PyNumber_Index(obj));
+	if (index.isNull())
+		return false;
+	int overflow;
+	PyLong_AsLongLongAndOverflow(index.get(), &overflow);
+	return overflow == 0;
 }
 
 JPClass* JPMethod::getArgumentType(const JPMethodMatch& match, size_t i) const
@@ -515,9 +534,14 @@ bool JPMethod::isOtherBox(JPJavaFrame &frame, JPMethodMatch& match) const
 			continue;
 		JPMatch& arg = match[i];
 		JPClass* box = getJavaBox(frame, match, arg);
-		// It is not known what Java would do with an int that it has no type for.
-		if (box == nullptr && arg.getJPClass() == nullptr && PyIndex_Check(arg.object))
-			return false;
+		if (box == nullptr && arg.getJPClass() == nullptr)
+		{
+			// Java has no type for another int, such as an unsigned one, but an
+			// Object does not take more than 64 bits.
+			if (PyLong_Check(arg.object) || (isNumpy(arg.object) && !isLong(match, arg.object)))
+				return false;
+			found = found || PyIndex_Check(arg.object);
+		}
 		found = found || (box != nullptr && box != type);
 	}
 	return found;
@@ -529,7 +553,8 @@ bool JPMethod::isChangedInt(JPJavaFrame &frame, JPMethodMatch& match) const
 	for (size_t i = match.m_Skip; i < match.m_Arguments.size(); i++)
 	{
 		JPMatch& arg = match[i];
-		if (arg.getJPClass() != nullptr || !PyIndex_Check(arg.object) || PyBool_Check(arg.object))
+		if (arg.getJPClass() != nullptr || !PyIndex_Check(arg.object)
+				|| getJavaBox(frame, match, arg) == context->_java_lang_Boolean)
 			continue;
 		JPClass* type = getArgumentType(match, i);
 		auto* boxed = dynamic_cast<JPBoxedType*>( type);
@@ -537,9 +562,11 @@ bool JPMethod::isChangedInt(JPJavaFrame &frame, JPMethodMatch& match) const
 			type = boxed->getPrimitive();
 		if (type == context->_boolean || type == context->_char)
 			return true;
-		if ((type != context->_float && type != context->_double)
-				|| getJavaBox(frame, match, arg) == nullptr)
+		if (type != context->_float && type != context->_double)
 			continue;
+		// This would run user code to get the value of another object.
+		if (getJavaBox(frame, match, arg) == nullptr)
+			return true;
 		match.m_Hash = -1;
 		JPPyObject index = JPPyObject::call(PyNumber_Index(arg.object));
 		long long value = PyLong_AsLongLong(index.get());

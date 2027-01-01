@@ -185,6 +185,62 @@ public class BoxedOverload
     }
   }
 
+  // Without the overload with another boxed type, the first method of each of
+  // these would take the int as a float, a boolean or a char.
+  public static class ToFloat
+  {
+    public static String f(Float a, int... b)
+    {
+      return "Float, int...";
+    }
+
+    public static String f(Integer a, Long b)
+    {
+      return "Integer, Long";
+    }
+
+    public static String f(Number a, Object b)
+    {
+      return "Number, Object";
+    }
+  }
+
+  public static class ToBoolean
+  {
+    public String f(Boolean a, Object b)
+    {
+      return "Boolean, Object";
+    }
+
+    public String f(Byte a, Long... b)
+    {
+      return "Byte, Long...";
+    }
+
+    public static String f(Object a, Long b)
+    {
+      return "Object, Long";
+    }
+  }
+
+  public static class ToChar
+  {
+    public String f(Character a, Long b)
+    {
+      return "Character, Long";
+    }
+
+    public String f(Long a, Float b)
+    {
+      return "Long, Float";
+    }
+
+    public static String f(Number a, Number b)
+    {
+      return "Number, Number";
+    }
+  }
+
   // Java takes an int for neither of these.
   public static class Neither
   {

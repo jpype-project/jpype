@@ -101,9 +101,46 @@ class BoxedOverloadTestCase(common.JPypeTestCase):
         with self.assertRaises((TypeError, OverflowError)):
             self.cls.Truth().f(2**63, 2**31)
 
+    def testNotChanged(self):
+        """An overload that is left out must not let one win that changes the int."""
+        for name, args, java in (("ToFloat", (2**24 + 1, 1), "Number, Object"),
+                                 ("ToBoolean", (1, JClass("java.lang.Long")(1)), "Object, Long"),
+                                 ("ToChar", (1, JInt(1)), "Number, Number")):
+            with self.subTest(name=name):
+                try:
+                    self.assertEqual(getattr(self.cls, name)().f(*args), java)
+                except TypeError:
+                    pass
+
+    def checkNoJavaType(self, value):
+        self.assertEqual(self.cls.LongNumber.f(value), "Number")
+        for cls in (self.cls.IntegerObject, self.cls.FloatObject, self.cls.BooleanObject, self.cls.CharacterObject):
+            self.assertEqual(cls.f(value), "Object")
+
+    def testIndex(self):
+        """Java has no type for this, so it is not boxed to a narrower one."""
+        calls = []
+
+        class Index:
+            def __index__(self):
+                calls.append(self)
+                return 200
+        self.checkNoJavaType(Index())
+        # The choice does not run the method.
+        self.assertEqual(len(calls), 5)
+
     @common.requireNumpy
-    def testNotKnown(self):
-        """Java has no unsigned byte, so the call stays as it is."""
+    def testNumpyNoJavaType(self):
+        import numpy as np
+        self.checkNoJavaType(np.uint8(200))
+        self.checkNoJavaType(np.array(200))
+        self.assertEqual(self.cls.BooleanObject.f(np.bool_(True)), "Boolean")
+        # Object does not take these.
+        for value in (np.array(1.5), np.uint64(2**63)):
+            self.assertEqual(self.cls.FloatObject.f(value), "Float")
+
+    @common.requireNumpy
+    def testSecond(self):
         import numpy as np
         self.assertEqual(self.cls.Second.f(1, 1), "Long, Long")
         self.assertEqual(self.cls.Second.f(JLong(1), 1), "Long, Object")
