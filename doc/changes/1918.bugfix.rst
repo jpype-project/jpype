@@ -1,0 +1,1 @@
+When a deferred :func:`jpype.onJVMStart` function raises an exception during :func:`jpype.startJVM`, the remaining registered functions now still run and the initializer list is cleared before the first exception is raised.  On Python 3.11 and newer, any additional exceptions are attached as notes on the raised exception.
