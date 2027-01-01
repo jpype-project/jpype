@@ -987,9 +987,14 @@ static int PyJPClass_setClass(PyObject *self, PyObject *type, PyObject *closure)
 		return -1;
 	}
 	jvalue typeVal = PyJPValue_getJValue(frame, type);
-	PyJPValue_assignJavaSlot(frame, self, JPValue(typeCls, typeVal));
-
 	JPClass* cls = frame.findClass((jclass) typeVal.l);
+	if (cls == nullptr)
+	{
+		// A java.lang.Class object can be a null.
+		PyErr_SetString(PyExc_ValueError, "Unable to find class");
+		return -1;
+	}
+	PyJPValue_assignJavaSlot(frame, self, JPValue(typeCls, typeVal));
 	JP_TRACE("Set host", cls, typeCls->getCanonicalName().c_str());
 	if (cls->getHost() == nullptr)
 		cls->setHost(self);

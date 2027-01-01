@@ -1,0 +1,1 @@
+Setting ``class_`` of a class wrapper to a null ``java.lang.Class`` now raises ``ValueError`` instead of ending the process.
