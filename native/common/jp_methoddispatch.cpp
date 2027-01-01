@@ -157,6 +157,12 @@ bool JPMethodDispatch::findOverload(JPJavaFrame& frame, JPMethodMatch &bestMatch
 		current->matches(frame, match, callInstance, arg);
 
 		JP_TRACE("  match ended", match.m_Type);
+		if (match.m_Type == JPMatch::_implicit && m_Overloads.size() > 1
+				&& isHiddenByBox(frame, match, arg, callInstance))
+		{
+			(match.m_IsVarIndirect ? expanded : fixed) = true;
+			continue;
+		}
 		if (avoidInfinity && match.m_Type >= JPMatch::_implicit && current->isInfinite(match))
 			continue;
 		// An array may not be one of the type that a type variable stands for.
@@ -356,6 +362,10 @@ bool JPMethodDispatch::findOverload(JPJavaFrame& frame, JPMethodMatch &bestMatch
 		JP_RAISE(PyExc_TypeError, ss.str());
 	}
 
+	// The value of an int decided, which the types do not tell.
+	if (match.m_Hash == -1)
+		bestMatch.m_Hash = -1;
+
 	// Cache only a result decided by the argument types: every conversion
 	// tried was recorded in match, the working copy used for each overload,
 	// or in the copy of it that is the best match.
@@ -471,6 +481,21 @@ bool JPMethodDispatch::findFixedArity(JPJavaFrame& frame, JPMethodMatch& bestMat
 	}
 	return false;
 	JP_TRACE_OUT; // GCOVR_EXCL_LINE
+}
+
+bool JPMethodDispatch::isHiddenByBox(JPJavaFrame& frame, JPMethodMatch& match, JPPyObjectVector& arg,
+		bool callInstance)
+{
+	if (!match.m_Overload->isOtherBox(frame, match))
+		return false;
+	JPMethodMatch other = match;
+	return std::any_of(m_Overloads.begin(), m_Overloads.end(), [&](JPMethod* method)
+			{
+				return method != match.m_Overload && !method->isErased()
+						&& method->matches(frame, other, callInstance, arg) >= JPMatch::_implicit
+						&& method->isMoreGeneral(frame, other, match)
+						&& !method->isOtherBox(frame, other);
+			});
 }
 
 JPPyObject JPMethodDispatch::invoke(JPJavaFrame& frame, JPPyObjectVector& args, bool instance)

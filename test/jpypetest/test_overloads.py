@@ -591,12 +591,13 @@ class ObjectOverloadsTestCase(common.JPypeTestCase):
         interface = JClass('jpype.overloads.ObjectOverloads$OfDouble')
         for obj in (impl, JObject(impl, interface)):
             for _ in range(2):
-                for value in (1, 2**53):
-                    self.assertEqual(obj.equals(value), "OfDouble.equals(Double) %d" % value)
-                for value in (2**53 + 1, 2**64 + 1):
+                self.assertEqual(obj.equals(1.0), "OfDouble.equals(Double) 1")
+                # Java boxes these to an Integer or a Long.
+                for value in (1, 2**53, 2**53 + 1):
                     with self.subTest(cls=type(obj), value=value):
-                        with self.assertRaisesRegex(TypeError, "Ambiguous"):
-                            obj.equals(value)
+                        self.assertIs(obj.equals(value), False)
+                with self.assertRaisesRegex(TypeError, "Ambiguous"):
+                    obj.equals(2**64 + 1)
         impl = JClass('jpype.overloads.ObjectOverloads$OfDoublesImpl')()
         interface = JClass('jpype.overloads.ObjectOverloads$OfDoubles')
         for obj in (impl, JObject(impl, interface)):
@@ -611,9 +612,8 @@ class ObjectOverloadsTestCase(common.JPypeTestCase):
         interface = JClass('jpype.overloads.ObjectOverloads$OfFloat')
         for obj in (impl, JObject(impl, interface)):
             with self.subTest(cls=type(obj)):
-                self.assertEqual(obj.equals(2**24), "OfFloat.equals(Float) %d" % 2**24)
-                with self.assertRaisesRegex(TypeError, "Ambiguous"):
-                    obj.equals(2**24 + 1)
+                self.assertEqual(obj.equals(JFloat(2**24)), "OfFloat.equals(Float) %d" % 2**24)
+                self.assertIs(obj.equals(2**24 + 1), False)
 
     @common.requireNumpy
     def testLargeIntNumpy(self):
@@ -621,16 +621,15 @@ class ObjectOverloadsTestCase(common.JPypeTestCase):
         name = 'jpype.overloads.ObjectOverloads$OfDouble'
         obj = JObject(JClass(name + 'Impl')(), JClass(name))
         for _ in range(2):
-            self.assertEqual(obj.equals(np.int64(5)), "OfDouble.equals(Double) 5")
-            for value in (np.int64(2**53 + 1), np.uint64(2**53 + 1)):
-                with self.subTest(type=type(value)):
-                    with self.assertRaisesRegex(TypeError, "Ambiguous"):
-                        obj.equals(value)
+            self.assertEqual(obj.equals(np.float64(5)), "OfDouble.equals(Double) 5")
+            self.assertIs(obj.equals(np.int64(2**53 + 1)), False)
+            with self.assertRaisesRegex(TypeError, "Ambiguous"):
+                obj.equals(np.uint64(2**53 + 1))
 
     def testLargeIntOwnMethod(self):
-        """A class that declares the overload itself was always called."""
+        """The same for a class that declares the overload itself."""
         obj = JClass('jpype.overloads.ObjectOverloads$OwnDouble')()
-        self.assertEqual(obj.equals(2**53 + 1), "OwnDouble.equals(Double) %d" % 2**53)
+        self.assertIs(obj.equals(2**53 + 1), False)
 
     def testTypeVariableArray(self):
         """An array goes to Object's method, as it may not be a T[]."""
@@ -820,10 +819,9 @@ class DeclaringTypeTestCase(common.JPypeTestCase):
         obj = self.DT.Both()
         self.assertEqual([obj.array(JObject[0]), obj.mixed(self.double, JString[0])],
                          list(self.DT.javaBoth()))
-        # Java runs number(Number), character(int) and array(Object...).  Both
-        # are as good for JPype, which must not run the other one instead.
-        with self.assertRaises(TypeError):
-            obj.number(JInt(1))
+        self.assertEqual(obj.number(JInt(1)), "Exact.number(Number)")
+        # Java runs character(int) and array(Object...).  Both are as good for
+        # JPype, which must not run the other one instead.
         with self.assertRaises(TypeError):
             obj.character(JChar('a'))
         with self.assertRaises(TypeError):
@@ -842,15 +840,12 @@ class DeclaringTypeTestCase(common.JPypeTestCase):
         # JPype, which must not run the other one instead.
         with self.assertRaises(TypeError):
             obj.flag(True)
-        with self.assertRaises(TypeError):
-            obj.single(1.5)
+        self.assertEqual(obj.single(1.5), "ValueObject.single(Object)")
         # The choice for an int depends on its size, so it is not remembered.
         for _ in range(2):
             self.assertEqual(obj.boxed(1), "Value.boxed(Integer)")
-            with self.assertRaises(TypeError):
-                obj.boxed(2**40)
-            with self.assertRaises(TypeError):
-                obj.whole(1)
+            self.assertEqual(obj.boxed(2**40), "ValueObject.boxed(Object)")
+            self.assertEqual(obj.whole(1), "ValueObject.whole(Object)")
             # Java has no type for this one, nor for a list.
             with self.assertRaisesRegex(TypeError, "Ambiguous"):
                 obj.boxed(2**64)
@@ -864,11 +859,12 @@ class DeclaringTypeTestCase(common.JPypeTestCase):
         obj = self.DT.ValueSub()
         self.assertEqual([obj.single(np.float32(1.5)), obj.whole(np.int64(1)), obj.whole(np.int64(2**40)),
                           obj.boxed(np.int32(1))], list(self.DT.javaValue())[:4])
-        for call in (lambda: obj.flag(np.bool_(True)), lambda: obj.single(np.float64(1.5)),
-                     lambda: obj.whole(np.int32(1)), lambda: obj.boxed(np.int64(1)),
-                     lambda: obj.boxed(np.int64(2**40)), lambda: obj.boxed(np.array([1]))):
+        for call in (lambda: obj.flag(np.bool_(True)), lambda: obj.boxed(np.array([1]))):
             with self.assertRaisesRegex(TypeError, "Ambiguous"):
                 call()
+        self.assertEqual([obj.single(np.float64(1.5)), obj.whole(np.int32(1)), obj.boxed(np.int64(1)),
+                          obj.boxed(np.int64(2**40))],
+                         ["ValueObject.%s(Object)" % name for name in ("single", "whole", "boxed", "boxed")])
 
     def testGeneralMethod(self):
         # Java runs general(Number).  If JPype can not tell it from

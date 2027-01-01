@@ -122,6 +122,10 @@ private:
 	bool findFixedArity(JPJavaFrame& frame, JPMethodMatch& bestMatch, JPMethodMatch& match,
 			JPPyObjectVector& arg, bool callInstance);
 
+	/** Check if Java takes another overload because it does not box an argument
+	 * to the class that the method of a match needs. */
+	bool isHiddenByBox(JPJavaFrame& frame, JPMethodMatch& match, JPPyObjectVector& arg, bool callInstance);
+
 	JPClass*      m_Class;
 	string        m_Name;
 	JPMethodList  m_Overloads;

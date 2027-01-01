@@ -171,6 +171,21 @@ public:
 	 * 1 to 3, or 0 if Java does not take them. */
 	int getJavaPhase(JPJavaFrame &frame, JPMethodMatch& match) const;
 
+	/** Check if a match boxes an argument to another class than Java does, such
+	 * as a small int to a Long.  Java would not call the method.
+	 *
+	 * The choice is not cached if this depends on the value of an argument.
+	 */
+	bool isOtherBox(JPJavaFrame &frame, JPMethodMatch& match) const;
+
+	/** Check if this method takes each argument as the same type as another
+	 * method does, or as a superclass of it.
+	 *
+	 * @param match is the match of this method.
+	 * @param otherMatch is the match of the other method.
+	 */
+	bool isMoreGeneral(JPJavaFrame &frame, const JPMethodMatch& match, const JPMethodMatch& otherMatch) const;
+
 	string toString() const;
 
 	string matchReport(JPPyObjectVector& args);
@@ -185,6 +200,9 @@ public:
 private:
 	void packArgs(JPJavaFrame &frame, JPMethodMatch &match, vector<jvalue> &v, JPPyObjectVector &arg);
 	void ensureTypeCache();
+
+	/** Get the type that an argument of a match converts to. */
+	JPClass* getArgumentType(const JPMethodMatch& match, size_t i) const;
 
 	JPMethod(const JPMethod& o);
 
