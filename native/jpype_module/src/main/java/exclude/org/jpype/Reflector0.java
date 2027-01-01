@@ -9,6 +9,20 @@ public class Reflector0 implements JPypeReflector
   public Reflector0()
   {}
 
+  private static final Method FOR_NAME;
+
+  static
+  {
+    Method m = null;
+    try
+    {
+      m = Class.class.getMethod("forName", String.class);
+    } catch (NoSuchMethodException ex)
+    {
+    }
+    FOR_NAME = m;
+  }
+
   /**
    * Call a method using reflection.
    *
@@ -29,6 +43,11 @@ public class Reflector0 implements JPypeReflector
   {
     try
     {
+      // Class.forName(String) loads with its caller's loader.  On ART the
+      // caller seen through Method.invoke is a boot class, so load with
+      // this class's loader, which is what the JDK uses for this call.
+      if (method.equals(FOR_NAME))
+        return Class.forName((String) args[0], true, Reflector0.class.getClassLoader());
       return method.invoke(obj, args);
     } catch (InvocationTargetException ex)
     {
