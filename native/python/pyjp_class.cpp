@@ -565,6 +565,9 @@ int PyJPClass_init(PyObject *self, PyObject *args, PyObject *kwargs)
 		{
 			PyObject *item = PyTuple_GetItem(bases, i);
 			JPClass *cls = PyJPClass_getJPClass(item);
+			// shutdownJVM() frees the class.
+			if (cls != nullptr)
+				_ASSERT_JVM_RUNNING(JPContext_global);
 			if (cls != nullptr && cls->isFinal())
 			{
 				PyErr_Format(PyExc_TypeError, "Cannot extend final class '%s'",

@@ -1,0 +1,3 @@
+Fixed a read of freed memory, which could crash, when a Java field is deleted
+(``del obj.field``) after :obj:`jpype.shutdownJVM`.  It raises
+``JVMNotRunning``, as reading and setting the field do.
