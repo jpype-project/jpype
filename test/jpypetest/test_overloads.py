@@ -645,6 +645,15 @@ class ObjectOverloadsTestCase(common.JPypeTestCase):
         # A list is no object in Java.
         self.assertEqual(obj.equals(["a", "b"]), "Spread.equals(T...) 2")
 
+    def testNoInfinity(self):
+        """A large number goes to the overload that keeps it."""
+        hashes = [JObject(JClass(name + 'Impl')(), JClass(name))
+                  for name in ('jpype.overloads.ObjectOverloads$Hashes',
+                               'jpype.overloads.ObjectOverloads$HashesObject')]
+        for _ in range(2):
+            self.assertEqual([obj.hashCode(1e300) for obj in hashes], list(self.cls.javaHashes()))
+            self.assertEqual(hashes[0].hashCode(1.5), "Hashes.hashCode(float) 1.5")
+
     def testDeclaredAgain(self):
         """An interface that overloads nothing keeps Object's methods."""
         obj = JObject(self.impl, self.Same)

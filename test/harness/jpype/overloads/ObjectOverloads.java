@@ -202,6 +202,48 @@ public class ObjectOverloads
     };
   }
 
+  public interface Hashes
+  {
+    default String hashCode(float a)
+    {
+      return "Hashes.hashCode(float) " + a;
+    }
+
+    default String hashCode(Double a)
+    {
+      return "Hashes.hashCode(Double) " + a;
+    }
+  }
+
+  public interface HashesObject
+  {
+    default String hashCode(float a)
+    {
+      return "HashesObject.hashCode(float) " + a;
+    }
+
+    default String hashCode(Object a)
+    {
+      return "HashesObject.hashCode(Object) " + a;
+    }
+  }
+
+  public static class HashesImpl implements Hashes
+  {
+  }
+
+  public static class HashesObjectImpl implements HashesObject
+  {
+  }
+
+  public static String[] javaHashes()
+  {
+    return new String[]
+    {
+      ((Hashes) new HashesImpl()).hashCode(1e300), ((HashesObject) new HashesObjectImpl()).hashCode(1e300)
+    };
+  }
+
   public static class OfNumberImpl implements OfNumber
   {
   }

@@ -14,6 +14,7 @@
    See NOTICE file for details.
  *****************************************************************************/
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include "jpype.h"
 #include "jp_arrayclass.h"
@@ -384,6 +385,23 @@ bool JPMethod::isRounding(JPMethodMatch& match, JPMethodMatch& record)
 	{
 		if (match.m_Arguments[i].getJPClass() == nullptr
 				&& isRounded(JPContext_global, record.m_Arguments[i], getUnboxedType(match, i)))
+			return true;
+	}
+	return false;
+}
+
+bool JPMethod::isInfinite(JPMethodMatch& match)
+{
+	for (size_t i = match.m_Skip; i < match.m_Arguments.size(); i++)
+	{
+		JPMatch& arg = match.m_Arguments[i];
+		if (arg.getJPClass() != nullptr || !(PyFloat_Check(arg.object) || PyLong_Check(arg.object))
+				|| getUnboxedType(match, i) != JPContext_global->_float)
+			continue;
+		arg.contentDependent = true;
+		double value = PyFloat_AsDouble(arg.object);
+		PyErr_Clear();
+		if (std::isfinite(value) && std::isinf((float) value))
 			return true;
 	}
 	return false;

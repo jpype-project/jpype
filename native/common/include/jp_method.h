@@ -90,6 +90,10 @@ public:
 	 * the value.
 	 */
 	bool isRounding(JPMethodMatch& match, JPMethodMatch& record);
+
+	/** Check if a match makes Infinity of a Python number that is too large
+	 * for a float. */
+	bool isInfinite(JPMethodMatch& match);
 	JPPyObject invoke(JPJavaFrame &frame, JPMethodMatch& match, JPPyObjectVector& arg, bool instance);
 	JPPyObject invokeCallerSensitive(JPMethodMatch& match, JPPyObjectVector& arg, bool instance);
 	jobject getReceiver(JPJavaFrame& frame, JPMethodMatch& match);

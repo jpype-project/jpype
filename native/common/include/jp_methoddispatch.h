@@ -88,6 +88,14 @@ private:
 	bool isObjectCall(JPJavaFrame& frame, const JPMethodMatch& match, JPPyObjectVector& arg,
 			bool callInstance);
 
+	/** Check if one overload would make Infinity of a number that another one
+	 * takes as it is.
+	 *
+	 * @param match is a working copy.
+	 */
+	bool isInfinityAvoidable(JPJavaFrame& frame, JPMethodMatch& match, JPPyObjectVector& arg,
+			bool callInstance);
+
 	/** Find the method Java would call without packing any argument into a
 	 * variable arity array.
 	 *
