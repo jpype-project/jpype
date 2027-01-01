@@ -79,6 +79,39 @@ class ConnectionTypeinfoTestCase(common.JPypeTestCase):
             cx.typeinfo
 
 
+class CursorParametersTestCase(common.JPypeTestCase):
+
+    def _cursor(self, params):
+        cx = mock.MagicMock(spec=dbapi2.Connection)
+        cx._jcx = mock.MagicMock()
+        cur = dbapi2.Cursor(cx)
+        meta = mock.MagicMock()
+        meta.getParameterCount.return_value = len(params)
+        meta.getParameterTypeName.side_effect = lambda i: params[i - 1][0]
+        meta.getParameterType.side_effect = lambda i: params[i - 1][1]
+        meta.getParameterMode.side_effect = lambda i: params[i - 1][2]
+        meta.getPrecision.side_effect = lambda i: params[i - 1][3]
+        meta.getScale.side_effect = lambda i: params[i - 1][4]
+        meta.isNullable.side_effect = lambda i: params[i - 1][5]
+        cur._statement = mock.MagicMock()
+        cur._statement.getParameterMetaData.return_value = meta
+        return cur
+
+    def test_parameters_unknown_type_falls_back_to_other(self):
+        # Missing JDBC type codes (e.g. STRUCT = 2002) and vendor codes
+        # (e.g. Oracle -101) must not fail the whole parameter description.
+        cur = self._cursor([
+            ("VARCHAR", 12, 1, 50, 0, 1),
+            ("STRUCT", 2002, 1, 0, 0, 0),
+            ("TIMESTAMPTZ", -101, 1, 0, 0, 0),
+        ])
+        self.assertEqual(cur.parameters, [
+            ("VARCHAR", dbapi2.VARCHAR, 1, 50, 0, 1),
+            ("STRUCT", dbapi2.OTHER, 1, 0, 0, 0),
+            ("TIMESTAMPTZ", dbapi2.OTHER, 1, 0, 0, 0),
+        ])
+
+
 class CursorExecuteManyRepeatTestCase(common.JPypeTestCase):
 
     def _cursor(self, batch):

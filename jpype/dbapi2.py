@@ -942,7 +942,7 @@ class Cursor(object):
         meta = self._statement.getParameterMetaData()
         for i in range(1, meta.getParameterCount() + 1):
             desc.append((str(meta.getParameterTypeName(i)),
-                         _registry[meta.getParameterType(i)],
+                         _registry.get(meta.getParameterType(i), OTHER),
                          meta.getParameterMode(i),
                          meta.getPrecision(i),
                          meta.getScale(i),
