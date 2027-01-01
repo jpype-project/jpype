@@ -22,6 +22,7 @@ import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.nio.Buffer;
 import java.nio.ByteOrder;
+import java.nio.file.InvalidPathException;
 import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -601,7 +602,13 @@ public class JPypeContext
     String[] paths = System.getProperty("java.class.path").split(File.pathSeparator);
     for (String path : paths)
     {
-      INSTANCE.classLoader.scanJar(Paths.get(path));
+      try
+      {
+        INSTANCE.classLoader.scanJar(Paths.get(path));
+      } catch (InvalidPathException ex)
+      {
+        // Java can't open this entry, so there is nothing to scan
+      }
     }
   }
 
