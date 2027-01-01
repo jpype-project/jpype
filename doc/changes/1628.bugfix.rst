@@ -1,0 +1,3 @@
+Restored signature spacing, indented descriptions, and parameter and exception
+sections in docstrings generated from Javadoc pages with a scroll wrapper.
+Fixed type parameters appearing as method references in signatures.
