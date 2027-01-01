@@ -15,8 +15,9 @@
 #   See NOTICE file for details.
 #
 # *****************************************************************************
+import _jpype
 import jpype
-from jpype import JString, java, JArray, JClass, JByte, JShort, JInt, JLong, JFloat, JDouble, JChar, JBoolean, JObject
+from jpype import JString, java, JArray, JClass, JByte, JShort, JInt, JLong, JFloat, JDouble, JChar, JBoolean, JObject, JProxy
 import sys
 import time
 import common
@@ -479,6 +480,230 @@ class OverloadTestCase(common.JPypeTestCase):
         print("=== End Diagnostic ===\n")
 
 
+class ObjectOverloadsTestCase(common.JPypeTestCase):
+    """An interface that overloads a method of java.lang.Object has the
+    overload and Object's own method, as its implementations do."""
+
+    def setUp(self):
+        common.JPypeTestCase.setUp(self)
+        self.cls = JClass('jpype.overloads.ObjectOverloads')
+        self.Base = JClass('jpype.overloads.ObjectOverloads$Base')
+        self.Derived = JClass('jpype.overloads.ObjectOverloads$Derived')
+        self.Same = JClass('jpype.overloads.ObjectOverloads$Same')
+        self.impl = JClass('jpype.overloads.ObjectOverloads$Impl')()
+
+    def check(self, obj):
+        self.assertEqual(obj.toString(1), "Base.toString(int)")
+        self.assertEqual(obj.toString(), "impl")
+        self.assertEqual(str(obj), "impl")
+        self.assertEqual(obj.hashCode(1), 2)
+        self.assertEqual(obj.hashCode(), 7)
+        self.assertIs(obj.equals("s"), True)
+        self.assertIs(obj.equals(java.lang.Object()), False)
+        self.assertIs(obj.equals(obj), True)
+        self.assertEqual(obj.notify(java.lang.Object()), "Base.notify(Object)")
+        self.assertEqual(obj.wait("s"), "Base.wait(String)")
+        with self.assertRaises(java.lang.IllegalMonitorStateException):
+            obj.notify()
+
+    def testAnonymous(self):
+        obj = self.cls.base()
+        self.assertIs(type(obj), self.Base)
+        self.check(obj)
+        self.assertIs(obj.equals(None), True)
+
+    def testCast(self):
+        obj = JObject(self.impl, self.Base)
+        self.assertIs(type(obj), self.Base)
+        self.check(obj)
+
+    def testDerivedInterface(self):
+        obj = JObject(self.impl, self.Derived)
+        self.assertIs(type(obj), self.Derived)
+        self.check(obj)
+        self.assertIs(obj.equals(None), True)  # the String one, as in Java
+        self.assertEqual(obj.toString("s"), "Derived.toString(String)")
+
+    def testPublicClass(self):
+        self.check(self.impl)
+        self.assertEqual(self.impl.toString("s"), "Derived.toString(String)")
+
+    def testUnbound(self):
+        self.assertEqual(self.Base.toString(self.impl, 1), "Base.toString(int)")
+        self.assertIs(self.Base.equals(self.impl, "s"), True)
+        # Any object can still be passed to the methods of Object.
+        o = java.lang.Object()
+        for interface in (self.Base, self.Derived, self.Same):
+            self.assertIs(interface.equals(o, o), True)
+            self.assertEqual(interface.hashCode(o), o.hashCode())
+
+    def testVariableArity(self):
+        """The method of Object goes before one of variable arity."""
+        impl = JClass('jpype.overloads.ObjectOverloads$VariableImpl')()
+        interface = JClass('jpype.overloads.ObjectOverloads$Variable')
+        for obj in (impl, JObject(impl, interface)):
+            with self.subTest(cls=type(obj)):
+                self.assertEqual(obj.toString(), "impl")
+                self.assertEqual(obj.hashCode(), 7)
+                with self.assertRaises(java.lang.IllegalMonitorStateException):
+                    obj.wait()
+                self.assertEqual(obj.toString("s"), "Variable.toString(Object...)")
+                self.assertEqual(obj.hashCode(1, 2), -1)
+                self.assertEqual(obj.wait("s"), "Variable.wait(String...)")
+
+    def testTypeVariable(self):
+        """A method that takes more than in Java because its type variable is
+        erased does not hide Object's."""
+        i = JClass('java.lang.Integer')(1)
+        d = JClass('java.lang.Double')(1.5)
+        s = JString("a")
+        generic, integer = self.cls.generic(), self.cls.genericInteger()
+        calls = [(generic, 'equals', d), (generic, 'equals', i, i), (generic, 'equals', i, i, i),
+                 (generic, 'hashCode', i),
+                 (integer, 'equals', d), (integer, 'equals', i), (integer, 'equals', s),
+                 (integer, 'equals', i, i)]
+        expected = list(self.cls.javaGeneric())
+        self.assertEqual([getattr(obj, name)(*args) for obj, name, *args in calls], expected)
+        self.assertEqual([getattr(type(obj), name)(obj, *args) for obj, name, *args in calls],
+                         expected)
+
+    def testNotANumber(self):
+        """A Boolean or Character is no Number, so Object's method takes it."""
+        impl = JClass('jpype.overloads.ObjectOverloads$OfNumberImpl')()
+        interface = JClass('jpype.overloads.ObjectOverloads$OfNumber')
+        Number = JClass('java.lang.Number')
+        for obj in (impl, JObject(impl, interface)):
+            for value in (java.lang.Boolean(True), java.lang.Character('a'), JBoolean(True),
+                          JObject(None, java.lang.Boolean)):
+                with self.subTest(cls=type(obj), value=type(value)):
+                    self.assertIs(obj.equals(value), False)
+                    self.assertEqual(Number._canConvertToJava(value), 'none')
+            for value in (java.lang.Integer(1), JInt(1), java.lang.Double(1.5)):
+                with self.subTest(cls=type(obj), value=type(value)):
+                    self.assertEqual(obj.equals(value), "OfNumber.equals(Number)")
+        # A list cannot convert them either.
+        for value in (java.lang.Boolean(True), java.lang.Character('a')):
+            with self.assertRaises(TypeError):
+                JArray(Number)([value])
+
+    def testLargeInt(self):
+        """An int is not rounded to a double where Object's method is there."""
+        impl = JClass('jpype.overloads.ObjectOverloads$OfDoubleImpl')()
+        interface = JClass('jpype.overloads.ObjectOverloads$OfDouble')
+        for obj in (impl, JObject(impl, interface)):
+            for _ in range(2):
+                for value in (1, 2**53):
+                    self.assertEqual(obj.equals(value), "OfDouble.equals(Double) %d" % value)
+                for value in (2**53 + 1, 2**64 + 1):
+                    with self.subTest(cls=type(obj), value=value):
+                        with self.assertRaisesRegex(TypeError, "Ambiguous"):
+                            obj.equals(value)
+        impl = JClass('jpype.overloads.ObjectOverloads$OfDoublesImpl')()
+        interface = JClass('jpype.overloads.ObjectOverloads$OfDoubles')
+        for obj in (impl, JObject(impl, interface)):
+            with self.subTest(cls=type(obj)):
+                self.assertIs(obj.equals(2**53 + 1), False)
+                with self.assertRaises((TypeError, OverflowError)):
+                    obj.equals(2**64 + 1)
+
+    def testLargeIntFloat(self):
+        """A float has fewer digits than a double."""
+        impl = JClass('jpype.overloads.ObjectOverloads$OfFloatImpl')()
+        interface = JClass('jpype.overloads.ObjectOverloads$OfFloat')
+        for obj in (impl, JObject(impl, interface)):
+            with self.subTest(cls=type(obj)):
+                self.assertEqual(obj.equals(2**24), "OfFloat.equals(Float) %d" % 2**24)
+                with self.assertRaisesRegex(TypeError, "Ambiguous"):
+                    obj.equals(2**24 + 1)
+
+    @common.requireNumpy
+    def testLargeIntNumpy(self):
+        import numpy as np
+        name = 'jpype.overloads.ObjectOverloads$OfDouble'
+        obj = JObject(JClass(name + 'Impl')(), JClass(name))
+        for _ in range(2):
+            self.assertEqual(obj.equals(np.int64(5)), "OfDouble.equals(Double) 5")
+            for value in (np.int64(2**53 + 1), np.uint64(2**53 + 1)):
+                with self.subTest(type=type(value)):
+                    with self.assertRaisesRegex(TypeError, "Ambiguous"):
+                        obj.equals(value)
+
+    def testLargeIntOwnMethod(self):
+        """A class that declares the overload itself was always called."""
+        obj = JClass('jpype.overloads.ObjectOverloads$OwnDouble')()
+        self.assertEqual(obj.equals(2**53 + 1), "OwnDouble.equals(Double) %d" % 2**53)
+
+    def testTypeVariableArray(self):
+        """An array goes to Object's method, as it may not be a T[]."""
+        name = 'jpype.overloads.ObjectOverloads$'
+        obj = JObject(JClass(name + 'OfSpread')(), JClass(name + 'Spread'))
+        array = JArray(JObject)(["a", java.lang.Integer(1)])
+        a = JString("a")
+        for _ in range(2):
+            self.assertEqual([obj.equals(array), obj.equals(JObject(a, java.lang.Object)), obj.equals(a, a)],
+                             list(self.cls.javaSpread()))
+        # A list is no object in Java.
+        self.assertEqual(obj.equals(["a", "b"]), "Spread.equals(T...) 2")
+
+    def testNoInfinity(self):
+        """A large number goes to the overload that keeps it."""
+        hashes = [JObject(JClass(name + 'Impl')(), JClass(name))
+                  for name in ('jpype.overloads.ObjectOverloads$Hashes',
+                               'jpype.overloads.ObjectOverloads$HashesObject')]
+        for _ in range(2):
+            self.assertEqual([obj.hashCode(1e300) for obj in hashes], list(self.cls.javaHashes()))
+            self.assertEqual(hashes[0].hashCode(1.5), "Hashes.hashCode(float) 1.5")
+
+    def testNoInfinityBoolean(self):
+        """A boolean does not keep a large int."""
+        for obj in self.cls.floats():
+            for value in (2**200, 10**39):
+                with self.subTest(cls=type(obj), value=value):
+                    with self.assertRaisesRegex(TypeError, "Ambiguous"):
+                        obj.toString(value)
+        with self.assertRaisesRegex(TypeError, "Ambiguous"):
+            self.cls.floatOrDoubleBoolean().toString(1e300, 5)
+
+    def testIndexError(self):
+        """An error of __index__ is raised, whenever it happens."""
+        class Index:
+            def __init__(self, error=None, fail=0):
+                self.error = error
+                self.fail = fail
+                self.calls = 0
+
+            def __index__(self):
+                self.calls += 1
+                if self.calls == self.fail:
+                    raise self.error("index")
+                return 5
+        name = 'jpype.overloads.ObjectOverloads$OfDouble'
+        obj = JObject(JClass(name + 'Impl')(), JClass(name))
+        value = Index()
+        self.assertEqual(obj.equals(value), "OfDouble.equals(Double) 5")
+        self.assertEqual(value.calls, 2)
+        for error in (KeyboardInterrupt, ValueError, TypeError):
+            for fail in (1, 2):
+                with self.subTest(error=error, fail=fail), self.assertRaisesRegex(error, "index"):
+                    obj.equals(Index(error, fail))
+
+    def testBoxedArray(self):
+        """An array goes to the overload if its type is known."""
+        name = 'jpype.overloads.ObjectOverloads$OfIntegers'
+        obj = JObject(JClass(name + 'Impl')(), JClass(name))
+        array = JArray(java.lang.Integer)([1, 2])
+        self.assertEqual(obj.equals(array), self.cls.javaIntegers())
+
+    def testDeclaredAgain(self):
+        """An interface that overloads nothing keeps Object's methods."""
+        obj = JObject(self.impl, self.Same)
+        self.assertEqual(obj.toString(), "impl")
+        self.assertIs(obj.equals("s"), False)
+        self.assertIs(obj.equals(obj), True)
+        for interface in (self.Same, java.util.List, java.util.Comparator):
+            self.assertEqual(str(interface.equals), "java.lang.Object.equals")
+
+
 class OverloadDispatchCacheTestCase(common.JPypeTestCase):
     """Regression tests for JPMethodDispatch::findOverload's single-slot
     overload cache.
@@ -566,6 +791,288 @@ class DispatchCacheHierarchyTestCase(common.JPypeTestCase):
         self.assertEqual(Inherited.g(1), "StaticBase.g(Object)")
         self.assertEqual(Base.g("s"), "StaticBase.g(Object)")
         self.assertEqual(Inherited.g("s"), "StaticSub.g(String)")
+
+
+class DispatchCacheContentsTestCase(common.JPypeTestCase):
+    """When the overload chosen depends on an argument's contents (a
+    sequence's elements, a string's length, a proxy's interfaces, a
+    function's defaults, an instance attribute), it must not come from the
+    cache of an earlier call with the same argument types (#1642)."""
+
+    def setUp(self):
+        common.JPypeTestCase.setUp(self)
+        self.Contents = JClass('jpype.overloads.DispatchCache$Contents')
+
+    def kinds(self):
+        import array
+        yield "list", [1.5], [1, 2]
+        yield "tuple", (1.5,), (1, 2)
+        yield "array", array.array('d', [1.5]), array.array('q', [1, 2])
+        yield "memoryview", memoryview(array.array('d', [1.5])), memoryview(array.array('q', [1, 2]))
+        try:
+            import numpy as np
+        except ImportError:
+            return
+        yield "ndarray", np.array([1.5]), np.array([1, 2], dtype=np.int64)
+
+    def testContentsDecide(self):
+        for name, floats, ints in self.kinds():
+            with self.subTest(kind=name):
+                with self.assertRaisesRegex(TypeError, "Ambiguous"):
+                    self.Contents.h(ints)
+                self.assertEqual(self.Contents.h(floats), "h(double[])")
+                with self.assertRaisesRegex(TypeError, "Ambiguous"):
+                    self.Contents.h(ints)
+                self.assertEqual(self.Contents.h(floats), "h(double[])")
+
+    def checkHistory(self, method, ambiguous, other):
+        # A call that is ambiguous on its own stays ambiguous after a call
+        # with an argument of the same type that resolves.
+        with self.assertRaisesRegex(TypeError, "Ambiguous"):
+            method(ambiguous)
+        method(other)
+        with self.assertRaisesRegex(TypeError, "Ambiguous"):
+            method(ambiguous)
+
+    def callCached(self, method, arg):
+        # Call twice. When the build is instrumented, the second call must
+        # come from the cache: the fault fires if it resolves its overload.
+        # The fault is armed only around that call, so a failure here
+        # cannot reach the next one.  Without _jpype.fault it only calls
+        # twice and does not check the cache.
+        method(arg)
+        if not hasattr(_jpype, "fault"):
+            return method(arg)
+        _jpype.fault("JPMethodDispatch::findOverload::resolve")
+        try:
+            return method(arg)
+        finally:
+            _jpype.fault(None)
+
+    def testStringLength(self):
+        # A one character string also converts to char.
+        self.checkHistory(self.Contents.c, "a", "abc")
+        self.assertEqual(self.Contents.c("abc"), "c(Object)")
+
+    def testBytesLength(self):
+        # A bytes of length one also converts to char.
+        self.checkHistory(self.Contents.c, b"a", b"abc")
+        self.assertEqual(self.Contents.c(b"abc"), "c(Object)")
+
+    def testProxyInterfaces(self):
+        run = JProxy("java.lang.Runnable", dict={"run": lambda: None})
+        both = JProxy(["java.lang.Runnable", "java.util.concurrent.Callable"],
+                      dict={"run": lambda: None, "call": lambda: 1})
+        self.checkHistory(self.Contents.r, both, run)
+        self.assertEqual(self.Contents.r(run), "r(Runnable)")
+
+    def testFunctionDefaults(self):
+        import types
+
+        def g(x=None):
+            return x
+        h = types.FunctionType(g.__code__, globals(), "h", None)
+        self.checkHistory(self.Contents.f, g, h)
+        self.assertEqual(self.Contents.f(h), "f(Function)")
+
+    def testBoundMethodDefaults(self):
+        # A bound method is hashed by its function and that function's
+        # defaults, which can change between two calls.
+        class Holder:
+            def g(self, x=None):
+                return x
+        bound = Holder().g
+        Holder.g.__defaults__ = None
+        try:
+            self.assertEqual(self.Contents.f(bound), "f(Function)")
+            Holder.g.__defaults__ = (None,)
+            with self.assertRaisesRegex(TypeError, "Ambiguous"):
+                self.Contents.f(bound)
+        finally:
+            Holder.g.__defaults__ = None
+
+    def testProtocolInstance(self):
+        # SupportsPath is a runtime checkable protocol, which checks the
+        # instance for __fspath__.
+        class Num(float):
+            pass
+        plain, pathlike = Num(1.0), Num(1.0)
+        pathlike.__fspath__ = lambda: "/tmp"
+        self.checkHistory(self.Contents.p, pathlike, plain)
+        self.assertEqual(self.Contents.p(plain), "p(Number)")
+
+    def testAttributeConversion(self):
+        Box = JClass('jpype.overloads.DispatchCache$Box')
+
+        @jpype.JConversion(Box, attribute="as_box")
+        def _toBox(jcls, obj):
+            return Box()
+
+        class Num(float):
+            pass
+        plain, boxlike = Num(1.0), Num(1.0)
+        boxlike.as_box = True
+        self.checkHistory(self.Contents.b, boxlike, plain)
+        self.assertEqual(self.Contents.b(plain), "b(Number)")
+
+    def testMetaclassInstanceCheck(self):
+        Meta = JClass('jpype.overloads.DispatchCache$Meta')
+
+        class Checks(type):
+            def __instancecheck__(cls, obj):
+                return getattr(obj, "marked", False)
+
+        class Marked(metaclass=Checks):
+            pass
+
+        @jpype.JConversion(Meta, instanceof=Marked)
+        def _toMeta(jcls, obj):
+            return jcls()
+
+        class Num(float):
+            pass
+        plain, marked = Num(1.0), Num(1.0)
+        marked.marked = True
+        self.checkHistory(self.Contents.m, marked, plain)
+        self.assertEqual(self.Contents.m(plain), "m(Number)")
+
+    def testWeakProxyForwardsAttributes(self):
+        # A weak proxy has no instance dictionary but reads its referent's
+        # attributes, so what it matches is not decided by its type.
+        # Ordinary str, int and list calls staying cached is pinned by
+        # testTypeDecidedStillCached.
+        import weakref
+        Meta = JClass('jpype.overloads.DispatchCache$Meta')
+
+        class Checks(type):
+            def __instancecheck__(cls, obj):
+                return getattr(obj, "marked", False)
+
+        class Marked(metaclass=Checks):
+            pass
+
+        @jpype.JConversion(Meta, instanceof=Marked)
+        def _toMeta(jcls, obj):
+            return jcls()
+
+        class Marker:
+            def __index__(self):
+                return 1
+
+        class Plain:
+            def __index__(self):
+                return 1
+        marked, plain = Marker(), Plain()
+        marked.marked = True
+        # Both overloads apply to the marked proxy only.
+        self.checkHistory(self.Contents.m, weakref.proxy(marked),
+                          weakref.proxy(plain))
+        self.assertEqual(self.Contents.m(weakref.proxy(plain)), "m(Number)")
+
+    def protocol(self):
+        from typing import Protocol, runtime_checkable
+
+        @runtime_checkable
+        class HasZ(Protocol):
+            z: int
+        return HasZ
+
+    def testExactProtocol(self):
+        Exact = JClass('jpype.overloads.DispatchCache$Exact')
+
+        @jpype.JConversion(Exact, exact=self.protocol())
+        def _toExact(jcls, obj):
+            return jcls()
+
+        class Num(float):
+            pass
+        plain, withz = Num(1.0), Num(1.0)
+        withz.z = 1
+        self.checkHistory(self.Contents.x, withz, plain)
+        self.assertEqual(self.Contents.x(plain), "x(Number)")
+
+    def testExcludedProtocol(self):
+        Excluded = JClass('jpype.overloads.DispatchCache$Excluded')
+
+        class Num(float):
+            pass
+
+        @jpype.JConversion(Excluded, instanceof=Num, excludes=self.protocol())
+        def _toExcluded(jcls, obj):
+            return jcls()
+
+        plain, withz = Num(1.0), Num(1.0)
+        withz.z = 1
+        # Without z both overloads apply; with z only Number does.
+        self.checkHistory(self.Contents.e, plain, withz)
+        self.assertEqual(self.Contents.e(withz), "e(Number)")
+
+    def testUnusualArguments(self):
+        # Arguments whose __class__ raises or is not their real type are
+        # hashed by their real type.
+        import gc
+        import weakref
+
+        class Target:
+            pass
+        target = Target()
+        dead = weakref.proxy(target)
+        del target
+        gc.collect()
+        with self.assertRaises(TypeError):
+            JClass("java.lang.String").valueOf(dead)
+
+        class Bad(float):
+            @property  # type: ignore[misc]
+            def __class__(self):
+                raise RuntimeError("no class")
+        self.assertEqual(self.callCached(JClass("java.lang.Math").abs,
+                                         Bad(-1.5)), 1.5)
+
+    @common.requireInstrumentation
+    def testTypeDecidedStillCached(self):
+        # The fault fires if the call resolves its overload instead of
+        # using the cache.
+        String = JClass("java.lang.String")
+        run = JProxy("java.lang.Runnable", dict={"run": lambda: None})
+
+        @jpype.JImplements("java.lang.Runnable")
+        class Task:
+            @jpype.JOverride
+            def run(self):
+                pass
+        builder = JClass("java.lang.StringBuilder")()
+        cached = [(String.valueOf, a) for a in ("abc", run, Task())]
+        cached += [(builder.append, a) for a in ("a", "abc")]
+        cached += [(JClass("java.lang.Math").abs, a) for a in (1, 1.5)]
+        # File(File, String) tries the SupportsPath protocol, which a str
+        # cannot vary per object.
+        cached.append((lambda a: JClass("java.io.File")(a, "b"), "a"))
+        for method, arg in cached:
+            with self.subTest(arg=arg):
+                method(arg)
+                _jpype.fault("JPMethodDispatch::findOverload::resolve")
+                try:
+                    method(arg)
+                finally:
+                    _jpype.fault(None)
+        self.Contents.h([1.5])
+        _jpype.fault("JPMethodDispatch::findOverload::resolve")
+        try:
+            with self.assertRaises(SystemError):
+                self.Contents.h([1.5])
+        finally:
+            _jpype.fault(None)
+
+    def testJavaArrayStillCached(self):
+        # Java arrays convert by type, and keep resolving correctly.
+        JL = JArray(JLong)
+        JD = JArray(JDouble)
+        for _ in range(3):
+            self.assertEqual(self.callCached(self.Contents.h, JD([1.5])),
+                             "h(double[])")
+            self.assertEqual(self.callCached(self.Contents.h, JL([1, 2])),
+                             "h(long[])")
 
 
 class VarArgsHierarchyTestCase(common.JPypeTestCase):
