@@ -88,7 +88,7 @@ os._exit(0)
 # From 3.14 Python parks such a thread itself and never ends it with
 # pthread_exit, so this can't happen.  The GC now reads the frames of every
 # thread, some of which are on the C stack.  The test unwinds that stack while
-# the interpreter still runs, and the gc.collect() above would crash on it.
+# the interpreter still runs, and the gc.collect() above can crash on it.
 @unittest.skipIf(sys.version_info >= (3, 14), "Python does not unwind threads")
 @unittest.skipIf(platform.libc_ver()[0] != "glibc", "needs glibc pthread_exit")
 @unittest.skipIf(sys.platform in ("win32", "android") or
@@ -132,8 +132,15 @@ class Target(SlowDel):
     def run(self):
         pass
 
-def released():
+def make():
     jpype.JObject(Target(), "java.lang.Runnable")
+
+def released():
+    # Without the GIL, Python may run a __del__ on the thread that made the
+    # object, as long as that thread is alive.
+    thread = threading.Thread(target=make)
+    thread.start()
+    thread.join()
 
 def collected():
     obj = SlowDel()
