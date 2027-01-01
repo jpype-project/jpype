@@ -498,9 +498,15 @@ def startJVM(
         _jpype.startup(jvmpath, tuple(jvm_args + extra_jvm_args),
                        ignoreUnrecognized, convertStrings, interrupt, tmp)
         # Collect required resources for operation
-        initializeResources(
-            worker_started=threading.current_thread() is not threading.main_thread()
-        )
+        worker_started = threading.current_thread() is not threading.main_thread()
+        try:
+            initializeResources(worker_started=worker_started)
+        except BaseException:
+            # It may have failed before it made this thread a daemon for Java.
+            # The process could then not end, see initializeResources().
+            if worker_started:
+                _jpype.detachThreadFromJVM()
+            raise
         # Restore locale
         for i, j in zip(categories, prior):
             try:

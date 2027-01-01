@@ -17,6 +17,7 @@
 # *****************************************************************************
 import subprocess
 import sys
+import textwrap
 import unittest
 import jpype
 import subrun
@@ -163,6 +164,68 @@ finally:
 
     def testWhileStartingThreadIsAlive(self):
         self._check_shutdown(True)
+
+
+class ExitAfterFailedStartTest(unittest.TestCase):
+    """The process ends after a start that failed once the JVM was created,
+    whichever thread it ran on."""
+
+    def _run(self, body):
+        script = """
+import shutil, sys, tempfile, threading, zipfile
+from pathlib import Path
+import jpype, jpype._core
+
+def useJarWithout(skip):
+    # startJVM looks for the jar relative to its own file
+    original = Path(jpype._core.__file__).resolve().parent.parent / "org.jpype.jar"
+    with zipfile.ZipFile(original) as src, zipfile.ZipFile(tmp / "org.jpype.jar", "w") as dst:
+        for name in src.namelist():
+            if not name.startswith(skip):
+                dst.writestr(name, src.read(name))
+    jpype._core.__file__ = str(tmp / "jpype" / "_core.py")
+
+def start():
+    try:
+        jpype.startJVM()
+    except Exception as ex:
+        print("failed", type(ex).__name__, ex, flush=True)
+
+def startOnWorker():
+    worker = threading.Thread(target=start)
+    worker.start()
+    worker.join()
+
+tmp = Path(tempfile.mkdtemp())
+try:
+""" + textwrap.indent(textwrap.dedent(body), "    ") + """
+finally:
+    # The JVM keeps the jar open, so Windows can't delete it
+    shutil.rmtree(tmp, ignore_errors=True)
+"""
+        result = subprocess.run(
+            [sys.executable, "-c", script], capture_output=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(b"failed", result.stdout)
+        return result.stdout
+
+    def testSupportLibraryNotLoaded(self):
+        for start in ("start()", "startOnWorker()"):
+            with self.subTest(start=start):
+                out = self._run("useJarWithout('org/jpype/'); " + start)
+                self.assertIn(b"org.jpype", out)
+
+    def testCustomizerFails(self):
+        # The native part of the start succeeds here
+        for start in ("start()", "startOnWorker()"):
+            with self.subTest(start=start):
+                out = self._run("""\
+                    @jpype.JImplementationFor("java.lang.Exception")
+                    class Customizer:
+                        def __jclass_init__(cls):
+                            raise ValueError("customizer failed")
+                    """ + start)
+                self.assertIn(b"ValueError customizer failed", out)
 
 
 class ShutdownParkedDaemonProxyTest(unittest.TestCase):

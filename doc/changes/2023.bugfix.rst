@@ -1,0 +1,1 @@
+Fixed a hang at exit after :obj:`jpype.startJVM` failed on a Python worker thread when the JVM had already been created.
