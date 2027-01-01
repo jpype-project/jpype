@@ -90,6 +90,11 @@ class BoxedOverloadTestCase(common.JPypeTestCase):
 
     def testNotRounded(self):
         self.assertEqual(self.cls.Two.f(1, 2**24 + 1), "Long, int 16777217")
+        for value in (2**53 + 1, 2**60 + 1, -2**53 - 1):
+            try:
+                self.assertEqual(self.cls.Three.f(value), "Object")
+            except TypeError:
+                pass
 
     def testTypeVariable(self):
         """The other method may not take the value in Java."""

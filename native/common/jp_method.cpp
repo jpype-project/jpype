@@ -519,6 +519,29 @@ bool JPMethod::isOtherBox(JPJavaFrame &frame, JPMethodMatch& match) const
 	return false;
 }
 
+bool JPMethod::isRoundedInt(JPJavaFrame &frame, JPMethodMatch& match) const
+{
+	JPContext* context = JPContext_global;
+	for (size_t i = match.m_Skip; i < match.m_Arguments.size(); i++)
+	{
+		JPMatch& arg = match[i];
+		JPClass* type = getArgumentType(match, i);
+		if ((type != context->_float && type != context->_double) || arg.getJPClass() != nullptr
+				|| !PyIndex_Check(arg.object) || getJavaBox(frame, match, arg) == nullptr)
+			continue;
+		match.m_Hash = -1;
+		JPPyObject index = JPPyObject::call(PyNumber_Index(arg.object));
+		long long value = PyLong_AsLongLong(index.get());
+		// A value that needs more bits than the type has loses the last ones.
+		while (value != 0 && value % 2 == 0)
+			value /= 2;
+		long long limit = 1LL << (type == context->_float ? 24 : 53);
+		if (value >= limit || value <= -limit)
+			return true;
+	}
+	return false;
+}
+
 bool JPMethod::isMoreGeneral(JPJavaFrame &frame, const JPMethodMatch& match, const JPMethodMatch& otherMatch) const
 {
 	// The object of an instance method may be an argument of a static one.

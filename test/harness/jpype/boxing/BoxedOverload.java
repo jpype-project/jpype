@@ -113,6 +113,25 @@ public class BoxedOverload
     }
   }
 
+  // The last method rounds a large int too.
+  public static class Three
+  {
+    public static String f(Integer a)
+    {
+      return "Integer";
+    }
+
+    public static String f(Object a)
+    {
+      return "Object";
+    }
+
+    public static String f(double... a)
+    {
+      return "double... " + a[0];
+    }
+  }
+
   public static class Of<T>
   {
     public String f(T a)

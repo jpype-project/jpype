@@ -489,13 +489,24 @@ bool JPMethodDispatch::isHiddenByBox(JPJavaFrame& frame, JPMethodMatch& match, J
 	if (!match.m_Overload->isOtherBox(frame, match))
 		return false;
 	JPMethodMatch other = match;
-	return std::any_of(m_Overloads.begin(), m_Overloads.end(), [&](JPMethod* method)
-			{
-				return method != match.m_Overload && !method->isErased()
-						&& method->matches(frame, other, callInstance, arg) >= JPMatch::_implicit
-						&& method->isMoreGeneral(frame, other, match)
-						&& !method->isOtherBox(frame, other);
-			});
+	bool found = false;
+	for (auto & method : m_Overloads)
+	{
+		if (method == match.m_Overload || method->matches(frame, other, callInstance, arg) < JPMatch::_implicit
+				|| method->isOtherBox(frame, other))
+			continue;
+		// The call was ambiguous, and must not round an int instead.
+		if (method->isRoundedInt(frame, other))
+		{
+			match.m_Hash = -1;
+			return false;
+		}
+		found = found || (!method->isErased() && method->isMoreGeneral(frame, other, match));
+	}
+	// The choice may also depend on a value that is not rounded.
+	if (other.m_Hash == -1)
+		match.m_Hash = -1;
+	return found;
 }
 
 JPPyObject JPMethodDispatch::invoke(JPJavaFrame& frame, JPPyObjectVector& args, bool instance)
