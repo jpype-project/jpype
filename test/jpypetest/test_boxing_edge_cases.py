@@ -1,5 +1,5 @@
 import jpype
-from jpype import JClass, JInt, JLong, JObject
+from jpype import JChar, JClass, JFloat, JInt, JLong, JObject, JShort
 import common
 
 
@@ -44,3 +44,54 @@ class BoxingEdgeCaseTestCase(common.JPypeTestCase):
         self.assertEqual(result, "Integer:42")
         result = self.EdgeCaseTest.ambiguous(JLong(42))
         self.assertEqual(result, "Long:42")
+
+
+class BoxedOverloadTestCase(common.JPypeTestCase):
+    """Java calls the more general overload if it boxes to another class."""
+
+    def setUp(self):
+        common.JPypeTestCase.setUp(self)
+        self.cls = JClass("jpype.boxing.BoxedOverload")
+
+    def call(self, value):
+        return " ".join(str(f(value)) for f in (
+            self.cls.LongNumber.f, self.cls.IntegerObject.f, self.cls.FloatObject.f,
+            self.cls.BooleanObject.f, self.cls.CharacterObject.f, self.cls.Packed.f))
+
+    def testInt(self):
+        # Twice, as the choice for one int is not right for another.
+        for _ in range(2):
+            self.assertEqual(self.call(1), self.cls.javaInt())
+            self.assertEqual(self.call(2**40), self.cls.javaLong())
+
+    def testJavaValue(self):
+        self.assertEqual(self.call(JInt(1)), self.cls.javaInt())
+        self.assertEqual(self.call(JLong(2**40)), self.cls.javaLong())
+        self.assertEqual(self.call(JShort(1)), self.cls.javaShort())
+
+    def testOther(self):
+        calls = [self.cls.LongNumber.f(1.5), self.cls.FloatObject.f(1.5), self.cls.FloatObject.f(JFloat(1.5)),
+                 self.cls.IntegerObject.f(True), self.cls.BooleanObject.f(True),
+                 self.cls.CharacterObject.f("a"), self.cls.CharacterObject.f(JChar("a"))]
+        self.assertEqual(" ".join(str(s) for s in calls), self.cls.javaOther())
+
+    @common.requireNumpy
+    def testNumpy(self):
+        import numpy as np
+        self.assertEqual(self.call(np.int32(1)), self.cls.javaInt())
+        self.assertEqual(self.call(np.int64(1)), self.cls.javaLong())
+        self.assertEqual(self.call(np.int16(1)), self.cls.javaShort())
+        self.assertEqual(self.cls.LongNumber.f(np.int8(1)), "Number")
+        self.assertEqual(self.cls.FloatObject.f(np.float32(1.5)), "Float")
+
+    def testNoBoxInJava(self):
+        """Java has no type for this int, and Object would take only 64 bits."""
+        self.assertEqual(self.cls.FloatObject.f(2**70), "Float")
+
+    def testNotRounded(self):
+        self.assertEqual(self.cls.Two.f(1, 2**24 + 1), "Long, int 16777217")
+
+    def testTypeVariable(self):
+        """The other method may not take the value in Java."""
+        self.assertEqual(self.cls.OfString().f(1), "Long")
+        self.assertEqual(JClass("java.lang.Double")(1.0).compareTo(1), 0)

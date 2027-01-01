@@ -16,6 +16,7 @@
 #include "jpype.h"
 #include "jp_arrayclass.h"
 #include "jp_method.h"
+#include "jp_stringtype.h"
 #include "pyjp.h"
 
 JPMethod::JPMethod(JPJavaFrame& frame,
@@ -185,6 +186,87 @@ JPMatch::Type JPMethod::matches(JPJavaFrame &frame, JPMethodMatch& methodMatch, 
 
 	return methodMatch.m_Type;
 	JP_TRACE_OUT; // GCOVR_EXCL_LINE
+}
+
+// Get the class that Java boxes an argument to, or null if it is no value of a
+// primitive type.  An int has the type of the same literal.
+static JPClass* getJavaBox(JPJavaFrame &frame, JPMethodMatch& match, JPMatch& arg)
+{
+	JPContext* context = JPContext_global;
+	JPClass* cls = arg.getJPClass();
+	if (cls != nullptr)
+	{
+		auto* primitive = dynamic_cast<JPPrimitiveType*>( cls);
+		return primitive != nullptr ? primitive->getBoxedClass(frame) : nullptr;
+	}
+	PyObject* obj = arg.object;
+	if (PyBool_Check(obj))
+		return context->_java_lang_Boolean;
+	if (PyUnicode_Check(obj))
+		return context->_java_lang_String;
+	if (PyFloat_Check(obj))
+		return context->_java_lang_Double;
+	if (PyLong_Check(obj))
+	{
+		match.m_Hash = -1;
+		int overflow;
+		long long value = PyLong_AsLongLongAndOverflow(obj, &overflow);
+		if (overflow != 0)
+			return nullptr;
+		return value < INT32_MIN || value > INT32_MAX
+				? context->_java_lang_Long : context->_java_lang_Integer;
+	}
+	string name = Py_TYPE(obj)->tp_name;
+	if (name == "numpy.int64")
+		return context->_java_lang_Long;
+	if (name == "numpy.int32")
+		return context->_java_lang_Integer;
+	if (name == "numpy.int16")
+		return context->_java_lang_Short;
+	if (name == "numpy.int8")
+		return context->_java_lang_Byte;
+	if (name == "numpy.float32")
+		return context->_java_lang_Float;
+	return nullptr;
+}
+
+JPClass* JPMethod::getArgumentType(const JPMethodMatch& match, size_t i) const
+{
+	size_t last = m_ParameterTypes.size() - 1;
+	size_t j = i - match.m_Offset;
+	if (match.m_IsVarIndirect && j >= last)
+		return dynamic_cast<JPArrayClass*>( m_ParameterTypes[last])->getComponentType();
+	return m_ParameterTypes[j];
+}
+
+bool JPMethod::isOtherBox(JPJavaFrame &frame, JPMethodMatch& match) const
+{
+	for (size_t i = match.m_Skip; i < match.m_Arguments.size(); i++)
+	{
+		JPClass* type = getArgumentType(match, i);
+		if (dynamic_cast<JPBoxedType*>( type) == nullptr)
+			continue;
+		JPClass* box = getJavaBox(frame, match, match[i]);
+		if (box != nullptr && box != type)
+			return true;
+	}
+	return false;
+}
+
+bool JPMethod::isMoreGeneral(JPJavaFrame &frame, const JPMethodMatch& match, const JPMethodMatch& otherMatch) const
+{
+	// The object of an instance method may be an argument of a static one.
+	if (match.m_Skip != otherMatch.m_Skip)
+		return false;
+	for (size_t i = match.m_Skip; i < match.m_Arguments.size(); i++)
+	{
+		JPClass* type = getArgumentType(match, i);
+		JPClass* otherType = otherMatch.m_Overload->getArgumentType(otherMatch, i);
+		if (type != otherType && (type->isPrimitive() || otherType->isPrimitive()
+				|| !frame.IsAssignableFrom(otherType->getJavaClass(), type->getJavaClass())))
+			return false;
+	}
+	return true;
 }
 
 void JPMethod::packArgs(JPJavaFrame &frame, JPMethodMatch &match,

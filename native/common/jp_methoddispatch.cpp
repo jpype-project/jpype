@@ -93,6 +93,9 @@ bool JPMethodDispatch::findOverload(JPJavaFrame& frame, JPMethodMatch &bestMatch
 		current->matches(frame, match, callInstance, arg);
 
 		JP_TRACE("  match ended", match.m_Type);
+		if (match.m_Type == JPMatch::_implicit && m_Overloads.size() > 1
+				&& isHiddenByBox(frame, match, arg, callInstance))
+			continue;
 		if (match.m_Type == JPMatch::_exact)
 		{
 			// We can bypass the process here as there is no better match than exact.
@@ -212,6 +215,10 @@ bool JPMethodDispatch::findOverload(JPJavaFrame& frame, JPMethodMatch &bestMatch
 		JP_RAISE(PyExc_TypeError, ss.str());
 	}
 
+	// The value of an int decided, which the types do not tell.
+	if (match.m_Hash == -1)
+		bestMatch.m_Hash = -1;
+
 	if (bestMatch.m_Type >= JPMatch::_implicit && bestMatch.m_Hash != -1)
 	{
 		for (size_t i = 0; i < m_Overloads.size(); ++i)
@@ -227,6 +234,21 @@ bool JPMethodDispatch::findOverload(JPJavaFrame& frame, JPMethodMatch &bestMatch
 	JP_TRACE("Best match", bestMatch.m_Overload->toString());
 	return true;
 	JP_TRACE_OUT;
+}
+
+bool JPMethodDispatch::isHiddenByBox(JPJavaFrame& frame, JPMethodMatch& match, JPPyObjectVector& arg,
+		bool callInstance)
+{
+	if (!match.m_Overload->isOtherBox(frame, match))
+		return false;
+	JPMethodMatch other = match;
+	return std::any_of(m_Overloads.begin(), m_Overloads.end(), [&](JPMethod* method)
+			{
+				return method != match.m_Overload && !method->isErased()
+						&& method->matches(frame, other, callInstance, arg) >= JPMatch::_implicit
+						&& method->isMoreGeneral(frame, other, match)
+						&& !method->isOtherBox(frame, other);
+			});
 }
 
 JPPyObject JPMethodDispatch::invoke(JPJavaFrame& frame, JPPyObjectVector& args, bool instance)
