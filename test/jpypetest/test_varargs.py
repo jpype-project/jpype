@@ -16,6 +16,7 @@
 #
 # *****************************************************************************
 import sys
+import unittest
 import jpype
 import common
 
@@ -240,6 +241,55 @@ class VarArgsTestCase(common.JPypeTestCase):
                 return self.value
         self.checkNotRounded([Int(2**53 + 1), Index(2**53 + 1), Index(2**64 + 1)],
                              [Int(2**24 + 1), Index(2**24 + 1)])
+
+    def testFixedFirstIndexError(self):
+        """ An error of __index__ is raised, whenever it happens. """
+        class Index:
+            def __init__(self, error=None, fail=0):
+                self.error = error
+                self.fail = fail
+                self.calls = 0
+
+            def __index__(self):
+                self.calls += 1
+                if self.calls == self.fail:
+                    raise self.error("index")
+                return 5
+        F = jpype.JClass('jpype.varargs.FixedFirst')
+        value = Index()
+        self.assertEqual(F.digits(value), 'double 5.0')
+        # One for the choice and one for the conversion.
+        self.assertEqual(value.calls, 2)
+        for error in (KeyboardInterrupt, ValueError, TypeError):
+            for fail in (1, 2):
+                with self.subTest(error=error, fail=fail), self.assertRaisesRegex(error, "index"):
+                    F.digits(Index(error, fail))
+
+    @unittest.skipIf(sys.version_info < (3, 12), "needs __buffer__")
+    def testFixedFirstBufferError(self):
+        class Buffer:
+            def __index__(self):
+                return 5
+
+            def __buffer__(self, flags):
+                raise KeyboardInterrupt("buffer")
+        F = jpype.JClass('jpype.varargs.FixedFirst')
+        with self.assertRaisesRegex(KeyboardInterrupt, "buffer"):
+            F.digits(Buffer())
+
+    @common.requireNumpy
+    def testFixedFirstNumpyNoBuffer(self):
+        """ This numpy type raises ValueError when asked for its buffer. """
+        import numpy as np
+        F = jpype.JClass('jpype.varargs.FixedFirst')
+        with self.assertRaisesRegex(TypeError, 'Ambiguous'):
+            F.digits(np.array(['2020-01-01'], dtype='datetime64[D]'))
+
+    def testFixedFirstJavaDigits(self):
+        """ Java rounds its own values. """
+        F = jpype.JClass('jpype.varargs.FixedFirst')
+        self.assertEqual(F.digits(jpype.JLong(2**53 + 1)), 'double 9.007199254740992E15')
+        self.assertEqual(F.floats(jpype.JInt(2**24 + 1)), 'float 1.6777216E7')
 
     @common.requireNumpy
     def testFixedFirstNumpyDigits(self):
