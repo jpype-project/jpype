@@ -1,0 +1,3 @@
+Fixed a Java error in JPype's garbage collector callback, for example with
+little Java stack or heap left, ending the process or turning Python's cyclic
+garbage collector off for good.

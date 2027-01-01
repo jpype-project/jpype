@@ -269,9 +269,19 @@ void JPGarbageCollection::onEnd()
 			// Move up the low water
 			low_water = (low_water + high_water) / 2;
 			// Don't reset the limit if it was count triggered
-			JPJavaFrame frame = JPJavaFrame::outer();
-			frame.CallStaticVoidMethodA(_SystemClass, _gcMethodID, nullptr);
-			python_triggered++;
+			// The caller is Python's collector.  An exception passing through
+			// it would leave it marked as running, and it would never collect
+			// again.  The Java collection is only a request, so drop a Java
+			// error (no stack or no memory left, or this thread can't be
+			// attached); more growth makes the request again.
+			try
+			{
+				JPJavaFrame frame = JPJavaFrame::outer();
+				frame.CallStaticVoidMethodA(_SystemClass, _gcMethodID, nullptr);
+				python_triggered++;
+			} catch (...)
+			{
+			}
 		}
 	}
 	// GCOVR_EXCL_STOP
