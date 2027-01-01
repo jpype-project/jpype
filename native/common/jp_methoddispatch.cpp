@@ -75,7 +75,8 @@ bool JPMethodDispatch::isPackedForLess(JPJavaFrame& frame, JPMethodMatch& bestMa
 		bool callInstance) const
 {
 	return match.m_IsVarIndirect && bestMatch.m_Overload != nullptr && !bestMatch.m_IsVarIndirect
-			&& isMoreSpecific(frame, bestMatch, match, callInstance);
+			&& isMoreSpecific(frame, bestMatch, match, callInstance)
+			&& bestMatch.m_Overload->getJavaPhase(frame, bestMatch) != 0;
 }
 
 bool JPMethodDispatch::findOverload(JPJavaFrame& frame, JPMethodMatch &bestMatch, JPPyObjectVector& arg,
@@ -171,9 +172,11 @@ bool JPMethodDispatch::findOverload(JPJavaFrame& frame, JPMethodMatch &bestMatch
 		// An inherited method is never an exact match, as the object is of a
 		// subclass, but nothing fits exact arguments better.  This is an array
 		// passed to a variable arity method, or a Python float where the other
-		// method takes a Java float.
+		// method takes a Java float.  An array of a type variable is not known
+		// to be exact.
 		bool hidden = isMoreSpecific(frame, bestMatch, match, callInstance);
 		if (match.m_IsExactArguments && !match.m_IsVarIndirect
+				&& !(current->isVarArgs() && current->isErased())
 				&& current->isStatic() == bestMatch.m_Overload->isStatic()
 				&& (hidden || current->isVarArgs()
 				|| !bestMatch.m_Overload->isJavaCall(frame, bestMatch, match)))
@@ -233,10 +236,18 @@ bool JPMethodDispatch::findOverload(JPJavaFrame& frame, JPMethodMatch &bestMatch
 			if (bestMatch.m_Type < match.m_Type)
 			{
 				// but not to one that is more general than a method of another
-				// class that is as good as the best.
+				// class that is as good as the best.  That does not count if it
+				// needs the packing, or takes more than it does in Java.
 				if (std::any_of(ambiguous.begin(), ambiguous.end(), [&](JPMethod* method)
 						{
-							return method->getClass() != current->getClass() && isOrdered(method, current, callInstance);
+							if (method->getClass() == current->getClass() || method->isErased()
+									|| !isOrdered(method, current, callInstance))
+								return false;
+							if (!method->isVarArgs() || match.m_IsVarIndirect)
+								return true;
+							JPMethodMatch other = match;
+							method->matches(frame, other, callInstance, arg);
+							return !other.m_IsVarIndirect;
 						}))
 					continue;
 

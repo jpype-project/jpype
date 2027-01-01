@@ -926,7 +926,7 @@ public class TypeManager
    *
    * @return the method itself if it is no such bridge.
    */
-  private static Method findSource(Method method)
+  static Method findSource(Method method)
   {
     if (!method.isBridge())
       return method;

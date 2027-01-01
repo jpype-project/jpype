@@ -45,14 +45,20 @@ public class MethodResolution
   List<MethodResolution> children = new ArrayList<>();
   // The same between a static and an instance method in a call on an object.
   List<MethodResolution> objectChildren = new ArrayList<>();
+  // The same between variable arity methods in a call without arguments for
+  // the array. Both fit exactly then, and the first one in the list is taken.
+  List<MethodResolution> emptyChildren = new ArrayList<>();
   private int index = -1;
+  // The method takes more than it does in Java source, where a type variable
+  // of the class stands for the type that a subclass gives it.
+  private boolean erased = false;
 
   MethodResolution(Executable method)
   {
     this.executable = method;
   }
 
-  private boolean isCovered(boolean onObject)
+  private boolean isCovered(boolean all)
   {
     for (MethodResolution ov : this.children)
     {
@@ -61,7 +67,12 @@ public class MethodResolution
     }
     for (MethodResolution ov : this.objectChildren)
     {
-      if (onObject && !ov.covered)
+      if (all && !ov.covered)
+        return false;
+    }
+    for (MethodResolution ov : this.emptyChildren)
+    {
+      if (all && !ov.covered)
         return false;
     }
     covered = true;
@@ -84,6 +95,11 @@ public class MethodResolution
     {
       unsorted.add(new MethodResolution(m1));
     }
+    for (MethodResolution m1 : unsorted)
+    {
+      m1.erased = m1.executable instanceof Method
+              && TypeManager.isErased(TypeManager.findSource((Method) m1.executable));
+    }
 
     for (MethodResolution m1 : unsorted)
     {
@@ -94,7 +110,7 @@ public class MethodResolution
 
         if (isMoreSpecificThan(m1.executable, m2.executable)
                 && !isMoreSpecificThan(m2.executable, m1.executable)
-                && isComparable(m1.executable, m2.executable))
+                && isComparable(m1, m2))
         {
           m1.children.add(m2);
         }
@@ -102,9 +118,14 @@ public class MethodResolution
         if (isStatic(m1.executable) != isStatic(m2.executable)
                 && isMoreSpecificOnObject(m1.executable, m2.executable)
                 && !isMoreSpecificOnObject(m2.executable, m1.executable)
-                && isJavaOrder(m1.executable, m2.executable))
+                && isJavaOrder(m1, m2))
         {
           m1.objectChildren.add(m2);
+        }
+
+        if (isMoreSpecificEmpty(m1.executable, m2.executable) && isJavaOrder(m1, m2))
+        {
+          m1.emptyChildren.add(m2);
         }
       }
     }
@@ -116,9 +137,9 @@ public class MethodResolution
     {
       // Remove the first unsorted element
       MethodResolution front = unsorted.pop();
-      // Check to see if all dependencies are already ordered.  The order on an
-      // object can form a circle with the other one.  If no method is left
-      // that can go next, then do without it.
+      // Check to see if all dependencies are already ordered.  The order of the
+      // children can form a circle with the others.  If no method is left that
+      // can go next, then do without them.
       boolean good = front.isCovered(failed <= unsorted.size());
 
       // If all dependencies are included
@@ -185,30 +206,21 @@ public class MethodResolution
    * not let such a method go before one that a subclass or an unrelated type
    * declares.
    */
-  private static boolean isComparable(Executable method1, Executable method2)
+  private static boolean isComparable(MethodResolution m1, MethodResolution m2)
   {
-    return method2.getDeclaringClass().isAssignableFrom(method1.getDeclaringClass())
-            || (isStatic(method1) == isStatic(method2) && isJavaOrder(method1, method2));
+    return m2.executable.getDeclaringClass().isAssignableFrom(m1.executable.getDeclaringClass())
+            || (isStatic(m1.executable) == isStatic(m2.executable) && isJavaOrder(m1, m2));
   }
 
-  private static boolean isJavaOrder(Executable method1, Executable method2)
+  private static boolean isJavaOrder(MethodResolution m1, MethodResolution m2)
   {
-    return !((method1.isVarArgs() && !method2.isVarArgs())
-            || isErased(method1) || isErased(method2));
+    return !((m1.executable.isVarArgs() && !m2.executable.isVarArgs())
+            || m1.erased || m2.erased);
   }
 
   private static boolean isStatic(Executable method)
   {
     return Modifier.isStatic(method.getModifiers());
-  }
-
-  /**
-   * Check if a method takes more than it does in Java source, where a type
-   * variable of the class stands for the type that a subclass gives it.
-   */
-  private static boolean isErased(Executable method)
-  {
-    return method instanceof Method && TypeManager.isErased((Method) method);
   }
 
   // Table for primitive rules
@@ -297,6 +309,22 @@ public class MethodResolution
   {
     return isMoreSpecificThan(method1, Arrays.asList(method1.getParameterTypes()),
             method2, Arrays.asList(method2.getParameterTypes()));
+  }
+
+  /**
+   * Compare two methods of variable arity by the primitive type of their
+   * arrays. Java does so, but as types int[] and long[] are unrelated.
+   */
+  private static boolean isMoreSpecificEmpty(Executable method1, Executable method2)
+  {
+    if (!method1.isVarArgs() || !method2.isVarArgs())
+      return false;
+    List<Class<?>> param1 = new ArrayList<>(Arrays.asList(method1.getParameterTypes()));
+    List<Class<?>> param2 = new ArrayList<>(Arrays.asList(method2.getParameterTypes()));
+    Class<?> type1 = param1.remove(param1.size() - 1).getComponentType();
+    Class<?> type2 = param2.remove(param2.size() - 1).getComponentType();
+    return type1 != type2 && type1.isPrimitive() && type2.isPrimitive()
+            && isAssignableTo(type1, type2) && isMoreSpecificThan(param1, param2);
   }
 
   private static boolean isMoreSpecificThan(Executable method1, List<Class<?>> param1,

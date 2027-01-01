@@ -888,6 +888,46 @@ class StaticTypeTestCase(common.JPypeTestCase):
         self.assertEqual(obj.order(self.string, None), "CircleBase.order(Object,CircleBase...)")
 
 
+class PhaseTypeTestCase(common.JPypeTestCase):
+    """What a variable arity method or a type variable takes must not win over
+    the method that Java runs (#1872, #1888)."""
+
+    def setUp(self):
+        common.JPypeTestCase.setUp(self)
+        self.PT = JClass('jpype.overloads.PhaseType')
+
+    def testFloatIsNotRounded(self):
+        # Java does not take a double for a float, so it packs the value.
+        Real = self.PT.Real
+        obj = Real(JFloat(1.5))
+        for value in (1e300, 1.5):
+            self.assertEqual([obj.value(value), Real.fixed(value), obj.named("a", value),
+                              Real(value).made, obj.value(JFloat(1.5))],
+                             list(self.PT.javaReal(value)))
+
+    def testJavaCalls(self):
+        PT = self.PT
+        short, integer = JClass('java.lang.Short')(1), JClass('java.lang.Integer')(1)
+        double = JClass('java.lang.Double')(2)
+        array = JArray(JObject)([integer])
+        self.assertEqual([PT.DoublesImpl().equals(double), PT.Packed().value(integer),
+                          PT.Packed().boxed(JInt(1)),
+                          PT.SpreadLong().spread(array), PT.SpreadBaseLong().spread(array),
+                          PT.SpreadLong().spread(JObject(None, JObject[:])),
+                          PT.OpenObject().value(short), PT.LimitedInteger().equals(short),
+                          PT.Visible().value(double), PT.Visible().value(integer),
+                          PT.Visible().general(JString("a")),
+                          PT.Empty.value(), PT.Empty().value()],
+                         list(PT.javaCalls()))
+
+    def testLargeInt(self):
+        # The choice for one int is not used for another.
+        obj = self.PT.Large()
+        for _ in range(2):
+            self.assertEqual(obj.value(2**53 + 1), self.PT.javaLarge(2**53 + 1))
+            self.assertEqual(obj.value(2**63), "value(double)")
+
+
 class DispatchCacheHierarchyTestCase(common.JPypeTestCase):
     """The overload cache belongs to each class's dispatch.  A method is
     shared by the dispatches of its class and its subclasses, which have

@@ -2243,9 +2243,8 @@ When two instance methods match, the types of their parameters decide, as in
 Java, and not the classes that declare them. If a class has ``foo(Number)``
 and its subclass adds ``foo(Object)``, calling ``foo`` with a
 ``java.lang.Integer`` on an object of the subclass runs ``foo(Number)``.
-JPype does not make Java's choice in every case. The class still counts if one
-of two methods has a variable number of arguments or a parameter of a type
-variable and the other does not. JPype also converts more than Java does, for
+JPype does not make Java's choice in every case. The class still counts if only
+one of two methods has a parameter of a type variable. JPype also converts more than Java does, for
 example an ``int`` to a ``Long`` or a Python string to a ``String``, so it may
 run a method where Java finds none, or finds the call ambiguous. To compare with
 Java, a Python ``int``, ``float``, ``bool`` or ``str`` has the type of the same
