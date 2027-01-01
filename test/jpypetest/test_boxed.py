@@ -574,12 +574,13 @@ class BoxedIdentityTestCase(common.JPypeTestCase):
         s = self.identitySet(java.lang.Long.valueOf(5), java.lang.Integer.valueOf(5))
         self.assertTrue(s.containsAll(lst))
 
-    def testExplicitCastStillChecked(self):
-        # Boxing through valueOf must not accept more than the constructors
-        # did: a float is not an Integer.
-        for cls in (java.lang.Integer, java.lang.Long, java.lang.Short, java.lang.Byte):
-            with self.assertRaises(TypeError, msg=cls):
-                JObject(1.5, cls)
+    def testExplicitCastConvertsLikePrimitive(self):
+        # An explicit cast to a boxed type converts as the cast to its
+        # primitive does, then boxes the result through valueOf.
+        for cls, prim in ((java.lang.Integer, JInt), (java.lang.Long, JLong),
+                          (java.lang.Short, JShort), (java.lang.Byte, JByte)):
+            self.assertEqual(JObject(1.5, cls), 1, cls)
+            self.assertEqual(JObject(1.5, cls), prim(1.5), cls)
         self.assertEqual(JObject(7, java.lang.Integer), 7)
         self.assertEqual(JObject(True, java.lang.Boolean), True)
 
@@ -598,3 +599,103 @@ class BoxedIdentityTestCase(common.JPypeTestCase):
         self.assertEqual(result.size(), 1)
         s = self.identitySet(java.lang.Boolean.TRUE)
         self.assertTrue(s.containsAll(result))
+
+
+class BoxedExplicitCastTestCase(common.JPypeTestCase):
+    """An explicit cast to a boxed type converts as the cast to its
+    primitive does, then boxes the result."""
+
+    def check(self, prim, boxed, values):
+        for v in values:
+            try:
+                expected = prim @ v
+            except Exception as ex:
+                with self.assertRaises(type(ex), msg=repr(v)):
+                    boxed @ v
+                with self.assertRaises(type(ex), msg=repr(v)):
+                    JObject(v, prim)
+                continue
+            for r in (boxed @ v, JObject(v, prim)):
+                self.assertIsInstance(r, boxed, msg=repr(v))
+                self.assertEqual(r, expected, msg=repr(v))
+
+    def testIntegral(self):
+        import decimal
+        import fractions
+        values = [1.5, -1.5, 1e10, float("nan"), 7, 300, JChar("A"),
+                  JByte(5), JShort(5), decimal.Decimal("2.5"),
+                  fractions.Fraction(5, 2)]
+        for prim, name in ((JByte, "Byte"), (JShort, "Short"),
+                           (JInt, "Integer"), (JLong, "Long")):
+            self.check(prim, JClass("java.lang." + name), values)
+
+    def testBoolean(self):
+        self.check(JBoolean, JClass("java.lang.Boolean"),
+                   [True, 1.5, 0.0, float("nan")])
+
+    def testExplicitCastRejectsText(self):
+        for name in ("Byte", "Short", "Integer", "Long", "Boolean"):
+            cls = JClass("java.lang." + name)
+            for v in ("1", b"1"):
+                with self.assertRaises(TypeError, msg=(name, v)):
+                    cls @ v
+                with self.assertRaises(TypeError, msg=(name, v)):
+                    JObject(v, getattr(jpype, "J" + {"Integer": "Int"}.get(name, name)))
+
+    def _proxy(self, name, value):
+        source = jpype.JImplements("jpype.proxy.ReturnTypes$%sSupplier" % name)(
+            type("Source", (), {"get": jpype.JOverride(lambda self: value)}))
+        return JObject(source())
+
+    def testProxyReturn(self):
+        # A proxy return must convert implicitly, boxed types included; the
+        # constructor or the cast states the intent.
+        Boxed = JClass("jpype.boxed.Boxed")
+
+        @jpype.JImplements("jpype.boxed.Boxed$IntegerSource")
+        class Source:
+            def __init__(self, value):
+                self.value = value
+
+            @jpype.JOverride
+            def get(self):
+                return self.value
+
+        self.assertEqual(Boxed.callSource(Source(7)), 7)
+        with self.assertRaises(TypeError):
+            Boxed.callSource(Source(1.5))
+        self.assertEqual(Boxed.callSource(Source(JInt(1.5))), 1)
+        self.assertEqual(Boxed.callSource(Source(JInt @ 1.5)), 1)
+
+    def testProxyReturnExplicitRejected(self):
+        import decimal
+        import fractions
+        values = [2.9, float("nan"), 1e30, decimal.Decimal("2.9"),
+                  fractions.Fraction(29, 10)]
+        for name in ("Byte", "Short", "Integer", "Long", "Boolean"):
+            for v in values + ([0.5] if name == "Boolean" else []):
+                with self.assertRaisesRegex(TypeError, "explicit conversion", msg=(name, v)):
+                    self._proxy(name, v).get()
+
+    def testProxyReturnNumpyRejected(self):
+        np = __import__("pytest").importorskip("numpy")
+        for name in ("Byte", "Short", "Integer", "Long", "Boolean"):
+            for v in [np.float32(2.5), np.float64(2.5)] + ([] if name == "Boolean" else [np.bool_(True)]):
+                with self.assertRaisesRegex(TypeError, "explicit conversion", msg=(name, v)):
+                    self._proxy(name, v).get()
+
+    def testProxyReturnCharForShortRejected(self):
+        for interface in ("jpype.proxy.ReturnTypes$ShortSupplier",
+                          "jpype.types.VirtualTest$ShortSupplier"):
+            source = jpype.JImplements(interface)(
+                type("Source", (), {"get": jpype.JOverride(lambda self: JChar(0xffff))}))
+            with self.assertRaisesRegex(TypeError, "explicit conversion", msg=interface):
+                JObject(source()).get()
+
+    def testProxyReturnConstructorAndCastAccepted(self):
+        for name, prim in (("Byte", JByte), ("Short", JShort),
+                           ("Integer", JInt), ("Long", JLong)):
+            for v in (prim(5.6), prim @ 5.6):
+                self.assertEqual(self._proxy(name, v).get(), 5, name)
+        for v in (JBoolean(5.6), JBoolean @ 5.6):
+            self.assertEqual(self._proxy("Boolean", v).get(), True)

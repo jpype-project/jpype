@@ -72,6 +72,16 @@ public class Test1
     return "short";
   }
 
+  public static String shortOrInt(short v)
+  {
+    return "short";
+  }
+
+  public static String shortOrInt(int v)
+  {
+    return "int";
+  }
+
   public String testPrimitive(Short v)
   {
     return "Short";

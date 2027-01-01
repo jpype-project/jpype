@@ -76,10 +76,14 @@ public:
 			auto *prim = dynamic_cast<JPPrimitiveType*>( cls2);
 			switch (prim->getTypeCode())
 			{
-				case 'C':
 				case 'B':
 					match.conversion = &shortWidenConversion;
 					return match.type = JPMatch::_implicit;
+				case 'C':
+					// char to short is a narrowing (JLS 5.1.3): a cast, not
+					// a method argument.
+					match.conversion = &shortWidenConversion;
+					return match.type = JPMatch::_explicit;
 				default:
 					break;
 			}
@@ -94,7 +98,7 @@ public:
 		JPContext *context = JPContext_global;
 		PyList_Append(info.exact, (PyObject*) context->_short->getHost());
 		PyList_Append(info.implicit, (PyObject*) context->_byte->getHost());
-		PyList_Append(info.implicit, (PyObject*) context->_char->getHost());
+		PyList_Append(info.expl, (PyObject*) context->_char->getHost());
 		unboxConversion->getInfo(cls, info);
 	}
 

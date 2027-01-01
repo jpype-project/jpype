@@ -2326,15 +2326,29 @@ JPype defines different levels of "match" between Python objects and Java
 types. These levels are:
 
 - **none**, There is no way to convert.
-- **explicit (E)**, JPype can convert the desired type, but only
-  explicitly via casting.  Explicit conversions are only execute automatically
-  in the case of a return from a proxy.
+- **explicit (E)**, JPype can convert the desired type, but only when the
+  intent is stated, by calling the constructor of the Java type or by casting
+  to it with ``@``.  An explicit conversion is never applied automatically.
 - **implicit (I)**, JPype will convert as needed.
 - **exact (X)**, Like implicit, but when deciding with method overload
   to use, one where all the parameters match "exact" will take precedence
   over "implicit" matches.
 
 See the previous section on `Java Conversions`_ for details.
+
+A value returned from a Python proxy, including a function passed as a Java
+functional interface, must convert implicitly to the declared Java return type,
+as a method argument does, whether that type is primitive or boxed.  To narrow
+a return value, use the constructor or the cast of the *declared* return type:
+for a method declared to return ``int`` or ``java.lang.Integer`` that is
+``JInt(x)`` or ``JInt @ x``.  A returned ``JInt`` is not accepted where
+``byte``, ``short`` or ``boolean``, or the boxed form of one, is declared.
+An explicit cast to a boxed type, such as ``java.lang.Integer @ x``, converts
+as the cast to its primitive does and boxes the result.  A
+``numpy.bool_`` is not an integer either: returning one for a ``byte``,
+``short``, ``int`` or ``long`` result, primitive or boxed, raises
+``TypeError``, although NumPy releases before 2.3 let it pass as a method
+argument.
 
 There are special conversion rules for ``java.lang.Object`` and ``java.lang.Number``.
 (`Object Class`_ and `Number Class`_)
@@ -2344,7 +2358,7 @@ Python\\Java    byte      short       int       long       float     double     
 ============== ========== ========= =========== ========= ========== ========== =========== ========= ========== =========== ========= ================== =================
     int         I [1]_     I [1]_       X          I        I [3]_     I [3]_     X [8]_                                                       I [11]_
    long         I [1]_     I [1]_     I [1]_       X        I [3]_     I [3]_                                                                  I [11]_
-   float                                                    I [1]_       X                                                                     I [11]_
+   float           E          E         E           E       I [1]_       X          E                                                          I [11]_
  sequence
 dictionary
   string                                                                                     I [2]_       X                                    I
@@ -5130,9 +5144,11 @@ proxies for performance-critical applications.
 2. **Error Handling**: If an exception occurs within the Python callable, it
 will be wrapped in a `RuntimeException` when passed back to Java.
 
-3. **Type Matching**: Ensure that the Python callable returns a type compatible
-with the expected Java return type. Implicit conversions will be applied where
-possible.
+3. **Type Matching**: The value the Python callable returns must convert
+implicitly to the Java return type, as a method argument does.  A value that
+needs an explicit conversion, such as a ``float`` for ``int`` or
+``java.lang.Integer``, raises ``TypeError``.  To narrow it, use the constructor
+or the cast of the declared return type (see :ref:`jpype_types_type_matching`).
 
 By leveraging this feature, you can simplify integration between Python and
 Java, especially when working with Java's functional programming APIs.
