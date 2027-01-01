@@ -1,0 +1,1 @@
+With ``jpype.config.destroy_jvm`` or ``jpype.config.onexit`` set to ``False``, Python could crash or abort at exit, most often free-threaded Python.  The thread of the JVM that releases Python objects is now stopped first.
