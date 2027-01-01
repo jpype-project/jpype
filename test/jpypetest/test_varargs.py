@@ -257,15 +257,13 @@ class VarArgsTestCase(common.JPypeTestCase):
             (o, 'ofMethod', s), (bounded, 'bounded', s), (bounded, 'bounded', i),
             (G.Visible(), 'visible', jpype.JInt(1)), (G.Visible(), 'wide', s), (G.Visible(), 'wide', i),
             (G.VisibleOfLong(), 'hidden', jpype.JChar('a')), (G.VisibleOfLong(), 'hidden', jpype.JLong(1)),
+            (G.VisibleOfNumber(), 'narrower', i),
         ]
         expected = [str(x) for x in G.javaChoices()]
         self.assertEqual([str(getattr(obj, name)(arg)) for obj, name, arg in calls],
                          expected)
         self.assertEqual([str(getattr(type(obj), name)(obj, arg)) for obj, name, arg in calls],
                          expected)
-        # Java calls narrower(T), but JPype does not know what T takes. So it
-        # must not prefer narrower(int), and the array stays the best match.
-        self.assertEqual(G.VisibleOfNumber().narrower(i), 'Integer...')
         self.assertEqual(o.plain('a'), 'String...')
         self.assertEqual(o.replaced('a'), 'String...')
 
