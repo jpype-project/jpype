@@ -210,6 +210,9 @@ def _expandClassPath(
 
 _JVM_started = False
 
+# The process in which Java classes can be used, also if the start failed later.
+_JVM_process = None
+
 # Serializes JVM lifecycle operations.  These are process-global: a start must
 # not race another start or a shutdown, even on GIL builds where the thread can
 # switch during the Python-side setup before _jpype.startup is called.  The
@@ -537,7 +540,8 @@ def startJVM(
 
 @_jvm_locked
 def initializeResources(*, worker_started=False):
-    global _JVM_started
+    global _JVM_started, _JVM_process
+    _JVM_process = os.getpid()
     _jpype._java_lang_Class = None
     _jpype._java_lang_Object = _jpype.JClass("java.lang.Object")
     _jpype._java_lang_Throwable = _jpype.JClass("java.lang.Throwable")
@@ -666,18 +670,39 @@ def shutdownJVM():
 def _JTerminate():
     try:
         import jpype.config
-        # We are exiting anyway so no need to free resources
-        if jpype.config.onexit:
-            # Never block interpreter shutdown on a daemon thread that may
-            # have been frozen while holding the lifecycle lock.  If the lock
-            # is busy, that thread is already starting or stopping the JVM.
-            if _jvm_lock.acquire(blocking=False):
-                try:
+        # Never block interpreter shutdown on a daemon thread that may
+        # have been frozen while holding the lifecycle lock.  If the lock
+        # is busy, that thread is already starting or stopping the JVM.
+        if _jvm_lock.acquire(blocking=False):
+            try:
+                # We are exiting anyway so no need to free resources
+                if jpype.config.onexit:
                     _jpype.shutdown(jpype.config.destroy_jvm, False)
+            finally:
+                try:
+                    # The JVM is still running if an option is off or the
+                    # shutdown raised.  A forked child has no such thread and
+                    # would wait for it in vain.
+                    if _JVM_process == os.getpid():
+                        _stopReferenceWorker()
                 finally:
                     _jvm_lock.release()
     except RuntimeError:
         pass  # we are exiting anyway, nothing to do about a shutdown failure here
+
+
+def _stopReferenceWorker():
+    """Stop the thread of a running JVM that calls into Python on its own.
+
+    It releases Python objects and runs Python's garbage collection, which
+    must not happen while the interpreter is finalizing.  A check in that
+    thread can't prevent it, as finalizing can start right after the check.
+    """
+    try:
+        if _jpype.isStarted():
+            _jpype.JClass('org.jpype.ref.JPypeReferenceQueue').getInstance().stopWorker()
+    except Exception:
+        pass  # we are exiting anyway
 
 
 # Android has no shutdownJVM()/_jpype.shutdown at all (DVM can't be
@@ -688,8 +713,8 @@ def _JTerminate():
 def _JStopReferenceQueue():
     try:
         import jpype.config
-        if jpype.config.onexit and _jpype.isStarted():
-            _jpype.JClass('org.jpype.ref.JPypeReferenceQueue').getInstance().stopWorker()
+        if jpype.config.onexit:
+            _stopReferenceWorker()
     except Exception:
         pass  # we are exiting anyway
 
