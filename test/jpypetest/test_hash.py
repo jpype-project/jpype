@@ -31,6 +31,11 @@ class HashTestCase(common.JPypeTestCase):
     def testHashArray(self):
         self.assertIsNotNone(hash(jpype.JArray(jpype.JInt)([1, 2, 3])))
 
+    def testHashArraySlice(self):
+        a = jpype.JArray(jpype.JInt)([1, 2, 3, 4])
+        self.assertIsNotNone(hash(a[0:2]))
+        self.assertEqual(len({a[0:2], a[1:3]}), 2)
+
     def testHashObject(self):
         self.assertIsNotNone(hash(jpype.java.lang.Object()))
 

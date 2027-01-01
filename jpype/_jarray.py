@@ -207,6 +207,8 @@ class _JCharArray(object):
     def __eq__(self, other):
         if isinstance(other, str):
             return str(self) == other
+        if isinstance(other, _jpype._JArray):
+            return _jpype._JArray.__eq__(self, other)
         try:
             return self.equals(self.__class__(other))
         except TypeError:
