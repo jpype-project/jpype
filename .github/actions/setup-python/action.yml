@@ -6,8 +6,14 @@
 # macOS (3.8.10, 3.9.13), so, as on Azure, setup-python provides only a
 # bootstrap interpreter and uv creates a venv with a uv-managed
 # (python-build-standalone) interpreter of the requested version.
+#
+# Free-threaded builds (freethreaded: "true", for example 3.14t) take the same
+# uv path, as on Azure: the venv is first on PATH, so `python`, `pip` and `uv`
+# in all later steps use the free-threaded interpreter, and UV_SYSTEM_PYTHON
+# is turned off, because uv would otherwise skip the venv and silently install
+# into the runner's regular Python.
 name: Set up Python and uv
-description: Python (setup-python, or uv for 3.8/3.9), uv and its cache
+description: Python (setup-python, or uv for 3.8/3.9 and free-threaded), uv and its cache
 inputs:
   version:
     description: Python version
@@ -15,6 +21,9 @@ inputs:
   architecture:
     description: "x64, x86 or arm64"
     default: x64
+  freethreaded:
+    description: "'true' for the free-threaded build of the version (3.14t)"
+    default: "false"
   uv-version:
     description: uv version
     default: "0.13.9"
@@ -26,7 +35,16 @@ runs:
       shell: bash
       env:
         VERSION: ${{ inputs.version }}
+        FREETHREADED: ${{ inputs.freethreaded }}
       run: |
+        # legacy: the interpreter comes from uv, setup-python only bootstraps.
+        if [ "$FREETHREADED" = "true" ]; then
+          echo "legacy=true" >> "$GITHUB_OUTPUT"
+          echo "spec=3.12" >> "$GITHUB_OUTPUT"
+          echo "suffix=t" >> "$GITHUB_OUTPUT"
+          exit 0
+        fi
+        echo "suffix=" >> "$GITHUB_OUTPUT"
         case "$VERSION" in
           3.8|3.8.*|3.9|3.9.*)
             echo "legacy=true" >> "$GITHUB_OUTPUT"
@@ -49,6 +67,7 @@ runs:
         VERSION: ${{ inputs.version }}
         ARCH: ${{ inputs.architecture }}
         UV_VERSION: ${{ inputs.uv-version }}
+        FREETHREADED: ${{ inputs.freethreaded }}
       run: |
         set -e
         python -m pip install "uv==$UV_VERSION"
@@ -66,8 +85,13 @@ runs:
         # --managed-python: never pick up a matching system interpreter (such
         # as Xcode's /usr/bin/python3 3.9 on macOS) instead of the
         # python-build-standalone one.
-        python -m uv venv --seed --managed-python \
-          --python "cpython-$VERSION-$os-$arch" "$VENV"
+        if [ "$FREETHREADED" = "true" ]; then
+          # A free-threaded build of the runner's own architecture.
+          REQUEST="${VERSION}t"
+        else
+          REQUEST="cpython-$VERSION-$os-$arch"
+        fi
+        python -m uv venv --seed --managed-python --python "$REQUEST" "$VENV"
         # Put the venv first on PATH and make uv install into it: with
         # UV_SYSTEM_PYTHON set, uv would skip the venv and pick another
         # interpreter.
@@ -90,10 +114,11 @@ runs:
         VERSION: ${{ inputs.version }}
         ARCH: ${{ inputs.architecture }}
         LEGACY: ${{ steps.select.outputs.legacy }}
+        FREETHREADED: ${{ inputs.freethreaded }}
       run: |
-        python - "$VERSION" "$ARCH" "$LEGACY" <<'PY'
-        import platform, sys
-        spec, arch, legacy = sys.argv[1:]
+        python - "$VERSION" "$ARCH" "$LEGACY" "$FREETHREADED" <<'PY'
+        import platform, sys, sysconfig
+        spec, arch, legacy, freethreaded = sys.argv[1:]
         print(sys.version)
         print(sys.executable, platform.machine())
         want = []
@@ -106,8 +131,11 @@ runs:
             sys.exit("wrong Python: requested %s, got %s" % (spec, platform.python_version()))
         machines = {"x64": {"x86_64", "amd64"}, "x86": {"x86", "i386", "i686"},
                     "arm64": {"arm64", "aarch64"}}
-        if legacy == "true" and platform.machine().lower() not in machines.get(arch, {platform.machine().lower()}):
+        if legacy == "true" and freethreaded != "true" and platform.machine().lower() not in machines.get(arch, {platform.machine().lower()}):
             sys.exit("wrong architecture: requested %s, got %s" % (arch, platform.machine()))
+        if (freethreaded == "true") != bool(sysconfig.get_config_var("Py_GIL_DISABLED")):
+            sys.exit("wrong Python build: free-threaded requested: %s, Py_GIL_DISABLED: %s"
+                     % (freethreaded, sysconfig.get_config_var("Py_GIL_DISABLED")))
         PY
 
     # Outside the checkout, so python -m build --sdist can't pick it up.
@@ -121,9 +149,9 @@ runs:
       uses: actions/cache@v5
       with:
         path: ${{ runner.temp }}/uv-cache
-        key: uv-${{ runner.os }}-${{ runner.arch }}-py${{ inputs.version }}-${{ hashFiles('pyproject.toml', 'test-requirements.txt') }}
+        key: uv-${{ runner.os }}-${{ runner.arch }}-py${{ inputs.version }}${{ steps.select.outputs.suffix }}-${{ hashFiles('pyproject.toml', 'test-requirements.txt') }}
         restore-keys: |
-          uv-${{ runner.os }}-${{ runner.arch }}-py${{ inputs.version }}-
+          uv-${{ runner.os }}-${{ runner.arch }}-py${{ inputs.version }}${{ steps.select.outputs.suffix }}-
 
     - name: Install uv
       shell: bash
