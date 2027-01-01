@@ -1,0 +1,1 @@
+Fixed a race in which an import or a lookup of a Java package failed by chance while another thread called :obj:`addClassPath() <jpype.addClassPath>` with a jar that has no directory entries.  Two threads that added such jars at once could also lose packages of one of them for good.
