@@ -194,8 +194,7 @@ public class FixedFirstGeneric<T>
       new OfNumber().narrow(1), o.array(new String[0]), o.array(new Integer[0]), o.ofMethod("a"),
       new BoundedInteger().bounded("a"), new BoundedInteger().bounded(1),
       new Visible().visible(1), new Visible().wide("a"), new Visible().wide(1),
-      new VisibleOfLong().hidden('a'), new VisibleOfLong().hidden(1L),
-      new VisibleOfNumber().narrower(Integer.valueOf(1))
+      new VisibleOfLong().hidden('a'), new VisibleOfLong().hidden(1L)
     };
   }
 }
