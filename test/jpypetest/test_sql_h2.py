@@ -689,6 +689,18 @@ class CursorTestCase(common.JPypeTestCase):
             if nxt:
                 self.assertEqual(cu.fetchone(), booze)
 
+    def test_nextset_without_result_set(self):
+        with dbapi2.connect(db_name) as cx:
+            with cx.cursor() as cu:
+                with self.assertRaises(dbapi2.ProgrammingError):
+                    cu.nextset()
+                cu.execute("create table booze (name varchar(20))")
+                cu.execute("insert into booze(name) values ('Wiskey')")
+                with self.assertRaises(dbapi2.ProgrammingError):
+                    cu.nextset()
+            with self.assertRaises(dbapi2.ProgrammingError):
+                cu.nextset()
+
     def test_lastrowid(self):
         with dbapi2.connect(db_name) as cx, cx.cursor() as cu:
             cu.execute("create table booze(id identity auto_increment not null, name varchar(255), PRIMARY KEY (id))")
@@ -1440,6 +1452,12 @@ class ThreadingTestCase(common.JPypeTestCase):
             cu.execute("create table test(name VARCHAR(10))")
             cu.execute("insert into test(name) values('a')")
             self._testThread(cu, cu.fetchall, (), dbapi2.ProgrammingError)
+
+    def test_nextset(self):
+        with dbapi2.connect(db_name) as cx, cx.cursor() as cu:
+            cu.execute("create table test(name VARCHAR(10))")
+            cu.execute("select * from test")
+            self._testThread(cu, cu.nextset, (), dbapi2.ProgrammingError)
 
     def test_close(self):
         with dbapi2.connect(db_name) as cx, cx.cursor() as cu:
