@@ -271,24 +271,29 @@ public class JPypeClassLoader extends URLClassLoader
   @Override
   public void addURL(URL url)
   {
-    // Mark our cache as dirty
-    code = code * 98745623 + url.hashCode();
-
-    // add to the search tree
-    super.addURL(url);
-
-    // See if it is a path
-    Path path;
     try
     {
-      path = Paths.get(url.toURI());
-    } catch (URISyntaxException ex)
-    {
-      return;
-    }
+      // add to the search tree
+      super.addURL(url);
 
-    // Scan for missing resources
-    scanJar(path);
+      // See if it is a path
+      Path path;
+      try
+      {
+        path = Paths.get(url.toURI());
+      } catch (URISyntaxException ex)
+      {
+        return;
+      }
+
+      // Scan for missing resources
+      scanJar(path);
+    } finally
+    {
+      // Mark our cache as dirty, only now that the url can be found.  Done
+      // earlier, a package read in between would keep its old contents.
+      code = code * 98745623 + url.hashCode();
+    }
   }
 
   /**

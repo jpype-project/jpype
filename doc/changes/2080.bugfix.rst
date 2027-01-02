@@ -1,0 +1,2 @@
+Fixed :obj:`dir` of a Java package, which could miss a class path that another
+thread added while the package was read.
