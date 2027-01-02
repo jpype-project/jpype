@@ -120,6 +120,22 @@ class HtmlParserTestCase(common.JPypeTestCase):
     def parse(self, text):
         return jpype.JClass("org.jpype.html.Html").newParser().parse(text)
 
+    def testEmptyCData(self):
+        # An empty CDATA section is still a node, and must not lose the text
+        # on either side of it.
+        cdata = jpype.JClass("org.w3c.dom.Node").CDATA_SECTION_NODE
+        for contents in ("", "z"):
+            html = "<x>a<![CDATA[%s]]>b</x>" % contents
+            stream = java.io.ByteArrayInputStream(html.encode("utf-8"))
+            for doc in (self.parse(html), self.parse(stream)):
+                root = doc.getDocumentElement()
+                self.assertEqual(str(root.getTextContent()), "a" + contents + "b")
+                children = root.getChildNodes()
+                self.assertEqual(children.getLength(), 3)
+                node = children.item(1)
+                self.assertEqual(node.getNodeType(), cdata)
+                self.assertEqual(str(node.getNodeValue()), contents)
+
     def testMultiByteAcrossBuffer(self):
         # Text is passed on in 1024-byte parts; a character cut between two
         # of them must still decode.
