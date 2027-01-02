@@ -279,6 +279,11 @@ public:
 
 	~JPPythonConversion() override = default;
 
+	bool isCustom() const override
+	{
+		return true;
+	}
+
 	jvalue convert(JPMatch &match) override
 	{
 		JP_TRACE_IN("JPPythonConversion::convert");
@@ -971,7 +976,7 @@ public:
 	JPMatch::Type matches(JPClass *cls, JPMatch &match)  override
 	{
 		JP_TRACE_IN("JPConversionBoxBoolean::matches");
-		if (!PyBool_Check(match.object))
+		if (!PyBool_Check(match.object) && !PyJP_IsInstanceSingle(match.object, (PyTypeObject*) _numpy_bool_type))
 			return match.type = JPMatch::_none;
 		match.conversion = this;
 		match.closure = JPContext_global->_java_lang_Boolean;
@@ -989,6 +994,11 @@ public:
 class JPConversionBoxLong : public JPConversionBox
 {
 public:
+
+	bool isFromIndex(PyObject* object) const override
+	{
+		return true;
+	}
 
 	JPMatch::Type matches(JPClass *cls, JPMatch &match)  override
 	{
@@ -1035,6 +1045,11 @@ public:
 class JPConversionBoxDouble : public JPConversionBox
 {
 public:
+
+	bool isFromIndex(PyObject* object) const override
+	{
+		return Py_TYPE(object)->tp_as_number->nb_float == nullptr;
+	}
 
 	JPMatch::Type matches(JPClass *cls, JPMatch &match) override
 	{

@@ -31,6 +31,18 @@ public:
 	virtual void getInfo(JPClass *cls, JPConversionInfo &info) = 0;
 
 	virtual jvalue convert(JPMatch &match) = 0;
+
+	/** True if this converts the int of an object that has __index__. */
+	virtual bool isFromIndex(PyObject* object) const
+	{
+		return false;
+	}
+
+	/** True if this was added from Python, such as by a JConversion. */
+	virtual bool isCustom() const
+	{
+		return false;
+	}
 } ;
 
 class JPIndexConversion : public JPConversion

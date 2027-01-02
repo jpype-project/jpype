@@ -74,16 +74,8 @@ bool JPMethodDispatch::isMoreSpecific(JPJavaFrame& frame, JPMethodMatch& match, 
 			|| method->isJavaCall(frame, match, otherMatch);
 }
 
-bool JPMethodDispatch::isPackedForLess(JPJavaFrame& frame, JPMethodMatch& bestMatch, JPMethodMatch& match,
-		bool callInstance) const
-{
-	return match.m_IsVarIndirect && bestMatch.m_Overload != nullptr && !bestMatch.m_IsVarIndirect
-			&& isMoreSpecific(frame, bestMatch, match, callInstance)
-			&& bestMatch.m_Overload->getJavaPhase(frame, bestMatch) != 0;
-}
-
 bool JPMethodDispatch::findOverload(JPJavaFrame& frame, JPMethodMatch &bestMatch, JPPyObjectVector& arg,
-		bool callInstance, bool raise, bool inRange, bool all)
+		bool callInstance, bool raise, bool all, bool inRange, const JPMethodList* worse)
 {
 	JP_TRACE_IN("JPMethodDispatch::findOverload");
 	JP_TRACE("Checking overload", m_Name);
@@ -131,11 +123,30 @@ bool JPMethodDispatch::findOverload(JPJavaFrame& frame, JPMethodMatch &bestMatch
 	{
 		if (a.index == nullptr && PyIndex_Check(a.object) && !PyLong_Check(a.object))
 			a.index = std::make_shared<JPPyObject>();
+		if (a.values == nullptr && PyObject_CheckBuffer(a.object))
+			a.values = std::make_shared<JPArrayValues>();
 	}
 
 	// We need two copies of the match.  One to hold the best match we have
 	// found, and one to hold the test of the next overload.
 	JPMethodMatch match = bestMatch;
+
+	bool rounded = false;
+	bool inSteps = !all && findInSteps(frame, bestMatch, match, arg, callInstance, rounded);
+
+	// Java would round an int, but would not pack it.  Do neither silently, so
+	// try all overloads, unless the one found that way changes the int.
+	if (rounded)
+	{
+		JPMethodMatch trial = bestMatch;
+		trial.m_Hash = -1;
+		if (!findOverload(frame, trial, arg, callInstance, false, true)
+				|| !trial.m_Overload->isChangingValue(trial))
+		{
+			bestMatch.addContentDependent(match);
+			return findOverload(frame, bestMatch, arg, callInstance, raise, true);
+		}
+	}
 
 	// Set if a variable arity method needs its last arguments packed into an
 	// array, and if another overload matched, or was not tried, without that.
@@ -146,31 +157,38 @@ bool JPMethodDispatch::findOverload(JPJavaFrame& frame, JPMethodMatch &bestMatch
 	bool withObject = hasObjectMethod();
 	bool avoidInfinity = withObject && isInfinityAvoidable(frame, match, arg, callInstance);
 
-	bool leftOut = false;
+	// The overloads that were left out because they would change a value, or
+	// because Java takes another one and not these.
+	JPMethodList changing;
+	bool java = !all && !inSteps && isJavaCallable(frame, match, arg, callInstance);
 
 	// Check each overload in order (the TypeManager orders them by priority
 	// according to Java overload rules).
 	bool exactInstance = false;
 	for (auto & current : m_Overloads)
 	{
+		if (inSteps)
+			break;
 		if (exactInstance && !current->isStatic())
+			continue;
+		if (worse != nullptr && std::find(worse->begin(), worse->end(), current) != worse->end())
 			continue;
 		JP_TRACE("Trying to match", current->toString());
 		current->matches(frame, match, callInstance, arg);
 
 		JP_TRACE("  match ended", match.m_Type);
+		// Java takes an int as it is, so try the others first.
+		if (!all && match.m_Type == JPMatch::_implicit
+				&& ((java && current->getJavaPhase(frame, match) == 0) || current->isOutOfRange(match)
+				|| current->isChangingValue(match) || current->isInfinite(match)))
+		{
+			changing.push_back(current);
+			continue;
+		}
 		// What is called instead must not change the int either.
 		if (inRange && match.m_Type == JPMatch::_implicit
 				&& (isRangeAvoidable(frame, match, arg, callInstance) || current->isChangingInt(match)))
 			continue;
-
-		if (!all && match.m_Type == JPMatch::_implicit && m_Overloads.size() > 1
-				&& isHiddenByBox(frame, match, arg, callInstance))
-		{
-			leftOut = true;
-			(match.m_IsVarIndirect ? expanded : fixed) = true;
-			continue;
-		}
 		if (avoidInfinity && match.m_Type >= JPMatch::_implicit && current->isInfinite(match))
 			continue;
 		// An array may not be one of the type that a type variable stands for.
@@ -178,7 +196,7 @@ bool JPMethodDispatch::findOverload(JPJavaFrame& frame, JPMethodMatch &bestMatch
 				&& current->isVarArgs() && current->isErased()
 				&& isObjectCall(frame, match, arg, callInstance))
 			continue;
-		if (match.m_Type == JPMatch::_exact && !isPackedForLess(frame, bestMatch, match, callInstance))
+		if (match.m_Type == JPMatch::_exact)
 		{
 			// We can bypass the process here as there is no better match than exact.
 			bestMatch.take(match);
@@ -269,22 +287,6 @@ bool JPMethodDispatch::findOverload(JPJavaFrame& frame, JPMethodMatch &bestMatch
 			// If the best match is worse than current, switch
 			if (bestMatch.m_Type < match.m_Type)
 			{
-				// but not to one that is more general than a method of another
-				// class that is as good as the best.  That does not count if it
-				// needs the packing, or takes more than it does in Java.
-				if (std::any_of(ambiguous.begin(), ambiguous.end(), [&](JPMethod* method)
-						{
-							if (method->getClass() == current->getClass() || method->isErased()
-									|| !isOrdered(method, current, callInstance))
-								return false;
-							if (!method->isVarArgs() || match.m_IsVarIndirect)
-								return true;
-							JPMethodMatch other = match;
-							method->matches(frame, other, callInstance, arg);
-							return !other.m_IsVarIndirect;
-						}))
-					continue;
-
 				bestMatch.take(match);
 				// Remove any prior ambiguity
 				ambiguous.clear();
@@ -310,19 +312,72 @@ bool JPMethodDispatch::findOverload(JPJavaFrame& frame, JPMethodMatch &bestMatch
 			&& findFixedArity(frame, bestMatch, match, arg, callInstance))
 		ambiguous.clear();
 
-	// The call may be ambiguous with all overloads, but that is better than
-	// another one that changes an int.
-	if (leftOut && bestMatch.m_Overload != nullptr && bestMatch.m_Overload->isChangedInt(frame, bestMatch))
+	// Nothing else takes the arguments.  The bridge of an overload that was left
+	// out takes any object, but fails in Java.  In a call on the class an int is
+	// not the object of an instance method if a static method takes it.  And an
+	// array of ints does not become one of doubles because the rest is left out.
+	if (!changing.empty() && (bestMatch.m_Overload == nullptr
+			|| bestMatch.m_Overload->isArrayToFloating(bestMatch)
+			|| (!callInstance && bestMatch.m_Overload->isInstance() && bestMatch[0].getJPClass() == nullptr
+			&& std::any_of(changing.begin(), changing.end(), [&](JPMethod* method)
+			{
+				return method->isStatic() && method->matches(frame, match, callInstance, arg) >= JPMatch::_implicit
+						&& !method->isOutOfRange(match);
+			}))
+			|| (bestMatch.m_Overload->isBridge() && bestMatch.m_Overload->isErased()
+			&& std::any_of(changing.begin(), changing.end(), [&](JPMethod* method)
+			{
+				return method->getClass() == bestMatch.m_Overload->getClass()
+						&& method->isMoreSpecificInvocation(frame, bestMatch.m_Overload);
+			}))))
 	{
+		bestMatch.addContentDependent(match);
 		bestMatch.m_Overload = nullptr;
 		bestMatch.m_Type = JPMatch::_none;
-		bestMatch.m_Hash = -1;
-		return findOverload(frame, bestMatch, arg, callInstance, raise, inRange, true);
+		return findOverload(frame, bestMatch, arg, callInstance, raise, true);
+	}
+
+	// If every overload changes an argument, the others still count.  This only
+	// replaces an answer that changes more, and never makes one.  A boolean is
+	// further from an int than a number with other digits.
+	if (all && worse == nullptr && bestMatch.m_Overload != nullptr && ambiguous.empty()
+			&& arg.size() > (callInstance ? 2 : 1) && !bestMatch.m_Overload->isOutOfRange(bestMatch))
+	{
+		JPMethodList others = findMoreChanging(frame, match, arg, callInstance);
+		if (std::find(others.begin(), others.end(), bestMatch.m_Overload) != others.end())
+		{
+			JPMethodMatch trial = bestMatch;
+			trial.m_Hash = -1;
+			trial.m_Overload = nullptr;
+			trial.m_Type = JPMatch::_none;
+			bestMatch.addContentDependent(match);
+			bool found = findOverload(frame, trial, arg, callInstance, false, true, inRange, &others);
+			// If those are ambiguous then an error is better than to lose digits
+			// that they keep.  Between a static and an instance method the order
+			// of the two has decided before, so leave that as it is.
+			bool isStatic = bestMatch.m_Overload->isStatic();
+			if (!found && bestMatch.m_Overload->isLosingDigits(bestMatch)
+					&& std::all_of(m_Overloads.begin(), m_Overloads.end(), [&](JPMethod* method)
+					{
+						return method->isStatic() == isStatic;
+					}))
+			{
+				bestMatch.m_Overload = nullptr;
+				bestMatch.m_Type = JPMatch::_none;
+				return findOverload(frame, bestMatch, arg, callInstance, raise, true, inRange, &others);
+			}
+			if (found && !trial.m_Overload->isOutOfRange(trial)
+					&& (!trial.m_Overload->isIntToBoolean(trial) || bestMatch.m_Overload->isIntToBoolean(bestMatch)))
+			{
+				bestMatch.take(trial);
+				return true;
+			}
+		}
 	}
 
 	// If this fails because a boxed type can not hold an int, then look again
 	// without such overloads.
-	if (!inRange && m_Overloads.size() > 1 && bestMatch.m_Overload != nullptr
+	if (all && !inRange && bestMatch.m_Overload != nullptr
 			&& (!ambiguous.empty() || bestMatch.m_Overload->isOutOfRange(bestMatch, true))
 			&& std::any_of(m_Overloads.begin(), m_Overloads.end(), [&](JPMethod* method)
 			{
@@ -330,9 +385,39 @@ bool JPMethodDispatch::findOverload(JPJavaFrame& frame, JPMethodMatch &bestMatch
 						&& isRangeAvoidable(frame, match, arg, callInstance);
 			}))
 	{
+		bestMatch.addContentDependent(match);
 		bestMatch.m_Overload = nullptr;
 		bestMatch.m_Type = JPMatch::_none;
-		return findOverload(frame, bestMatch, arg, callInstance, raise, true, all);
+		return findOverload(frame, bestMatch, arg, callInstance, raise, true, true, worse);
+	}
+
+	// Those that were left out may decide, unless digits are lost.
+	if (!all && !changing.empty() && !ambiguous.empty())
+	{
+		JPMethodMatch trial = bestMatch;
+		trial.m_Hash = -1;
+		trial.m_Overload = nullptr;
+		trial.m_Type = JPMatch::_none;
+		if (findOverload(frame, trial, arg, callInstance, false, true)
+				&& !trial.m_Overload->isLosingDigits(trial))
+		{
+			bestMatch.addContentDependent(trial);
+			bestMatch.take(trial);
+			return true;
+		}
+	}
+
+	// Only Java's order decides between a static and an instance method, so
+	// take the one it calls if those that keep the int are ambiguous.
+	if (callInstance && !all && !changing.empty() && !ambiguous.empty())
+	{
+		JPMethod* other = findOtherKind(frame, match, arg);
+		if (other != nullptr)
+		{
+			bestMatch.addContentDependent(match);
+			other->matches(frame, bestMatch, callInstance, arg);
+			return true;
+		}
 	}
 
 	// If we have an ambiguous overload report an error.
@@ -395,10 +480,6 @@ bool JPMethodDispatch::findOverload(JPJavaFrame& frame, JPMethodMatch &bestMatch
 		JP_RAISE(PyExc_TypeError, ss.str());
 	}
 
-	// The value of an int decided, which the types do not tell.
-	if (match.m_Hash == -1)
-		bestMatch.m_Hash = -1;
-
 	// Cache only a result decided by the argument types: every conversion
 	// tried was recorded in match, the working copy used for each overload,
 	// or in the copy of it that is the best match.
@@ -420,6 +501,170 @@ bool JPMethodDispatch::findOverload(JPJavaFrame& frame, JPMethodMatch &bestMatch
 	JP_TRACE_OUT;
 }
 
+// Java knows nothing of a conversion that was added from Python.
+static bool isCustom(JPMethodMatch& match)
+{
+	return std::any_of(match.m_Arguments.begin() + match.m_Skip, match.m_Arguments.end(), [](JPMatch& a)
+			{
+				return a.conversion != nullptr && a.conversion->isCustom();
+			});
+}
+
+bool JPMethodDispatch::findInSteps(JPJavaFrame& frame, JPMethodMatch& bestMatch, JPMethodMatch& match,
+		JPPyObjectVector& arg, bool callInstance, bool& rounded)
+{
+	if (m_Overloads.size() < 2 || !JPMethod::hasJavaTypes(frame, match, callInstance ? 1 : 0))
+		return false;
+	if (findInSteps(frame, bestMatch, match, arg, callInstance, rounded, true))
+		return true;
+	if (rounded)
+		return false;
+	// In a call on the class Java takes only static methods.  The object may be
+	// the first argument of an instance method in Python, if no static one takes
+	// the arguments in any way.
+	return !callInstance && arg.size() > 0 && match[0].getJPClass() != nullptr
+			&& !match[0].getJPClass()->isPrimitive()
+			&& std::none_of(m_Overloads.begin(), m_Overloads.end(), [&](JPMethod* method)
+			{
+				return method->isStatic() && method->matches(frame, match, callInstance, arg) >= JPMatch::_implicit;
+			})
+			&& findInSteps(frame, bestMatch, match, arg, callInstance, rounded, false);
+}
+
+bool JPMethodDispatch::findInSteps(JPJavaFrame& frame, JPMethodMatch& bestMatch, JPMethodMatch& match,
+		JPPyObjectVector& arg, bool callInstance, bool& rounded, bool isStatic)
+{
+	JPMethodList candidates;
+	int step = 4;
+	int bridgeStep = 4;
+	bool rounding = false;
+	for (auto & current : m_Overloads)
+	{
+		if (!callInstance && current->isInstance() == isStatic)
+			continue;
+		if (current->matches(frame, match, callInstance, arg) < JPMatch::_implicit)
+			continue;
+		if (isCustom(match))
+			return false;
+		int phase = current->getJavaPhase(frame, match);
+		if (phase == 0 && !match.m_IsVarIndirect && current->getJavaPhase(frame, match, true) != 0)
+			rounding = true;
+		if (phase == 0 || phase > step)
+			continue;
+		// Java calls the method with the narrower parameters instead.
+		if (current->isErased() && current->isBridge())
+		{
+			bridgeStep = std::min(bridgeStep, phase);
+			continue;
+		}
+		if (phase < step)
+			candidates.clear();
+		step = phase;
+		candidates.push_back(current);
+	}
+
+	rounded = rounding && step == 3;
+	if (rounded)
+		return false;
+
+	// The method behind a bridge may take a value that JPype does not convert.
+	if (bridgeStep < step)
+		return false;
+
+	// Java may not take the arguments for the type that a type variable stands
+	// for, so the choice is not known.
+	if (std::any_of(candidates.begin(), candidates.end(), [](JPMethod* method)
+			{
+				return method->isErased();
+			}))
+		return false;
+
+	size_t count = arg.size() - (callInstance || !isStatic ? 1 : 0);
+	for (auto & current : candidates)
+	{
+		if (!std::all_of(candidates.begin(), candidates.end(), [&](JPMethod* other)
+				{
+					return current == other || (step == 3 ? current->isMoreSpecificPacked(frame, other, count)
+							: current->isMoreSpecificInvocation(frame, other));
+				}))
+			continue;
+		current->matches(frame, match, callInstance, arg);
+		bestMatch.take(match);
+		return true;
+	}
+	return false;
+}
+
+bool JPMethodDispatch::isJavaCallable(JPJavaFrame& frame, JPMethodMatch& match, JPPyObjectVector& arg,
+		bool callInstance)
+{
+	if (m_Overloads.size() < 2 || !JPMethod::hasJavaTypes(frame, match, callInstance ? 1 : 0))
+		return false;
+	bool found = false;
+	for (auto & current : m_Overloads)
+	{
+		if (current->matches(frame, match, callInstance, arg) < JPMatch::_implicit)
+			continue;
+		if (isCustom(match))
+			return false;
+		found = found || (!current->isErased() && (callInstance || current->isStatic())
+				&& current->getJavaPhase(frame, match) != 0);
+	}
+	return found;
+}
+
+JPMethod* JPMethodDispatch::findOtherKind(JPJavaFrame& frame, JPMethodMatch& match, JPPyObjectVector& arg)
+{
+	JPMethod* found = nullptr;
+	int count[2] = {0, 0};
+	for (auto & current : m_Overloads)
+	{
+		if (current->matches(frame, match, true, arg) < JPMatch::_implicit)
+			continue;
+		count[current->isStatic() ? 1 : 0]++;
+		if (match.m_IsVarIndirect || current->getJavaPhase(frame, match, true) == 0)
+			continue;
+		if (found != nullptr)
+			return nullptr;
+		found = current;
+	}
+	return found != nullptr && count[found->isStatic() ? 1 : 0] == 1 ? found : nullptr;
+}
+
+JPMethodList JPMethodDispatch::findMoreChanging(JPJavaFrame& frame, JPMethodMatch& match, JPPyObjectVector& arg,
+		bool callInstance)
+{
+	std::vector<std::pair<JPMethod*, std::vector<bool>>> changes;
+	for (auto & current : m_Overloads)
+	{
+		if (current->matches(frame, match, callInstance, arg) < JPMatch::_implicit)
+			continue;
+		changes.emplace_back(current, current->getChanges(match));
+		auto& last = changes.back().second;
+		if (std::find(last.begin(), last.end(), true) == last.end())
+			return JPMethodList();
+	}
+	JPMethodList result;
+	for (auto & current : changes)
+	{
+		if (std::any_of(changes.begin(), changes.end(), [&](const std::pair<JPMethod*, std::vector<bool>>& other)
+				{
+					// One that can not hold the value does not run.
+					other.first->matches(frame, match, callInstance, arg);
+					if (other.first->isOutOfRange(match))
+						return false;
+					// The other one changes only some of the same arguments.
+					return other.second != current.second && std::equal(other.second.begin(), other.second.end(),
+							current.second.begin(), [](bool a, bool b)
+							{
+								return !a || b;
+							});
+				}))
+			result.push_back(current.first);
+	}
+	return result;
+}
+
 bool JPMethodDispatch::isRangeAvoidable(JPJavaFrame& frame, JPMethodMatch& match, JPPyObjectVector& arg,
 		bool callInstance)
 {
@@ -430,7 +675,7 @@ bool JPMethodDispatch::isRangeAvoidable(JPJavaFrame& frame, JPMethodMatch& match
 			{
 				return method != match.m_Overload && !method->isErased()
 						&& method->matches(frame, other, callInstance, arg) >= JPMatch::_implicit
-						&& !method->isOutOfRange(other, false)
+						&& !method->isOutOfRange(other)
 						&& !method->isChangingInt(other);
 			});
 	match.addContentDependent(other);
@@ -524,7 +769,7 @@ bool JPMethodDispatch::findFixedArity(JPJavaFrame& frame, JPMethodMatch& bestMat
 	{
 		bool specific = true;
 		for (auto & other : candidates)
-			specific = specific && current->isMoreSpecificInvocation(frame, other);
+			specific = specific && (current == other || current->isMoreSpecificInvocation(frame, other));
 		if (!specific)
 			continue;
 		current->matches(frame, match, callInstance, arg);
@@ -533,24 +778,6 @@ bool JPMethodDispatch::findFixedArity(JPJavaFrame& frame, JPMethodMatch& bestMat
 	}
 	return false;
 	JP_TRACE_OUT; // GCOVR_EXCL_LINE
-}
-
-bool JPMethodDispatch::isHiddenByBox(JPJavaFrame& frame, JPMethodMatch& match, JPPyObjectVector& arg,
-		bool callInstance)
-{
-	if (!match.m_Overload->isOtherBox(frame, match))
-		return false;
-	JPMethodMatch other = match;
-	bool found = std::any_of(m_Overloads.begin(), m_Overloads.end(), [&](JPMethod* method)
-			{
-				return method != match.m_Overload && !method->isErased()
-						&& method->matches(frame, other, callInstance, arg) >= JPMatch::_implicit
-						&& method->isMoreGeneral(frame, other, match)
-						&& !method->isOtherBox(frame, other);
-			});
-	if (other.m_Hash == -1)
-		match.m_Hash = -1;
-	return found;
 }
 
 JPPyObject JPMethodDispatch::invoke(JPJavaFrame& frame, JPPyObjectVector& args, bool instance)

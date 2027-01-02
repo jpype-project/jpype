@@ -83,6 +83,15 @@ public:
 	 * another method with as many. */
 	bool isMoreSpecificInvocation(JPJavaFrame &frame, JPMethod* other);
 
+	/** The same for two methods that pack their last arguments into an array.
+	 *
+	 * @param count is the number of arguments without the object.
+	 */
+	bool isMoreSpecificPacked(JPJavaFrame &frame, JPMethod* other, size_t count);
+
+	/** Check if Java has a type for each argument. */
+	static bool hasJavaTypes(JPJavaFrame &frame, JPMethodMatch& match, size_t start);
+
 	/** Check if a match rounds an int from Python to a float or double.
 	 *
 	 * @param record is the working copy, which records that this depends on
@@ -100,6 +109,23 @@ public:
 	/** Check if a match rounds an int from Python, or makes a boolean or a
 	 * character of it. */
 	bool isChangingInt(JPMethodMatch& match);
+
+	/** Check if a match rounds an int or a float, or changes the values of an
+	 * array. */
+	bool isLosingDigits(JPMethodMatch& match);
+
+	/** Check if a match loses digits, changes an int, or makes another kind of
+	 * number of an int or a boolean. */
+	bool isChangingValue(JPMethodMatch& match);
+
+	/** Get which arguments a match changes, or can not convert because the
+	 * value is out of range. */
+	std::vector<bool> getChanges(JPMethodMatch& match);
+
+	/** Check if a match makes floats or doubles of an array of ints, which do
+	 * not change otherwise. */
+	bool isArrayToFloating(JPMethodMatch& match);
+
 	JPPyObject invoke(JPJavaFrame &frame, JPMethodMatch& match, JPPyObjectVector& arg, bool instance);
 	JPPyObject invokeCallerSensitive(JPMethodMatch& match, JPPyObjectVector& arg, bool instance);
 	jobject getReceiver(JPJavaFrame& frame, JPMethodMatch& match);
@@ -172,27 +198,12 @@ public:
 	bool isJavaCall(JPJavaFrame &frame, JPMethodMatch& match, JPMethodMatch& otherMatch) const;
 
 	/** The phase in which Java finds this method for the arguments of a match,
-	 * 1 to 3, or 0 if Java does not take them. */
-	int getJavaPhase(JPJavaFrame &frame, JPMethodMatch& match) const;
-
-	/** Check if a match boxes an argument to another class than Java does, such
-	 * as a small int to a Long.  Java would not call the method.
+	 * 1 to 3, or 0 if Java does not take them.
 	 *
-	 * The choice is not cached if this depends on the value of an argument.
+	 * @param rounding is true to take an int for a float or double that would
+	 * round it, as Java does.
 	 */
-	bool isOtherBox(JPJavaFrame &frame, JPMethodMatch& match) const;
-
-	/** Check if a match rounds an int from Python to a float or double, or makes
-	 * a boolean or char of it. */
-	bool isChangedInt(JPJavaFrame &frame, JPMethodMatch& match) const;
-
-	/** Check if this method takes each argument as the same type as another
-	 * method does, or as a superclass of it.
-	 *
-	 * @param match is the match of this method.
-	 * @param otherMatch is the match of the other method.
-	 */
-	bool isMoreGeneral(JPJavaFrame &frame, const JPMethodMatch& match, const JPMethodMatch& otherMatch) const;
+	int getJavaPhase(JPJavaFrame &frame, JPMethodMatch& match, bool rounding = false) const;
 
 	string toString() const;
 
@@ -213,6 +224,10 @@ private:
 	JPClass* getArgumentType(const JPMethodMatch& match, size_t i) const;
 
 	bool isIntTo(JPMethodMatch& match, JPClass* type);
+	bool isIntToFloatBox(JPMethodMatch& match);
+	bool isFloatRounded(JPMethodMatch& match);
+	bool isArrayChanged(JPMethodMatch& match, bool& floating);
+	bool isBooleanToNumber(JPMethodMatch& match);
 
 	JPMethod(const JPMethod& o);
 
@@ -222,11 +237,11 @@ private:
 	JPObjectRef              m_Method;
 	jmethodID                m_MethodID{};
 	/** Check if an int from Python is out of the range of the type that it
-	 * converts to.
+	 * converts to, or if a numpy array that is not one int converts to it.
 	 *
 	 * @param boxed is true to look at boxed types only.
 	 */
-	bool isOutOfRange(JPMethodMatch& match, bool boxed);
+	bool isOutOfRange(JPMethodMatch& match, bool boxed = false);
 
 	/** Get the type that an argument of a match converts to, or the primitive
 	 * type if that is a boxed one. */

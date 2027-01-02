@@ -20,6 +20,28 @@
 
 class JPConversion;
 
+/** The values of an array with a buffer, as far as the choice of an overload
+ * depends on them. */
+struct JPArrayValues
+{
+	enum Kind
+	{
+		_unread = 0,
+		_other = 1, // such as a date or an object
+		_boolean = 2,
+		_integer = 3,
+		_floating = 4
+	} ;
+
+	Kind kind{_unread};
+	// Set if these come from the values, and not only from their type.
+	bool exact{false};
+	long long low{0};
+	unsigned long long high{0};
+	// Set if a float holds each value.
+	bool single{false};
+} ;
+
 class JPMatch
 {
 public:
@@ -59,6 +81,25 @@ public:
 
 	jvalue convert();
 
+	/** Note that a choice depends on the size of an int, or if a float or
+	 * double would round it. */
+	void addSizeDependent()
+	{
+		contentDependent = true;
+	}
+
+	/** Check if a floating point type with this many bits of precision holds
+	 * an int without a loss of digits. */
+	static bool isWhole(long long value, int precision)
+	{
+		unsigned long long digits = value < 0 ? 0 - (unsigned long long) value : (unsigned long long) value;
+		if ((digits >> precision) == 0)
+			return true;
+		while ((digits & 1) == 0)
+			digits >>= 1;
+		return (digits >> precision) == 0;
+	}
+
 private:
 	void resolveSlot();
 
@@ -75,6 +116,8 @@ public:
 	// The int that __index__ gives.  The copies of a match share it, so that
 	// the choice between overloads runs this user code only once.
 	std::shared_ptr<JPPyObject> index;
+	// What is known of the values of an array, shared in the same way.
+	std::shared_ptr<JPArrayValues> values;
 
 private:
 	bool m_SlotResolved;
@@ -105,7 +148,7 @@ public:
 	// an instance method is called on does not count.
 	bool m_IsExactArguments{false};
 	char m_Offset;
-	char m_Skip;
+	size_t m_Skip;
 	long m_Hash{-1};
 	JPMethod* m_Overload{nullptr};
 

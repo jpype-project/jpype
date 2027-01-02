@@ -19,6 +19,7 @@
 #include <cstring>
 #include "jpype.h"
 #include "jp_arrayclass.h"
+#include "jp_numbertype.h"
 #include "jp_boxedtype.h"
 #include "jp_method.h"
 #include "jp_stringtype.h"
@@ -229,6 +230,9 @@ static JPMethod::Invocation getConversion(JPJavaFrame &frame, JPClass* from, JPC
 
 static bool isNumber(PyObject* obj)
 {
+	// A weak proxy has the methods of any object.
+	if (PyWeakref_CheckProxy(obj))
+		return false;
 	PyNumberMethods* number = Py_TYPE(obj)->tp_as_number;
 	return PyIndex_Check(obj) || (number != nullptr && number->nb_float != nullptr);
 }
@@ -265,26 +269,20 @@ static bool getLong(JPMatch& arg, long long& value)
 	return overflow == 0;
 }
 
-// Check if a floating point type with this many bits of precision holds an int
-// without a loss of digits.
-static bool isWhole(long long value, int precision)
-{
-	unsigned long long digits = value < 0 ? 0 - (unsigned long long) value : (unsigned long long) value;
-	while (digits != 0 && (digits & 1) == 0)
-		digits >>= 1;
-	return (digits >> precision) == 0;
-}
-
 // Check if an argument is an int that a float or double would round.
 static bool isRounded(JPContext* context, JPMatch& arg, JPClass* to)
 {
-	if ((to != context->_float && to != context->_double) || !PyIndex_Check(arg.object))
+	if ((to != context->_float && to != context->_double) || !PyIndex_Check(arg.object)
+			|| PyWeakref_CheckProxy(arg.object))
 		return false;
-	arg.contentDependent = true;
+	arg.addSizeDependent();
 	if (getIndex(arg).isNull())
 		return false;
 	long long value;
-	return !getLong(arg, value) || !isWhole(value, to == context->_float ? 24 : 53);
+	if (getLong(arg, value))
+		return !JPMatch::isWhole(value, to == context->_float ? 24 : 53);
+	// This may hold the int, but that depends on its digits.
+	return true;
 }
 
 // Get the Java type with the size of a numpy scalar, or null if there is none.
@@ -329,7 +327,7 @@ static JPClass* getScalarType(JPContext* context, JPMatch& arg)
 
 // Find how Java passes an argument to a parameter.  A Python number, bool or str
 // has the type of the same literal.
-static JPMethod::Invocation getArgumentInvocation(JPJavaFrame &frame, JPMatch& arg, JPClass* to)
+static JPMethod::Invocation getArgumentInvocation(JPJavaFrame &frame, JPMatch& arg, JPClass* to, bool rounding = false)
 {
 	JPContext* context = frame.getContext();
 	if (arg.object == Py_None)
@@ -354,18 +352,25 @@ static JPMethod::Invocation getArgumentInvocation(JPJavaFrame &frame, JPMatch& a
 		from = getScalarType(context, arg);
 		if (from == nullptr)
 			return JPMethod::_variable;
+		// Java has no array without dimensions, so this is not boxed to one type.
+		if (PySequence_Check(arg.object) && from != context->_float && from != context->_double
+				&& dynamic_cast<JPBoxedType*>( to) != nullptr)
+			return JPMethod::_variable;
 		// Any array claims to be an int, so JPype can not box one of a float.
 		if ((from == context->_float || from == context->_double) && PyIndex_Check(arg.object)
 				&& dynamic_cast<JPPrimitiveType*>( to) == nullptr && dynamic_cast<JPBoxedType*>( to) == nullptr)
 			return JPMethod::_variable;
-	} else if (from == nullptr && PyIndex_Check(arg.object))
+	} else if (from == nullptr && PyIndex_Check(arg.object) && !PyWeakref_CheckProxy(arg.object))
 	{
 		// One that does not fit in an int is a long, or nothing that Java has.
-		arg.contentDependent = true;
+		arg.addSizeDependent();
 		long long value;
 		if (!getLong(arg, value))
 			return JPMethod::_variable;
 		from = value < INT32_MIN || value > INT32_MAX ? (JPClass*) context->_long : context->_int;
+		// Nor does it have other objects that are an int.
+		if (!PyLong_Check(arg.object) && dynamic_cast<JPBoxedType*>( to) != nullptr)
+			return JPMethod::_variable;
 	} else if (from == nullptr && isNumber(arg.object))
 		from = context->_double;
 
@@ -373,7 +378,7 @@ static JPMethod::Invocation getArgumentInvocation(JPJavaFrame &frame, JPMatch& a
 	{
 		JPMethod::Invocation phase = getConversion(frame, from, to);
 		// Java rounds its own values, but one from Python must not change silently.
-		if (phase != JPMethod::_variable && arg.getJPClass() == nullptr && isRounded(context, arg, to))
+		if (!rounding && phase != JPMethod::_variable && arg.getJPClass() == nullptr && isRounded(context, arg, to))
 			return JPMethod::_variable;
 		return phase;
 	}
@@ -402,6 +407,50 @@ bool JPMethod::isMoreSpecificInvocation(JPJavaFrame &frame, JPMethod* other)
 	return true;
 }
 
+bool JPMethod::isMoreSpecificPacked(JPJavaFrame &frame, JPMethod* other, size_t count)
+{
+	size_t skip = isInstance() ? 1 : 0;
+	size_t otherSkip = other->isInstance() ? 1 : 0;
+	// An array that the other method has for no argument counts too.
+	if (other->m_ParameterTypes.size() - otherSkip == count + 1)
+		count++;
+	auto get = [](JPMethod* method, size_t i)
+	{
+		size_t last = method->m_ParameterTypes.size() - 1;
+		return i < last ? method->m_ParameterTypes[i]
+				: dynamic_cast<JPArrayClass*>( method->m_ParameterTypes[last])->getComponentType();
+	};
+	for (size_t i = 0; i < count; ++i)
+	{
+		if (getConversion(frame, get(this, i + skip), get(other, i + otherSkip)) != _strict)
+			return false;
+	}
+	return true;
+}
+
+bool JPMethod::hasJavaTypes(JPJavaFrame &frame, JPMethodMatch& match, size_t start)
+{
+	JPContext* context = frame.getContext();
+	for (size_t i = start; i < match.m_Arguments.size(); i++)
+	{
+		JPMatch& arg = match[i];
+		if (arg.object == Py_None || arg.getJPClass() != nullptr || PyUnicode_Check(arg.object))
+			continue;
+		// Another object with __float__, such as a Fraction, may lose digits.
+		if (!isNumber(arg.object) || (!PyIndex_Check(arg.object) && !PyFloat_Check(arg.object)
+				&& !PyObject_CheckBuffer(arg.object)))
+			return false;
+		// A numpy array has the methods of a number too.
+		if (PySequence_Check(arg.object) && PyObject_CheckBuffer(arg.object))
+		{
+			arg.contentDependent = true;
+			if (getScalarType(context, arg) == nullptr)
+				return false;
+		}
+	}
+	return true;
+}
+
 bool JPMethod::isRounding(JPMethodMatch& match, JPMethodMatch& record)
 {
 	for (size_t i = match.m_Skip; i < match.m_Arguments.size(); i++)
@@ -421,7 +470,8 @@ bool JPMethod::isInfinite(JPMethodMatch& match)
 		if (arg.getJPClass() != nullptr || !(PyFloat_Check(arg.object) || PyLong_Check(arg.object))
 				|| getUnboxedType(match, i) != JPContext_global->_float)
 			continue;
-		arg.contentDependent = true;
+		// An int that fits in a long is far from Infinity.
+		arg.addSizeDependent();
 		// Neither of these runs user code.  An int may be too large.
 		double value = PyFloat_Check(arg.object) ? PyFloat_AS_DOUBLE(arg.object) : PyLong_AsDouble(arg.object);
 		PyErr_Clear();
@@ -441,12 +491,237 @@ bool JPMethod::isChangingInt(JPMethodMatch& match)
 	return isRounding(match, match) || isIntToBoolean(match) || isIntTo(match, JPContext_global->_char);
 }
 
+bool JPMethod::isLosingDigits(JPMethodMatch& match)
+{
+	bool floating;
+	return isRounding(match, match) || isFloatRounded(match) || isArrayChanged(match, floating);
+}
+
+bool JPMethod::isChangingValue(JPMethodMatch& match)
+{
+	return isLosingDigits(match) || isChangingInt(match) || isIntToFloatBox(match) || isBooleanToNumber(match);
+}
+
+std::vector<bool> JPMethod::getChanges(JPMethodMatch& match)
+{
+	std::vector<bool> changes(match.m_Arguments.size());
+	// Look at one argument after the other, from the last one.
+	JPMethodMatch part = match;
+	for (size_t i = match.m_Arguments.size(); i > match.m_Skip; i--)
+	{
+		part.m_Skip = i - 1;
+		changes[i - 1] = isOutOfRange(part) || isChangingValue(part) || isInfinite(part);
+		match.m_Arguments[i - 1].contentDependent |= part.m_Arguments.back().contentDependent;
+		part.m_Arguments.pop_back();
+	}
+	return changes;
+}
+
+bool JPMethod::isIntToFloatBox(JPMethodMatch& match)
+{
+	JPContext* context = JPContext_global;
+	for (size_t i = match.m_Skip; i < match.m_Arguments.size(); i++)
+	{
+		JPMatch& arg = match.m_Arguments[i];
+		if (arg.getJPClass() != nullptr || !PyIndex_Check(arg.object) || PyWeakref_CheckProxy(arg.object))
+			continue;
+		// Java widens an int, but does not box it to one of these.
+		JPClass* type = getArgumentType(match, i);
+		if (type != context->_java_lang_Float && type != context->_java_lang_Double)
+			continue;
+		arg.contentDependent |= PyObject_CheckBuffer(arg.object) != 0;
+		if (!getIndex(arg).isNull())
+			return true;
+	}
+	return false;
+}
+
+bool JPMethod::isFloatRounded(JPMethodMatch& match)
+{
+	for (size_t i = match.m_Skip; i < match.m_Arguments.size(); i++)
+	{
+		JPMatch& arg = match.m_Arguments[i];
+		// This includes float64 of numpy.
+		if (arg.getJPClass() != nullptr || !PyFloat_Check(arg.object)
+				|| getUnboxedType(match, i) != JPContext_global->_float)
+			continue;
+		arg.contentDependent = true;
+		double value = PyFloat_AS_DOUBLE(arg.object);
+		if ((double) (float) value != value && !std::isnan(value))
+			return true;
+	}
+	return false;
+}
+
+// Get the range of the type of an array.
+static void readArrayType(PyObject* obj, JPArrayValues& values)
+{
+	values.kind = JPArrayValues::_other;
+	JPPyBuffer buffer(obj, PyBUF_FULL_RO);
+	if (!buffer.valid())
+	{
+		PyErr_Clear();
+		return;
+	}
+	Py_buffer& view = buffer.getView();
+	string format = view.format != nullptr ? view.format : "B";
+	if (format.size() > 1 && strchr("@=<>!", format[0]) != nullptr)
+		format = format.substr(1);
+	if (format.size() != 1 || view.itemsize > 8)
+		return;
+	int bits = (int) view.itemsize * 8;
+	if (format == "?")
+		values.kind = JPArrayValues::_boolean;
+	else if (strchr("bhilqn", format[0]) != nullptr)
+	{
+		values.kind = JPArrayValues::_integer;
+		values.high = (1ULL << (bits - 1)) - 1;
+		values.low = -(long long) values.high - 1;
+	} else if (strchr("BHILQN", format[0]) != nullptr)
+	{
+		values.kind = JPArrayValues::_integer;
+		values.high = bits == 64 ? UINT64_MAX : (1ULL << bits) - 1;
+	} else if (strchr("efd", format[0]) != nullptr)
+	{
+		values.kind = JPArrayValues::_floating;
+		values.single = format != "d";
+	}
+}
+
+// Get the range of the values of an array.
+static void readArrayValues(PyObject* obj, JPArrayValues& values)
+{
+	values.exact = true;
+	JPPyBuffer buffer(obj, PyBUF_FULL_RO);
+	if (!buffer.valid())
+	{
+		PyErr_Clear();
+		return;
+	}
+	Py_buffer& view = buffer.getView();
+	bool isSigned = values.low < 0;
+	bool isFloat = values.kind == JPArrayValues::_floating;
+	jconverter conv = getConverter(view.format, (int) view.itemsize, isFloat ? "d" : "j");
+	values.low = 0;
+	values.high = 0;
+	values.single = true;
+	if (view.len == 0)
+		return;
+	std::vector<Py_ssize_t> indices(view.ndim);
+	Py_ssize_t count = view.len / view.itemsize;
+	for (Py_ssize_t i = 0; i < count; i++)
+	{
+		jvalue value = conv(buffer.getBufferPtr(indices));
+		if (isFloat)
+			values.single = values.single && (std::isnan(value.d) || (double) (float) value.d == value.d);
+		else if (isSigned && value.j < 0)
+			values.low = std::min(values.low, (long long) value.j);
+		else
+			values.high = std::max(values.high, (unsigned long long) value.j);
+		for (int k = view.ndim - 1; k >= 0 && ++indices[k] == view.shape[k]; k--)
+			indices[k] = 0;
+	}
+}
+
+// Check if the values of an array do not fit in the type of the elements, or
+// become another kind of value.
+static bool isElementChanged(JPContext* context, JPMatch& arg, JPClass* type)
+{
+	JPArrayValues& values = *arg.values;
+	if (values.kind == JPArrayValues::_unread)
+		readArrayType(arg.object, values);
+	if (values.kind == JPArrayValues::_boolean)
+		return type != context->_boolean;
+	if (values.kind == JPArrayValues::_floating)
+	{
+		if (type == context->_float && !values.single && !values.exact)
+			readArrayValues(arg.object, values);
+		return type != context->_double && (type != context->_float || !values.single);
+	}
+	long long high;
+	bool isFloat = type == context->_float || type == context->_double;
+	if (type == context->_byte)
+		high = INT8_MAX;
+	else if (type == context->_short)
+		high = INT16_MAX;
+	else if (type == context->_int)
+		high = INT32_MAX;
+	else if (type == context->_long)
+		high = INT64_MAX;
+	else if (type == context->_float)
+		high = 1LL << 24;
+	else if (type == context->_double)
+		high = 1LL << 53;
+	else
+		return true;
+	if (values.kind != JPArrayValues::_integer)
+		return true;
+	auto fits = [&]()
+	{
+		return values.low >= (isFloat ? -high : -high - 1) && values.high <= (unsigned long long) high;
+	};
+	if (!fits() && !values.exact)
+		readArrayValues(arg.object, values);
+	return !fits();
+}
+
+bool JPMethod::isArrayChanged(JPMethodMatch& match, bool& floating)
+{
+	floating = false;
+	for (size_t i = match.m_Skip; i < match.m_Arguments.size(); i++)
+	{
+		JPMatch& arg = match.m_Arguments[i];
+		JPClass* type = getArgumentType(match, i);
+		// The bytes of these two have no sign.
+		if (arg.values == nullptr || arg.getJPClass() != nullptr || PyBytes_Check(arg.object)
+				|| PyByteArray_Check(arg.object) || dynamic_cast<JPArrayClass*>( type) == nullptr)
+			continue;
+		while (auto* array = dynamic_cast<JPArrayClass*>( type))
+			type = array->getComponentType();
+		if (auto* boxed = dynamic_cast<JPBoxedType*>( type))
+			type = boxed->getPrimitive();
+		if (!type->isPrimitive())
+			continue;
+		arg.contentDependent = true;
+		if (isElementChanged(JPContext_global, arg, type))
+			return true;
+		floating = floating || (arg.values->kind == JPArrayValues::_integer
+				&& (type == JPContext_global->_float || type == JPContext_global->_double));
+	}
+	return false;
+}
+
+bool JPMethod::isArrayToFloating(JPMethodMatch& match)
+{
+	bool floating;
+	return !isArrayChanged(match, floating) && floating;
+}
+
+bool JPMethod::isBooleanToNumber(JPMethodMatch& match)
+{
+	JPContext* context = JPContext_global;
+	for (size_t i = match.m_Skip; i < match.m_Arguments.size(); i++)
+	{
+		JPMatch& arg = match.m_Arguments[i];
+		if (arg.getJPClass() != nullptr)
+			continue;
+		JPClass* type = getUnboxedType(match, i);
+		if (type == context->_boolean || (!type->isPrimitive() && dynamic_cast<JPNumberType*>( type) == nullptr))
+			continue;
+		JPMatch literal(arg.frame, arg.object);
+		if (context->_boolean->findJavaConversion(literal) == JPMatch::_exact)
+			return true;
+	}
+	return false;
+}
+
 bool JPMethod::isIntTo(JPMethodMatch& match, JPClass* type)
 {
 	for (size_t i = match.m_Skip; i < match.m_Arguments.size(); i++)
 	{
 		JPMatch& arg = match.m_Arguments[i];
 		if (arg.getJPClass() == nullptr && PyIndex_Check(arg.object) && !PyBool_Check(arg.object)
+				&& !PyWeakref_CheckProxy(arg.object)
 				&& getUnboxedType(match, i) == type)
 			return true;
 	}
@@ -459,7 +734,7 @@ bool JPMethod::isOutOfRange(JPMethodMatch& match, bool boxed)
 	for (size_t i = match.m_Skip; i < match.m_Arguments.size(); i++)
 	{
 		JPMatch& arg = match.m_Arguments[i];
-		if (arg.getJPClass() != nullptr || !PyIndex_Check(arg.object))
+		if (arg.getJPClass() != nullptr || !PyIndex_Check(arg.object) || PyWeakref_CheckProxy(arg.object))
 			continue;
 		JPClass* type = getUnboxedType(match, i);
 		if (boxed && type == getArgumentType(match, i))
@@ -482,18 +757,35 @@ bool JPMethod::isOutOfRange(JPMethodMatch& match, bool boxed)
 		{
 			low = INT32_MIN;
 			high = INT32_MAX;
-		} else if (type == context->_float || type == context->_double || type == context->_boolean)
+		} else if (type == context->_float || type == context->_double)
+		{
+			// An array is a number only if it has no dimensions.
+			if (!PySequence_Check(arg.object) || !PyObject_CheckBuffer(arg.object))
+				continue;
+			arg.contentDependent = true;
+			if (getScalarType(context, arg) == nullptr)
+				return true;
+			continue;
+		} else if (type == context->_boolean)
 		{
 			continue;
 		} else
 		{
-			// An object is made of a long.
+			// An object is made of a long, unless it takes an array as it is.
+			if (type != context->_long
+					&& (arg.conversion == nullptr || !arg.conversion->isFromIndex(arg.object)))
+				continue;
 			low = INT64_MIN;
 			high = INT64_MAX;
 		}
-		arg.contentDependent = true;
-		if (getIndex(arg).isNull())
+		// The size is known only for the types that Java has for an int.
+		if (high >= INT32_MAX)
+			arg.addSizeDependent();
+		else
+			arg.contentDependent = true;
+		if (boxed && getIndex(arg).isNull())
 			continue;
+		// Any numpy array has __index__, but it may not be an int.
 		long long value;
 		if (!getLong(arg, value) || value < low || value > high)
 			return true;
@@ -517,136 +809,15 @@ JPClass* JPMethod::getUnboxedType(JPMethodMatch& match, size_t i) const
 	return boxed != nullptr ? boxed->getPrimitive() : type;
 }
 
-// Get the class that Java boxes an argument to, or null if it is no value of a
-// primitive type.  An int has the type of the same literal.
-static JPClass* getJavaBox(JPJavaFrame &frame, JPMethodMatch& match, JPMatch& arg)
+// Use the int that the choice of the overload got from __index__, so that this
+// user code runs only once for a call.
+static bool useIndex(JPMatch& arg)
 {
-	JPContext* context = JPContext_global;
-	JPClass* cls = arg.getJPClass();
-	if (cls != nullptr)
-	{
-		auto* primitive = dynamic_cast<JPPrimitiveType*>( cls);
-		return primitive != nullptr ? primitive->getBoxedClass(frame) : nullptr;
-	}
-	PyObject* obj = arg.object;
-	if (PyBool_Check(obj))
-		return context->_java_lang_Boolean;
-	if (PyUnicode_Check(obj))
-		return context->_java_lang_String;
-	if (PyFloat_Check(obj))
-		return context->_java_lang_Double;
-	if (PyLong_Check(obj))
-	{
-		match.m_Hash = -1;
-		int overflow;
-		long long value = PyLong_AsLongLongAndOverflow(obj, &overflow);
-		if (overflow != 0)
-			return nullptr;
-		return value < INT32_MIN || value > INT32_MAX
-				? context->_java_lang_Long : context->_java_lang_Integer;
-	}
-	string name = Py_TYPE(obj)->tp_name;
-	if (name == "numpy.int64")
-		return context->_java_lang_Long;
-	if (name == "numpy.int32")
-		return context->_java_lang_Integer;
-	if (name == "numpy.int16")
-		return context->_java_lang_Short;
-	if (name == "numpy.int8")
-		return context->_java_lang_Byte;
-	if (name == "numpy.float32")
-		return context->_java_lang_Float;
-	if (name == "numpy.bool_" || name == "numpy.bool")
-		return context->_java_lang_Boolean;
-	return nullptr;
-}
-
-static bool isNumpy(PyObject* obj)
-{
-	return PyIndex_Check(obj) && strncmp(Py_TYPE(obj)->tp_name, "numpy.", 6) == 0;
-}
-
-// Check if a numpy object is an int that fits in a long.
-static bool isLong(JPMethodMatch& match, PyObject* obj)
-{
-	match.m_Hash = -1;
-	JPPyObject index = JPPyObject::accept(PyNumber_Index(obj));
-	if (index.isNull())
+	// A numpy scalar is converted by its type.
+	if (arg.index == nullptr || arg.index->isNull() || PyObject_CheckBuffer(arg.object)
+			|| arg.conversion == nullptr || !arg.conversion->isFromIndex(arg.object))
 		return false;
-	int overflow;
-	PyLong_AsLongLongAndOverflow(index.get(), &overflow);
-	return overflow == 0;
-}
-
-bool JPMethod::isOtherBox(JPJavaFrame &frame, JPMethodMatch& match) const
-{
-	bool found = false;
-	for (size_t i = match.m_Skip; i < match.m_Arguments.size(); i++)
-	{
-		JPClass* type = getArgumentType(match, i);
-		if (dynamic_cast<JPBoxedType*>( type) == nullptr)
-			continue;
-		JPMatch& arg = match[i];
-		JPClass* box = getJavaBox(frame, match, arg);
-		if (box == nullptr && arg.getJPClass() == nullptr)
-		{
-			// Java has no type for another int, such as an unsigned one, but an
-			// Object does not take more than 64 bits.
-			if (PyLong_Check(arg.object) || (isNumpy(arg.object) && !isLong(match, arg.object)))
-				return false;
-			found = found || PyIndex_Check(arg.object);
-		}
-		found = found || (box != nullptr && box != type);
-	}
-	return found;
-}
-
-bool JPMethod::isChangedInt(JPJavaFrame &frame, JPMethodMatch& match) const
-{
-	JPContext* context = JPContext_global;
-	for (size_t i = match.m_Skip; i < match.m_Arguments.size(); i++)
-	{
-		JPMatch& arg = match[i];
-		if (arg.getJPClass() != nullptr || !PyIndex_Check(arg.object)
-				|| getJavaBox(frame, match, arg) == context->_java_lang_Boolean)
-			continue;
-		JPClass* type = getArgumentType(match, i);
-		auto* boxed = dynamic_cast<JPBoxedType*>( type);
-		if (boxed != nullptr)
-			type = boxed->getPrimitive();
-		if (type == context->_boolean || type == context->_char)
-			return true;
-		if (type != context->_float && type != context->_double)
-			continue;
-		// This would run user code to get the value of another object.
-		if (getJavaBox(frame, match, arg) == nullptr)
-			return true;
-		match.m_Hash = -1;
-		JPPyObject index = JPPyObject::call(PyNumber_Index(arg.object));
-		long long value = PyLong_AsLongLong(index.get());
-		// A value that needs more bits than the type has loses the last ones.
-		while (value != 0 && value % 2 == 0)
-			value /= 2;
-		long long limit = 1LL << (type == context->_float ? 24 : 53);
-		if (value >= limit || value <= -limit)
-			return true;
-	}
-	return false;
-}
-
-bool JPMethod::isMoreGeneral(JPJavaFrame &frame, const JPMethodMatch& match, const JPMethodMatch& otherMatch) const
-{
-	// The object of an instance method may be an argument of a static one.
-	if (match.m_Skip != otherMatch.m_Skip)
-		return false;
-	for (size_t i = match.m_Skip; i < match.m_Arguments.size(); i++)
-	{
-		JPClass* type = getArgumentType(match, i);
-		JPClass* otherType = otherMatch.m_Overload->getArgumentType(otherMatch, i);
-		if (type != otherType && (type->isPrimitive() || otherType->isPrimitive()
-				|| !frame.IsAssignableFrom(otherType->getJavaClass(), type->getJavaClass())))
-			return false;
-	}
+	arg.object = arg.index->get();
 	return true;
 }
 
@@ -667,12 +838,28 @@ void JPMethod::packArgs(JPJavaFrame &frame, JPMethodMatch &match,
 		// the instance when a static method is called through one.
 		len = tlen - 1 + match.m_Offset;
 		auto* type = dynamic_cast<JPArrayClass*>( m_ParameterTypes[tlen - 1]);
-		v[len - match.m_Skip] = type->convertToJavaVector(frame, arg, (jsize) len, (jsize) arg.size());
+		bool replaced = false;
+		for (size_t i = len; i < arg.size(); i++)
+			replaced = useIndex(match.m_Arguments[i]) || replaced;
+		if (replaced)
+		{
+			JPPyObject args = JPPyObject::call(PyTuple_New((Py_ssize_t) arg.size()));
+			for (size_t i = 0; i < arg.size(); i++)
+			{
+				PyObject* item = match.m_Arguments[i].object;
+				Py_INCREF(item);
+				PyTuple_SET_ITEM(args.get(), (Py_ssize_t) i, item);
+			}
+			JPPyObjectVector vector(args.get());
+			v[len - match.m_Skip] = type->convertToJavaVector(frame, vector, (jsize) len, (jsize) arg.size());
+		} else
+			v[len - match.m_Skip] = type->convertToJavaVector(frame, arg, (jsize) len, (jsize) arg.size());
 	}
 
 	JP_TRACE("Pack fixed total=", len - match.m_Skip);
 	for (size_t i = match.m_Skip; i < len; i++)
 	{
+		useIndex(match.m_Arguments[i]);
 		v[i - match.m_Skip] = match.m_Arguments[i].convert();
 	}
 	JP_TRACE_OUT; // GCOVR_EXCL_LINE
@@ -830,7 +1017,7 @@ JPValue JPMethod::invokeConstructor(JPJavaFrame& frame, JPMethodMatch& match, JP
 	JP_TRACE_OUT;  // GCOVR_EXCL_LINE
 }
 
-int JPMethod::getJavaPhase(JPJavaFrame &frame, JPMethodMatch& match) const
+int JPMethod::getJavaPhase(JPJavaFrame &frame, JPMethodMatch& match, bool rounding) const
 {
 	int phase = match.m_IsVarIndirect ? 3 : 1;
 	size_t last = m_ParameterTypes.size() - 1;
@@ -840,7 +1027,7 @@ int JPMethod::getJavaPhase(JPJavaFrame &frame, JPMethodMatch& match) const
 		JPClass *type = match.m_IsVarIndirect && j >= last
 				? dynamic_cast<JPArrayClass*>( m_ParameterTypes[last])->getComponentType()
 				: m_ParameterTypes[j];
-		Invocation p = getArgumentInvocation(frame, match[i], type);
+		Invocation p = getArgumentInvocation(frame, match[i], type, rounding);
 		if (p == _variable)
 			return 0;
 		phase = std::max(phase, p == _strict ? 1 : 2);

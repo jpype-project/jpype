@@ -199,6 +199,11 @@ class JPConversionLong : public JPIndexConversion
 {
 public:
 
+	bool isFromIndex(PyObject* object) const override
+	{
+		return true;
+	}
+
 	JPMatch::Type matches(JPClass *cls, JPMatch &match) override
 	{
 		if (!PyLong_CheckExact(match.object) && !PyIndex_Check(match.object))
@@ -231,6 +236,12 @@ template <typename base_t>
 class JPConversionLongNumber : public JPConversionLong<base_t>
 {
 public:
+
+	// This asks for __int__.
+	bool isFromIndex(PyObject* object) const override
+	{
+		return false;
+	}
 
 	JPMatch::Type matches(JPClass *cls, JPMatch &match) override
 	{
@@ -285,6 +296,11 @@ template <typename base_t>
 class JPConversionAsFloat : public JPNumberConversion
 {
 public:
+
+	bool isFromIndex(PyObject* object) const override
+	{
+		return Py_TYPE(object)->tp_as_number->nb_float == nullptr;
+	}
 
 	JPMatch::Type matches(JPClass *cls, JPMatch &match) override
 	{

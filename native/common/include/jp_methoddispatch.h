@@ -84,21 +84,51 @@ private:
 	bool isMoreSpecific(JPJavaFrame& frame, JPMethodMatch& match, JPMethodMatch& otherMatch,
 			bool callInstance) const;
 
-	/** Check if a match packs its arguments into an array although the best
-	 * match takes them as they are, which Java prefers (JLS 15.12.2). */
-	bool isPackedForLess(JPJavaFrame& frame, JPMethodMatch& bestMatch, JPMethodMatch& match,
-			bool callInstance) const;
-
 	/** Search for a matching overload.
 	 *
 	 * @param searchInstance is true if the first argument is to be skipped
 	 * when matching with a non-static.
-	 * @param inRange is true to leave out the overloads that isRangeAvoidable
-	 * finds.
-	 * @param all is true to try the overloads that isHiddenByBox finds too.
+	 * @param all is true to try the overloads that change a value too.
+	 * @param inRange is true to leave out those with a boxed type that can not
+	 * hold an int, if another one takes it.
+	 * @param worse are overloads to leave out, as another one changes less.
 	 */
 	bool findOverload(JPJavaFrame& frame, JPMethodMatch &bestMatch, JPPyObjectVector& vargs, bool searchInstance, bool raise,
-			bool inRange = false, bool all = false);
+			bool all = false, bool inRange = false, const JPMethodList* worse = nullptr);
+
+	/** Choose the overload as Java does, in three steps (JLS 15.12.2): without
+	 * boxing, with it, and with a variable number of arguments.  The first step
+	 * that has a method ends the search, and the most specific one is taken.
+	 *
+	 * @param rounded is set if Java takes a method that would round an int, and
+	 * all others that are left need the packing.
+	 * @return false if Java has no answer, as an argument has no Java type or no
+	 * method takes them all.
+	 */
+	bool findInSteps(JPJavaFrame& frame, JPMethodMatch& bestMatch, JPMethodMatch& match, JPPyObjectVector& arg,
+			bool callInstance, bool& rounded);
+	bool findInSteps(JPJavaFrame& frame, JPMethodMatch& bestMatch, JPMethodMatch& match, JPPyObjectVector& arg,
+			bool callInstance, bool& rounded, bool isStatic);
+
+	/** Get the one method that Java calls for an int that it rounds, if this is
+	 * the only static or the only instance method that takes the arguments. */
+	JPMethod* findOtherKind(JPJavaFrame& frame, JPMethodMatch& match, JPPyObjectVector& arg);
+
+	/** Get the overloads that change more arguments than another one does.
+	 *
+	 * @return none if an overload takes all arguments as they are.
+	 */
+	JPMethodList findMoreChanging(JPJavaFrame& frame, JPMethodMatch& match, JPPyObjectVector& arg, bool callInstance);
+
+	/** Check if an int does not fit in a boxed type of a match, while another
+	 * overload takes it as it is. */
+	bool isRangeAvoidable(JPJavaFrame& frame, JPMethodMatch& match, JPPyObjectVector& arg, bool callInstance);
+
+	/** Check if Java takes the arguments for a method without type variables.
+	 *
+	 * @param match is a working copy.
+	 */
+	bool isJavaCallable(JPJavaFrame& frame, JPMethodMatch& match, JPPyObjectVector& arg, bool callInstance);
 
 	/** Check if this belongs to an interface that overloads a method of
 	 * Object. */
@@ -125,14 +155,6 @@ private:
 	 */
 	bool findFixedArity(JPJavaFrame& frame, JPMethodMatch& bestMatch, JPMethodMatch& match,
 			JPPyObjectVector& arg, bool callInstance);
-
-	/** Check if a match needs a boxed type that can not hold an int, and another
-	 * overload takes that int as it is. */
-	bool isRangeAvoidable(JPJavaFrame& frame, JPMethodMatch& match, JPPyObjectVector& arg, bool callInstance);
-
-	/** Check if Java takes another overload because it does not box an argument
-	 * to the class that the method of a match needs. */
-	bool isHiddenByBox(JPJavaFrame& frame, JPMethodMatch& match, JPPyObjectVector& arg, bool callInstance);
 
 	JPClass*      m_Class;
 	string        m_Name;
