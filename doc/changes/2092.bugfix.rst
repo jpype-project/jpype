@@ -1,0 +1,3 @@
+Fixed a Java class that could hang on its first use if its overloads are more
+specific than each other in a circle, such as ``f(Cloneable)``, ``f(Cloneable...)``,
+``f(Serializable)`` and ``f(Serializable...)``.
