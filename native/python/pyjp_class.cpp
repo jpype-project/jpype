@@ -562,7 +562,7 @@ static PyObject *PyJPClass_prepare(PyObject *meta, PyObject *args, PyObject *kwa
 	if (PyJPClass_checkCreate(bases, kwargs) == -1)
 		return nullptr;
 	return PyDict_New();
-	JP_PY_CATCH(nullptr);
+	JP_PY_CATCH(nullptr); // GCOVR_EXCL_LINE
 }
 
 int PyJPClass_init(PyObject *self, PyObject *args, PyObject *kwargs)

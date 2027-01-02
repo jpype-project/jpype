@@ -334,6 +334,15 @@ class JClassFinalTestCase(common.JPypeTestCase):
             class Sub(value, internal=True):
                 pass
 
+    def testPrepareBadArguments(self):
+        # A direct call of __prepare__ reports bad arguments as TypeError.
+        Number = jpype.JClass("java.lang.Number")
+        meta = type(Number)
+        with self.assertRaisesRegex(TypeError, "exactly 2 arguments"):
+            meta.__prepare__()
+        with self.assertRaisesRegex(TypeError, "Bases must be a tuple"):
+            meta.__prepare__("X", [Number], internal=True)
+
     def testRejectedSubclassNotListed(self):
         # A class statement JPype rejects must not leave a half-built type in
         # its base's __subclasses__().  Without the GIL, CPython frees types
