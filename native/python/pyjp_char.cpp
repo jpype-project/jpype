@@ -579,21 +579,15 @@ static PyObject *PyJPJChar_compare(PyObject *self, PyObject *other, int op)
 {
 	JP_PY_TRY("PyJPJChar_compare");
 	bool has1 = charClass(other) != nullptr;
-	if (isNull(self))
+	if (isNull(self) || (has1 && isNull(other)))
 	{
-		if (has1 && isNull(other))
-			other = Py_None;
+		// A null boxed value only compares equal to Python None.
 		if (op == Py_EQ)
-			return PyBool_FromLong(other == Py_None );
+			return PyBool_FromLong(other == Py_None);
 		if (op == Py_NE)
 			return PyBool_FromLong(other != Py_None);
-		PyObject *out = Py_NotImplemented;
-		Py_INCREF(out);
-		return out;
-		JP_RAISE_PYTHON();
+		return notSupported();
 	}
-	if (has1 && isNull(other))
-		return PyBool_FromLong(op == Py_NE);
 
 	if (PyUnicode_Check(other))
 	{
