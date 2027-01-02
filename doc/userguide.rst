@@ -5560,9 +5560,11 @@ applications such as an IDE, this inevitably lead to unexpected segmentation
 faults.  Rather that crashing randomly, JPype automatically attaches any
 thread that invokes a Java method.  These threads are attached automatically as
 daemon threads so that will not prevent the JVM from shutting down properly
-upon request.  If a thread must be attached as a non-daemon, use the method
-``java.lang.Thread.attach()`` from within the thread context.  Once this is
-done the JVM will not shut down until that thread is completed.
+upon request.  If a thread must be attached as a non-daemon, call
+``java.lang.Thread.attach()`` from within the thread context before invoking
+any Java methods (or call ``java.lang.Thread.detach()`` first if the thread is
+already attached).  Once this is done the JVM will not shut down until that
+thread is completed or detached.
 
 There is a function called ``java.lang.Thread.isAttached()`` which will check
 if a thread is attached.  As threads automatically attach to Java, the only
@@ -5712,8 +5714,11 @@ The following methods are added to ``java.lang.Thread`` by JPype:
    Attaches the current thread to the JVM as a user thread.
 
    User threads prevent the JVM from shutting down until they are terminated or
-   detached. This method can be used to convert a daemon thread to a user
-   thread.
+   detached. Calling ``attach()`` on a thread that is already attached (for
+   example, one implicitly attached as a daemon by an earlier Java call) is a
+   no-op and does not change its daemon status. To convert a daemon thread to a
+   user thread, the thread must first be detached with
+   ``java.lang.Thread.detach()`` and then reattached with ``attach()``.
 
    **Raises**:
      - `RuntimeError`: If the JVM is not running.
@@ -5726,7 +5731,9 @@ The following methods are added to ``java.lang.Thread`` by JPype:
    Daemon threads act as background tasks and do not prevent the JVM from
    shutting down. JPype automatically attaches threads as daemon threads when
    they interact with Java resources. Use this method to explicitly attach a
-   thread as a daemon.
+   thread as a daemon. As with ``attach()``, calling ``attachAsDaemon()`` on a
+   thread that is already attached is a no-op; to convert a user thread to a
+   daemon thread, call ``java.lang.Thread.detach()`` first.
 
    **Raises**:
      - `RuntimeError`: If the JVM is not running.

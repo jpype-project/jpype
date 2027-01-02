@@ -1,0 +1,1 @@
+Clarified in the user guide that ``java.lang.Thread.attach()`` and ``java.lang.Thread.attachAsDaemon()`` are no-ops on an already-attached thread and that ``java.lang.Thread.detach()`` must be called first to change daemon status.
