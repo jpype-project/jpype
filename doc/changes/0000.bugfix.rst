@@ -1,0 +1,3 @@
+Fixed comparisons with a null boxed number or ``Boolean``. It is now equal to
+itself and to any other Java null, and not to a boxed zero. ``Integer(0) == null``
+was true, and ``Integer(0) > null`` gave an answer instead of a ``TypeError``.

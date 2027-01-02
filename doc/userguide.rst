@@ -1897,6 +1897,9 @@ Convert to float
 Comparison
   Integer and floating point types implement the Python rich comparison API.
   Comparisons for null pointers only succeed for ``==`` and ``!=`` operations.
+  A null is equal to ``None`` and to any other Java null, and to no number.
+  Write the boxed value first. With a Python or numpy number on the left, as in
+  ``0.0 == x``, Python or numpy decides, and may read the null as a zero or raise.
   Non-null boxed types act like ordinary numbers for the purposes of
   comparison.
 
