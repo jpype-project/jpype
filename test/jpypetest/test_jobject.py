@@ -266,6 +266,8 @@ class JClassTestCase(common.JPypeTestCase):
         self.assertIsInstance(self.fixture.callObject(
             np.int64(1)), java.lang.Long)
         self.assertIsInstance(self.fixture.callObject(
+            np.float16(1)), java.lang.Float)
+        self.assertIsInstance(self.fixture.callObject(
             np.float32(1)), java.lang.Float)
         self.assertIsInstance(self.fixture.callObject(
             np.float64(1)), java.lang.Double)

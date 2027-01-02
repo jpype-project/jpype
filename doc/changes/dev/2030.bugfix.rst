@@ -1,0 +1,1 @@
+A ``np.float16`` scalar passed where Java takes an ``Object`` now arrives as ``java.lang.Float``, as the user guide says, instead of ``java.lang.Double``.
