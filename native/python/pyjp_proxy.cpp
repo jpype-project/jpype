@@ -141,7 +141,8 @@ static PyObject *PyJPProxy_class(PyJPProxy *self, void *context)
 
 static PyObject *PyJPProxy_inst(PyJPProxy *self, void *context)
 {
-	PyObject *out = self->m_Dispatch;
+	// A dictionary can supply the methods for a separate Python instance.
+	PyObject *out = (self->m_Target != Py_None) ? self->m_Target : self->m_Dispatch;
 	if (out == Py_None)
 		out = (PyObject*) self;
 	Py_INCREF(out);

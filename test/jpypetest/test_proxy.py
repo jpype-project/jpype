@@ -522,6 +522,18 @@ class ProxyTestCase(common.JPypeTestCase):
         s2 = fixture.callObject(s)
         self.assertEqual(JProxy.unwrap(s2), r)
 
+    def testUnwrapWithDictAndInstance(self):
+        fixture = JClass("jpype.common.Fixture")()
+        target = object()
+        for convert in (False, True):
+            proxy = JProxy("java.io.Serializable", dict={}, inst=target, convert=convert)
+            self.assertIs(JProxy.unwrap(proxy), target)
+            result = fixture.callObject(proxy)
+            if convert:
+                self.assertIs(result, target)
+            else:
+                self.assertIs(JProxy.unwrap(result), target)
+
     def testConvert(self):
         fixture = JClass("jpype.common.Fixture")()
 
