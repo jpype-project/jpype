@@ -1,0 +1,2 @@
+Fixed ``Cursor.nextset()`` in ``jpype.dbapi2`` to raise ``ProgrammingError`` if the
+cursor is closed, has no result set or belongs to another thread.
