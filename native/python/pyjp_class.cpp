@@ -530,6 +530,10 @@ static int PyJPClass_checkCreate(PyObject *bases, PyObject *kwargs)
 		for (Py_ssize_t i = 0; i < len; ++i)
 		{
 			PyObject *item = PyTuple_GetItem(bases, i);
+			// A java.lang.Class object also maps to a class, but it is not a
+			// type; leave it to type_new, which reports the error as before.
+			if (!PyType_Check(item))
+				continue;
 			JPClass *cls = PyJPClass_getJPClass(item);
 			if (cls != nullptr && cls->isFinal())
 			{

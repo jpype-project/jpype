@@ -327,6 +327,13 @@ class JClassFinalTestCase(common.JPypeTestCase):
             class Sub(jpype.JClass("java.lang.Integer"), internal=True):
                 pass
 
+    def testExtendClassInstance(self):
+        # A java.lang.Class object is not a type; it must not be read as one.
+        value = jpype.JClass("java.lang.Integer").class_
+        with self.assertRaisesRegex(TypeError, "no constructors"):
+            class Sub(value, internal=True):
+                pass
+
     def testRejectedSubclassNotListed(self):
         # A class statement JPype rejects must not leave a half-built type in
         # its base's __subclasses__().  Without the GIL, CPython frees types
