@@ -185,6 +185,17 @@ class CollectionMapCase(common.JPypeTestCase):
         hm['foo'] = None
         self.assertEqual(hm['foo'], None)
 
+    def testMapTupleKeyError(self):
+        hm = JClass('java.util.HashMap')()
+        for key in ((), (1,), (1, 2)):
+            with self.subTest(key=key):
+                with self.assertRaises(KeyError) as cm:
+                    hm[key]
+                self.assertEqual(cm.exception.args, (str(key),))
+                with self.assertRaises(KeyError) as cm:
+                    del hm[key]
+                self.assertEqual(cm.exception.args, (str(key),))
+
     def testHashMapEntryIter(self):
         hm = JClass('java.util.HashMap')()
         hm['alice'] = 'alice'
