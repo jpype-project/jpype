@@ -14,8 +14,11 @@ The tests verify:
 - Multiple access patterns (direct, valueOf, JPackage) are consistent
 """
 from pathlib import Path
+import io
 import tempfile
 import threading
+from unittest import mock
+import zipfile
 import jpype
 import common
 
@@ -204,3 +207,38 @@ class ClassPathConcurrencyTestCase(common.JPypeTestCase):
         self.assertFalse(writer.is_alive())
         self.assertFalse(reader.is_alive())
         self.assertIn(str(path), result[0])
+
+
+class ClassPathWildcardTestCase(common.JPypeTestCase):
+
+    @common.threadUnsafe  # patches Path.glob and sys.stderr
+    def testUnencodableNameIsSkipped(self):
+        """A jar name Java can't make a Path from must not stop the wildcard."""
+        from jpype import _classpath
+        # Left in place: the JVM keeps the jars open, so Windows can't delete them.
+        root = Path(tempfile.mkdtemp(prefix="jpype-wildcard-"))
+        jars = [root / "first.jar", root / "last.jar"]
+        for jar in jars:
+            with zipfile.ZipFile(jar, "w") as z:
+                z.writestr("jpypewildcard_%s.txt" % jar.stem, "x")
+        # A NUL raises the same InvalidPathException on every platform as a
+        # name the locale can not encode does on Linux with LC_ALL=C.
+        bad = root / "bad\0.jar"
+        stderr = io.StringIO()
+        with mock.patch.object(_classpath, "_CLASSPATHS", []), \
+                mock.patch.object(Path, "glob", return_value=[jars[0], bad, jars[1]]), \
+                mock.patch("sys.stderr", stderr):
+            jpype.addClassPath(root / "*")
+            self.assertEqual(_classpath._CLASSPATHS, [root / "*"])
+        loader = jpype.JClass("org.jpype.JPypeContext").getInstance().getClassLoader()
+        for jar in jars:
+            self.assertIsNotNone(
+                loader.getResource("jpypewildcard_%s.txt" % jar.stem))
+        self.assertEqual(stderr.getvalue(),
+                         "Invalid path in classpath skipped %s\n" % bad)
+
+    def testUnencodableSingleNameRaises(self):
+        """A path the caller names itself is still reported as an error."""
+        InvalidPathException = jpype.JClass("java.nio.file.InvalidPathException")
+        with self.assertRaises(InvalidPathException):
+            jpype.addClassPath(Path(tempfile.gettempdir()) / "bad\0.jar")

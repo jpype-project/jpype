@@ -18,6 +18,7 @@
 from __future__ import annotations # for py38
 
 import os as _os
+import sys
 import threading
 from pathlib import Path
 from typing import Union
@@ -91,8 +92,18 @@ def addClassPath(path1: Union[str, _os.PathLike]) -> None:
         paths = list(path1.parent.glob("*.jar"))
         if len(paths) == 0:
             return
+        InvalidPathException = _jpype.JClass(
+            'java.nio.file.InvalidPathException')
         for path in paths:
-            classLoader.addPath(Paths.get(str(path)))
+            try:
+                javaPath = Paths.get(str(path))
+            except InvalidPathException:
+                # The locale can't encode the name, so Java can't open the
+                # file.  Skip it, as startJVM() does, and add the rest.
+                print("Invalid path in classpath skipped %s" % path,
+                      file=sys.stderr)
+                continue
+            classLoader.addPath(javaPath)
     else:
         classLoader.addPath(Paths.get(str(path1)))
     with _classpath_lock:

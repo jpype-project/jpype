@@ -1,0 +1,1 @@
+:obj:`addClassPath() <jpype.addClassPath>` with a wildcard, such as ``"lib/*"``, no longer stops after the JVM has started at a jar whose name the locale can not encode, as with ``LC_ALL=C``.  That jar is skipped with a message on the standard error stream, and the other jars are added.  A path that names such a file directly still raises.
