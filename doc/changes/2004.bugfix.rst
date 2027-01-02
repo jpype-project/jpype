@@ -1,0 +1,2 @@
+Fixed ``extend()`` and ``+=`` of a Java ``List``, which refused iterables such as
+a generator or a ``dict``. They now add the items, as a Python list does.

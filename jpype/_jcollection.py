@@ -147,6 +147,11 @@ class _JList(object):
         _jpype.JClass("java.util.Collections").reverse(self)
 
     def extend(self, lst):
+        # addAll only takes what converts to a Java Collection.  Like Python's
+        # list, add the items of any other iterable.
+        collection = _jclass.JClass("java.util.Collection")
+        if collection._canConvertToJava(lst) == "none":
+            lst = list(lst)
         self.addAll(lst)
 
     def pop(self, idx=-1):
@@ -157,7 +162,7 @@ class _JList(object):
     def __iadd__(self, obj):
         # Like Python's list +=, any iterable extends the list (a str adds
         # its characters).
-        self.extend(list(obj) if isinstance(obj, str) else obj)
+        self.extend(obj)
         return self
 
     def __add__(self, obj):

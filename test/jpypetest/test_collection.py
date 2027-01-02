@@ -48,6 +48,36 @@ class CollectionCase(common.JPypeTestCase):
         l.extend(l2)
         self.assertEqual(l, list(jcollection))
 
+    def testListExtendIterable(self):
+        def items():
+            yield 'a'
+            yield 'b'
+
+        hm = JClass("java.util.HashMap")()
+        hm['a'] = 1
+        cases = [
+            (items, ['a', 'b']),
+            (lambda: {'a': 1, 'b': 2}, ['a', 'b']),
+            (lambda: 'ab', ['a', 'b']),
+            (lambda: hm, ['a']),
+        ]
+        for make, expected in cases:
+            with self.subTest(type=type(make())):
+                jlist = JClass("java.util.ArrayList")(['x'])
+                jlist.extend(make())
+                self.assertEqual(list(jlist), ['x'] + expected)
+                jlist = JClass("java.util.ArrayList")(['x'])
+                jlist += make()
+                self.assertEqual(list(jlist), ['x'] + expected)
+
+    def testListExtendNotIterable(self):
+        jlist = JClass("java.util.ArrayList")(['x'])
+        with self.assertRaises(TypeError):
+            jlist.extend(5)
+        with self.assertRaises(TypeError):
+            jlist += 5
+        self.assertEqual(list(jlist), ['x'])
+
 
 class CollectionIteratorCase(common.JPypeTestCase):
 
