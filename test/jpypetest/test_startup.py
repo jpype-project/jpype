@@ -228,6 +228,7 @@ class StartJVMCase(unittest.TestCase):
         self.assertEqual(type(classloader), test_classLoader)
         assert dir(jpype.JPackage('jpype.startup')) == ['TestSystemClassLoader']
 
+    @common.requireAscii
     def testUnsupportedClassVersionMessage(self):
         """If org.jpype.jar can't be loaded because it was compiled for a
         newer Java than the running JVM supports, startJVM must surface
