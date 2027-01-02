@@ -1,0 +1,1 @@
+Fixed parsing of empty CDATA sections in Javadoc HTML.

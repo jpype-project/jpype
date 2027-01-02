@@ -511,8 +511,7 @@ public class HtmlGrammar implements Parser.Grammar
       stack.removeLast(); // >
       stack.removeLast(); // ]
       stack.removeLast(); // ]
-      Entity first = stack.removeFirst();
-      StringBuilder sb = promote(first);
+      StringBuilder sb = stack.isEmpty() ? new StringBuilder() : promote(stack.removeFirst());
       for (Entity e : stack)
       {
         sb.append(e.toString());
