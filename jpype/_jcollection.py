@@ -20,6 +20,7 @@ from . import _jclass
 from . import types as _jtypes
 from . import _jcustomizer
 from collections.abc import Mapping, Sequence, MutableSequence
+import operator
 
 JOverride = _jclass.JOverride
 
@@ -137,6 +138,7 @@ class _JList(object):
 
     def insert(self, idx, obj):
         # Like Python's list, clamp an index outside the list to its ends.
+        idx = operator.index(idx)
         size = self.size()
         if idx < 0:
             idx = max(idx + size, 0)

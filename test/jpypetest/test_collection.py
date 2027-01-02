@@ -57,6 +57,14 @@ class CollectionCase(common.JPypeTestCase):
                 expected.insert(idx, 'x')
                 self.assertEqual(list(jlist), expected)
 
+    def testListInsertFloat(self):
+        for idx in (-100.0, 1.0, 1.5, 100.0):
+            with self.subTest(idx=idx):
+                jlist = JClass("java.util.ArrayList")(['a', 'b', 'c'])
+                with self.assertRaises(TypeError):
+                    jlist.insert(idx, 'x')
+                self.assertEqual(list(jlist), ['a', 'b', 'c'])
+
 
 class CollectionIteratorCase(common.JPypeTestCase):
 
