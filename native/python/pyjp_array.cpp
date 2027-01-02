@@ -360,6 +360,7 @@ int PyJPArray_getBuffer(PyJPArray *self, Py_buffer *view, int flags)
 {
 	JP_PY_TRY("PyJPArray_getBuffer");
 	view->internal = nullptr;
+	view->obj = nullptr; // must be NULL if the request is refused
 	JPJavaFrame frame = JPJavaFrame::outer();
 	if (self->m_Array == nullptr || self->m_Array->getJava() == nullptr)
 		JP_RAISE(PyExc_ValueError, "Null array");
@@ -444,6 +445,7 @@ int PyJPArrayPrimitive_getBuffer(PyJPArray *self, Py_buffer *view, int flags)
 {
 	JP_PY_TRY("PyJPArrayPrimitive_getBuffer");
 	view->internal = nullptr;
+	view->obj = nullptr; // must be NULL if the request is refused
 	JPJavaFrame frame = JPJavaFrame::outer();
 	if (self->m_Array == nullptr || self->m_Array->getJava() == nullptr)
 		JP_RAISE(PyExc_ValueError, "Null array");

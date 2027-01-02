@@ -1,0 +1,3 @@
+Fixed a refused buffer request on a Java array or :obj:`java.nio.Buffer` leaving
+``view->obj`` of the caller's ``Py_buffer`` unset instead of ``NULL`` as the
+buffer protocol requires.
