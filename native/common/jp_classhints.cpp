@@ -972,7 +972,7 @@ public:
 		if (strncmp(name, "numpy", 5) == 0)
 		{
 			// We only handle specific sized types, all others go to double.
-			if (strcmp(&name[5], ".float32") == 0)
+			if (strcmp(&name[5], ".float16") == 0 || strcmp(&name[5], ".float32") == 0)
 				match.closure = JPContext_global->_java_lang_Float;
 		}
 		return JPConversionBox::convert(match);
