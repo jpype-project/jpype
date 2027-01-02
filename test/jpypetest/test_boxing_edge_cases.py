@@ -33,13 +33,8 @@ class BoxingEdgeCaseTestCase(common.JPypeTestCase):
         self.assertEqual(result, "Integer")
 
     def testAmbiguousBoxedOverload(self):
-        """Test that ambiguous boxed overloads still require explicit cast"""
-        # This should be ambiguous and fail
-        with self.assertRaises(TypeError) as context:
-            self.EdgeCaseTest.ambiguous(42)
-        self.assertIn("ambiguous", str(context.exception).lower())
-
-        # But explicit casts should work
+        """Test that an int is boxed to an Integer as in Java"""
+        self.assertEqual(self.EdgeCaseTest.ambiguous(42), "Integer:42")
         result = self.EdgeCaseTest.ambiguous(JInt(42))
         self.assertEqual(result, "Integer:42")
         result = self.EdgeCaseTest.ambiguous(JLong(42))

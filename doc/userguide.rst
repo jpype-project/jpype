@@ -2239,24 +2239,46 @@ provided arguments, the method dispatch will produce a ``TypeError``. This is
 the exact same outcome that Python uses when enforcing type safety within a
 function. If a type doesn't match, a ``TypeError`` will be produced.
 
+JPype looks for a method in the three steps of Java. First it takes only methods
+that need no boxing, then those that need it, and last those with a variable
+number of arguments. The first step that finds a method ends the search.
+
 When two instance methods match, the types of their parameters decide, as in
 Java, and not the classes that declare them. If a class has ``foo(Number)``
 and its subclass adds ``foo(Object)``, calling ``foo`` with a
 ``java.lang.Integer`` on an object of the subclass runs ``foo(Number)``.
 JPype does not make Java's choice in every case. The class still counts if only
-one of two methods has a parameter of a type variable. JPype also converts more than Java does, for
-example an ``int`` to a ``Long`` or a Python string to a ``String``, so it may
-run a method where Java finds none, or finds the call ambiguous. To compare with
+one of two methods has a parameter of a type variable. A Python list, and any
+other object without a type in Java, is matched by what it converts to. JPype
+also converts more than Java does, for example an ``int`` to a ``Long`` or a
+Python string to a ``String``, so it may run a method where Java finds none, or
+finds the call ambiguous. To compare with
 Java, a Python ``int``, ``float``, ``bool`` or ``str`` has the type of the same
 literal, so that an ``int`` outside 32 bits is a ``long``, and a numpy scalar has
 the type of its size. Cast the argument to choose the overload yourself.
+
+There are two exceptions to the steps. ``foo(Object)`` goes before
+``foo(Object...)`` for ``None``, which Java would pass as a null array. And an
+``int`` that a ``float`` or ``double`` would round goes to another method if one
+takes all arguments as they are, although Java would round it.
+
+With more than one overload, a method that takes all arguments as they are goes
+before one that would change a value. If each method would change one, the call
+may still run, for example with a Python ``float`` rounded to a ``float`` of
+Java. A method then goes before another one if it changes only some of the
+arguments that the other one changes. So JPype converts a numpy array with
+``2**40`` to ``int...`` only if no other overload matches the array. As any
+numpy array also matches an ``int``, ``IntStream.of(array)`` raises a
+``TypeError``. An ``array.array`` or a ``memoryview`` does not match an ``int``,
+so there its values are cut, as they are by a method without overloads.
+``np.bool_`` becomes a ``Boolean`` for a parameter of type ``Object``.
 
 A static method takes part in a call on an object like an instance method, as in
 Java. With ``foo(Object)`` and ``static foo(CharSequence)``, ``x.foo("a")`` runs
 the static one. In a call on the class, ``X.foo(x)`` can mean the instance method
 ``foo()`` called on ``x``, as in Python, or a static ``foo(X)``. If there is a
-static method that takes exactly the type of ``x``, then JPype runs that one, as
-Java does. Use ``x.foo()`` to call the instance method.
+static method that takes ``x``, then JPype runs that one, as Java does. Use
+``x.foo()`` to call the instance method.
 
 Dispatch Example
 ----------------
@@ -2268,19 +2290,20 @@ println methods! So for the following code:
 
 .. code-block:: python
 
-   java.lang.System.out.println(1)
+   java.lang.System.out.println(None)
 
-JPype raises a ``TypeError`` that lists the methods it could call. It can convert
-a Python ``int`` to several of their parameter types, including ``int``, ``long``
-and ``Object``, and does not choose among them. You must cast the value to the
-type you want. In this case, we will use a primitive type to construct the
-correct type. Changing the line thus:
+JPype raises a ``TypeError`` that lists the methods it could call, as Java does
+not compile this call either. ``None`` can be the ``String`` or the ``char[]`` of
+two of the methods. You must cast the value to the type you want. Changing the
+line thus:
 
 .. code-block:: python
 
-   java.lang.System.out.println(JInt(1))  # <--- wrap the 1 in a JInt
+   java.lang.System.out.println(JString @ None)  # <--- a null String
 
-This tells JPype to choose the int version. When dealing with Java types,
+This tells JPype to choose the ``String`` version. A cast also chooses another
+method than the one that Java takes for the same literal. ``println(1)`` runs the
+``int`` version, and ``println(JLong(1))`` the one for a ``long``. When dealing with Java types,
 JPype follows the standard Java matching rules. Types can implicitly grow to
 larger types but will not shrink without an explicit cast.
 

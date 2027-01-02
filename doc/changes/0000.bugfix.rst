@@ -1,0 +1,5 @@
+JPype now chooses between overloads in the three steps of Java: without boxing,
+with boxing, and with a variable number of arguments. Calls such as ``f(1)`` beside
+``f(Integer)`` and ``f(long)`` are no longer ambiguous. A call may run another
+overload than before, if Java chooses that one. ``None`` is not taken as the whole
+array of a ``T...`` if another overload takes it as one object.

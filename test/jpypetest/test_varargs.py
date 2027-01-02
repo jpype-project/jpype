@@ -195,10 +195,8 @@ class VarArgsTestCase(common.JPypeTestCase):
         F = jpype.JClass('jpype.varargs.FixedFirst')
         for _ in range(2):
             self.assertEqual(F.box(5), 'int')
-            with self.assertRaises(TypeError):
-                F.box(2**40)
-            with self.assertRaises(TypeError):
-                F.small(5)
+            self.assertEqual(F.box(2**40), 'Object...')
+            self.assertEqual(F.small(5), 'Object...')
             self.assertEqual(F().huge(5), 'Number')
             self.assertEqual(F().huge(2**64), 'double...')
 
@@ -258,12 +256,10 @@ class VarArgsTestCase(common.JPypeTestCase):
         F = jpype.JClass('jpype.varargs.FixedFirst')
         value = Index()
         self.assertEqual(F.digits(value), 'double 5.0')
-        # One for the choice and one for the conversion.
-        self.assertEqual(value.calls, 2)
+        self.assertEqual(value.calls, 1)
         for error in (KeyboardInterrupt, ValueError, TypeError):
-            for fail in (1, 2):
-                with self.subTest(error=error, fail=fail), self.assertRaisesRegex(error, "index"):
-                    F.digits(Index(error, fail))
+            with self.subTest(error=error), self.assertRaisesRegex(error, "index"):
+                F.digits(Index(error, 1))
 
     @unittest.skipIf(sys.version_info < (3, 12), "needs __buffer__")
     def testFixedFirstBufferError(self):
