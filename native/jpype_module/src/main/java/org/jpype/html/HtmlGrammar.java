@@ -258,7 +258,12 @@ public class HtmlGrammar implements Parser.Grammar
         parser.stack.removeLast();
         // Only /> closes the element. Keep the following token intact
         // so another slash in an unquoted URL gets its own lookahead.
-        promote(parser.stack.getLast()).append('/');
+        Entity last = parser.stack.getLast();
+        if (last.token == Token.TEXT)
+          promote(last).append('/');
+        else
+          // Preserve the closing marker for malformed tags such as <//b>.
+          entity.value = "/" + entity.value;
         parser.stack.add(entity);
       }
       return false;

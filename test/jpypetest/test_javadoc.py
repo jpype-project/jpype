@@ -47,6 +47,13 @@ class HtmlTestCase(common.JPypeTestCase):
                 actual = parse(href)
                 self.assertTrue(actual.isEqualNode(expected))
 
+    def testMalformedClosingTags(self):
+        html = jpype.JClass("org.jpype.html.Html")
+        doc = html.newParser().parse("<x>a<//b>c</x>")
+        self.assertEqual(str(doc.getDocumentElement().getTextContent()), "ac")
+        with self.assertRaises(java.lang.RuntimeException):
+            html.newParser().parse("<x></>z</x>")
+
     def testEntities(self):
         html = jpype.JClass("org.jpype.html.Html")
         for k, v in html.ENTITIES.items():
