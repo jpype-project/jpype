@@ -207,7 +207,7 @@ class _JMap(object):
         except TypeError:
             present = False  # wrong key type can't be present either
         if not present:
-            raise KeyError('%s' % i)
+            raise KeyError('%s' % (i,))
         self.remove(i)
 
     def __getitem__(self, ndx):
@@ -217,7 +217,7 @@ class _JMap(object):
                 return item
         except TypeError:
             pass  # wrong key type can't be present either; fall through to the same error
-        raise KeyError('%s' % ndx)
+        raise KeyError('%s' % (ndx,))
 
     def __setitem__(self, ndx, v):
         self.put(ndx, v)

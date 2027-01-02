@@ -1,0 +1,2 @@
+Fixed looking up or deleting a missing tuple key of a Java ``Map``, which could
+raise a ``TypeError`` about string formatting. It now raises ``KeyError``.
