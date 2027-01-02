@@ -80,6 +80,19 @@ static long functionDefaults(PyObject* func)
 	return PyTuple_Check(defaults.get()) ? 1 + (long) PyTuple_GET_SIZE(defaults.get()) : 0;
 }
 
+// Get a number for what the choice of an overload depends on in an int: if it
+// fits in an int or a long, and if a float or a double holds all its digits.
+// This is 0 if it does not fit in a long.
+static long getSizeClass(PyObject* obj)
+{
+	int overflow;
+	long long value = PyLong_AsLongLongAndOverflow(obj, &overflow);
+	if (overflow != 0)
+		return 0;
+	return 1 + (value < INT32_MIN || value > INT32_MAX ? 1 : 0)
+			+ (JPMatch::isWhole(value, 24) ? 0 : 2) + (JPMatch::isWhole(value, 53) ? 0 : 4);
+}
+
 JPMethodMatch::JPMethodMatch(JPJavaFrame &frame, JPPyObjectVector& args, bool callInstance)
 	: m_Arguments(args.size()), m_Type(JPMatch::_none), m_IsVarIndirect(false),// m_Overload(nullptr),
 	  m_Offset(0), m_Skip(0)
@@ -114,6 +127,14 @@ JPMethodMatch::JPMethodMatch(JPJavaFrame &frame, JPPyObjectVector& args, bool ca
 			PyObject* func = ((PyMethodObject*)arg)->im_func;
 			m_Hash ^= (long)func;
 			m_Hash += functionDefaults(func);
+		}
+		// The value of a Java number does not count, and a bool has its own type.
+		else if (PyLong_Check(arg) && type != &PyBool_Type
+				&& (type == &PyLong_Type || m_Arguments[i].getJPClass() == nullptr))
+		{
+			long size = getSizeClass(arg);
+			m_Arguments[i].sizeHashed = size != 0;
+			m_Hash = m_Hash * 31 + size;
 		}
 		// A string or bytes of length one also converts to char.
 		else if ((PyUnicode_Check(arg) && PyUnicode_GetLength(arg) == 1)

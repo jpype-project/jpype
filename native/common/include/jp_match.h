@@ -85,7 +85,7 @@ public:
 	 * double would round it. */
 	void addSizeDependent()
 	{
-		contentDependent = true;
+		contentDependent |= !sizeHashed;
 	}
 
 	/** Check if a floating point type with this many bits of precision holds
@@ -109,6 +109,8 @@ public:
 	// elements, attributes, ...) rather than only its type.  A match
 	// depending on contents must not be cached by type.
 	bool contentDependent{false};
+	// Set if the hash of the call tells an int's size, see getSizeClass.
+	bool sizeHashed{false};
 	JPConversion *conversion;
 	JPJavaFrame *frame;
 	PyObject *object;
