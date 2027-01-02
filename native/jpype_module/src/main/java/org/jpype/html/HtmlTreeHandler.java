@@ -125,6 +125,10 @@ public class HtmlTreeHandler implements HtmlHandler
   public void endElement(String name)
   {
     name = name.toLowerCase().trim();
+    // A self-closing tag sends both events, but startElement never
+    // pushes a void element onto the stack.
+    if (Html.VOID_ELEMENTS.contains(name))
+      return;
     if (elementStack.isEmpty())
       throw new RuntimeException("Empty stack");
     // Find the element being closed.
