@@ -136,8 +136,12 @@ class _JList(object):
         return _jclass.JClass("java.util.Collections").frequency(self, jo)
 
     def insert(self, idx, obj):
+        # Like Python's list, clamp an index outside the list to its ends.
+        size = self.size()
         if idx < 0:
-            idx += self.size()
+            idx = max(idx + size, 0)
+        elif idx > size:
+            idx = size
         return self.add(idx, obj)
 
     def append(self, obj):

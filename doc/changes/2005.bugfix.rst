@@ -1,0 +1,3 @@
+Fixed ``insert()`` of a Java ``List``, which raised ``IndexOutOfBoundsException``
+for an index outside the list. It now inserts at the nearest end, as a Python
+list does.
