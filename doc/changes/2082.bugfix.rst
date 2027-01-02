@@ -1,0 +1,2 @@
+Fixed ``JProxy.unwrap()`` returning the internal dictionary adapter instead
+of the supplied instance when both ``dict`` and ``inst`` were given.
