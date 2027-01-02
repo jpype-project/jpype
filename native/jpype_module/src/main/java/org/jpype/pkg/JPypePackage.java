@@ -51,9 +51,11 @@ public class JPypePackage
   public JPypePackage(String pkg)
   {
     this.pkg = pkg;
-    this.contents = JPypePackageManager.getContentMap(pkg);
     this.classLoader = ((JPypeClassLoader) (JPypeContext.getInstance().getClassLoader()));
+    // Take the code before the scan, so that a class path added during the
+    // scan makes checkCache scan again.
     this.code = classLoader.getCode();
+    this.contents = JPypePackageManager.getContentMap(pkg);
   }
 
   /**
