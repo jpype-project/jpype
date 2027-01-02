@@ -1,0 +1,3 @@
+Fixed comparisons with null boxed Java ``Character`` values. Ordering now
+raises ``TypeError``, and two null characters compare unequal, consistent
+with boxed integers.

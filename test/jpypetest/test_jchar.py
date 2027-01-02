@@ -15,6 +15,8 @@
 #   See NOTICE file for details.
 #
 # *****************************************************************************
+import operator
+
 import _jpype
 import jpype
 import common
@@ -473,8 +475,21 @@ class JCharBoxedNullTestCase(common.JPypeTestCase):
         self.assertFalse(bool(self.nc))
 
     def testEq(self):
-        self.assertTrue(self.nc == self.nc)
-        self.assertFalse(self.nc != self.nc)
+        # Like other boxed numbers, a null Character compares equal only to None.
+        other = jpype.JObject(None, _Character())
+        self.assertFalse(self.nc == other)
+        self.assertTrue(self.nc != other)
+        self.assertEqual(self.nc, None)
+        self.assertFalse(operator.ne(self.nc, None))
+        self.assertNotEqual(_Character()('a'), self.nc)
+
+    def testNullOrdering(self):
+        for other in (_Character()('a'), self.nc):
+            for op in (operator.lt, operator.le, operator.gt, operator.ge):
+                with self.assertRaises(TypeError):
+                    op(other, self.nc)
+                with self.assertRaises(TypeError):
+                    op(self.nc, other)
 
     def testPass(self):
         fixture = jpype.JClass('jpype.common.Fixture')()
