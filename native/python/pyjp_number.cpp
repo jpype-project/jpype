@@ -309,19 +309,25 @@ static const char* op_names[] = {
 	"<", "<=", "==", "!=", ">", ">="
 };
 
+/** Compare two values of which at least one is null. */
+static PyObject *compareNull(bool equal, int op)
+{
+	if (op == Py_EQ)
+		return PyBool_FromLong(equal);
+	if (op == Py_NE)
+		return PyBool_FromLong(!equal);
+	PyErr_Format(PyExc_TypeError, "'%s' not supported with null pointer", op_names[op]);
+	return nullptr;
+}
+
 static PyObject *PyJPNumberLong_compare(PyObject *self, PyObject *other, int op)
 {
 	JP_PY_TRY("PyJPNumberLong_compare");
 	JPJavaFrame frame = JPJavaFrame::outer();
-	if (isNull(self))
-	{
-		if (op == Py_EQ)
-			return PyBool_FromLong(other == Py_None);
-		if (op == Py_NE)
-			return PyBool_FromLong(other != Py_None);
-		PyErr_Format(PyExc_TypeError, "'%s' not supported with null pointer", op_names[op]);
-		JP_RAISE_PYTHON();
-	}
+	bool null0 = isNull(self);
+	bool null1 = isNull(other);
+	if (null0 || null1)
+		return compareNull(null0 && (null1 || other == Py_None), op);
 	if (!PyNumber_Check(other))
 	{
 		PyObject *out = Py_NotImplemented;
@@ -336,15 +342,10 @@ static PyObject *PyJPNumberFloat_compare(PyObject *self, PyObject *other, int op
 {
 	JP_PY_TRY("PyJPNumberFloat_compare");
 	JPJavaFrame frame = JPJavaFrame::outer();
-	if (isNull(self))
-	{
-		if (op == Py_EQ)
-			return PyBool_FromLong(other == Py_None);
-		if (op == Py_NE)
-			return PyBool_FromLong(other != Py_None);
-		PyErr_Format(PyExc_TypeError, "'%s' not supported with null pointer", op_names[op]);
-		JP_RAISE_PYTHON();
-	}
+	bool null0 = isNull(self);
+	bool null1 = isNull(other);
+	if (null0 || null1)
+		return compareNull(null0 && (null1 || other == Py_None), op);
 	if (!PyNumber_Check(other)) // || Py_TYPE(other) == (PyTypeObject*) _JChar)
 	{
 		PyObject *out = Py_NotImplemented;

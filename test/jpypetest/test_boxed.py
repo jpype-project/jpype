@@ -15,6 +15,7 @@
 #   See NOTICE file for details.
 #
 # *****************************************************************************
+import operator
 import sys
 import jpype
 import common
@@ -358,6 +359,38 @@ class BoxedTestCase(common.JPypeTestCase):
         u = passThrough(JDouble(5))
         self.assertIsInstance(u, java.lang.Double)
         self.assertEqual(u, java.lang.Double(5))
+
+    def testCompareNull(self):
+        lang = java.lang
+        names = ["Boolean", "Byte", "Short", "Integer", "Long", "Float", "Double"]
+        nulls = [JObject(None, getattr(lang, n)) for n in names + ["Character", "Number", "String"]]
+        for name in names:
+            cls = getattr(lang, name)
+            n = JObject(None, cls)
+            with self.subTest(type=name):
+                self.assertTrue(n == n)
+                self.assertFalse(n != n)
+                self.assertTrue(n == None)  # noqa: E711
+                self.assertTrue(None == n)  # noqa: E711
+                for other in nulls:
+                    self.assertTrue(n == other)
+                    self.assertFalse(n != other)
+                for zero in (cls(0), lang.Integer(0), lang.Double(0), JInt(0), JDouble(0), 0):
+                    self.assertFalse(n == zero)
+                    self.assertFalse(zero == n)
+                    self.assertTrue(n != zero)
+                    self.assertTrue(zero != n)
+                    for op in (operator.lt, operator.le, operator.gt, operator.ge):
+                        with self.assertRaises(TypeError):
+                            op(n, zero)
+                        with self.assertRaises(TypeError):
+                            op(zero, n)
+                # With these on the left Python decides, and it reads a zero.
+                for zero in (0.0, False):
+                    self.assertFalse(n == zero)
+                    self.assertTrue(n != zero)
+                self.assertFalse(cls(0) == JObject(None, lang.String))
+                self.assertFalse(cls(0) == None)  # noqa: E711
 
     def testBooleanNull(self):
         n = JObject(None, JBoolean)
