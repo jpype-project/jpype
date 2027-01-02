@@ -38,10 +38,11 @@ JPMatch::Type JPObjectType::findJavaConversion(JPMatch& match)
 			|| javaObjectAnyConversion->matches(this, match)
 			|| stringConversion->matches(this, match)
 			|| boxBooleanConversion->matches(this, match)
+			// A proxy may also have the methods of a number.
+			|| proxyConversion->matches(this, match)
 			|| boxLongConversion->matches(this, match)
 			|| boxDoubleConversion->matches(this, match)
 			|| classConversion->matches(this, match)
-			|| proxyConversion->matches(this, match)
 			|| hintsConversion->matches(this, match)
 			)
 		return match.type;

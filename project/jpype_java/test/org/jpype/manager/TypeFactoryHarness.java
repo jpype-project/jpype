@@ -160,13 +160,10 @@ public class TypeFactoryHarness implements TypeFactory, TypeAudit
   public long defineMethod(
           long context,
           long classId, String name, Executable method,
-          long[] overloadList,
           int modifiers)
   {
     // Verify resources
     assertResource(classId, ClassResource.class);
-    for (int i = 0; i < overloadList.length; ++i)
-      assertResource(overloadList[i], MethodResource.class);
     value++;
     System.out.println("defineMethod " + value + ": " + name);
     System.out.println("  modifiers: " + ModifierCode.decode(modifiers));
@@ -193,6 +190,7 @@ public class TypeFactoryHarness implements TypeFactory, TypeAudit
           long classId,
           String name,
           long[] overloadList,
+          long[] precedence,
           int modifiers)
   {
     ClassResource classResource = assertResource(classId, ClassResource.class);

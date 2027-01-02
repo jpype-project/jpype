@@ -1,0 +1,11 @@
+Fixed the choice between overloads of an instance method that different types
+declare. The declaring class counted as one more parameter, so with
+``foo(Number)`` in a class and ``foo(Object)`` in its subclass, a call with a
+``java.lang.Integer`` ran ``foo(Object)``, and other calls were reported as
+ambiguous. The parameters decide now, as in Java, except where only one of the
+methods has a type variable as a parameter. **An existing program may
+therefore call another method than before**, without an error, and a call that
+was ambiguous may run a method by a conversion that only JPype has. A few calls
+that ran a more general method of a subclass are ambiguous now, and some with an
+unsigned numpy integer, for which Java has no type. To choose an
+overload on purpose, cast the argument, for example ``foo(JObject(x, JObject))``.

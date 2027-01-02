@@ -1,0 +1,16 @@
+Fixed calls of an interface method that overloads a method of
+``java.lang.Object``, such as ``toString(int)``, ``equals(String)`` or
+``notify(Event)``, on an object that is seen as the interface (an anonymous
+class, a lambda or a cast). They raised ``TypeError``, or ran the method of
+``Object`` without an error. They convert a Python value as any other method
+does, so ``toString(Double)`` rounds a large ``int``. But a number that is too
+large for a ``float`` goes to another overload that keeps it, if there is one.
+If an interface overloads ``equals`` for a primitive type, a call may now be
+ambiguous, as it already was on an object of a public class; cast the argument
+to choose. In the same way, a value that only JPype converts to the parameter,
+such as ``True`` for ``equals(Number)``, can now run that method where it ran
+``Object.equals(Object)``. A Java ``Boolean`` or ``Character`` no longer
+matches a parameter of type ``Number``, which always ended in a ``TypeError``.
+A method such as ``equals(T)``, with a type variable of the interface as the
+parameter, is still not called instead of ``Object.equals(Object)``, nor is
+``equals(T...)`` if it gets an array.

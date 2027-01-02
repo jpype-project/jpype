@@ -93,7 +93,7 @@ class JavaCoverageTestCase(common.JPypeTestCase):
                 return self.define(name)
 
             @JOverride
-            def defineMethod(self, context, cls, name, method, overloadList, modifiers):
+            def defineMethod(self, context, cls, name, method, modifiers):
                 return self.define(name)
 
             @JOverride
@@ -101,7 +101,7 @@ class JavaCoverageTestCase(common.JPypeTestCase):
                 return
 
             @JOverride
-            def defineMethodDispatch(self, context, cls, name, overloadList, modifiers):
+            def defineMethodDispatch(self, context, cls, name, overloadList, precedence, modifiers):
                 return self.define(name)
 
             @JOverride

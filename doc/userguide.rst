@@ -1389,10 +1389,9 @@ considers identical, we must instead use ``obj==None``.
 
 Casting ``None`` is use to specify types when calling between overloads
 with variadic arguments such as ``foo(Object a)`` and ``foo(Object... many)``.
-If we want to call ``foo(None)`` is is ambiguous whether we intend to call the
-first with a null object or the second with a null array.  We can resolve the
-ambiguity with ``foo(java.lang.Object@None)`` or
-``foo(java.lang.Object[:]@None)``
+The call ``foo(None)`` could mean the first with a null object or the second
+with a null array, and JPype calls the first.  To say which one is meant, use
+``foo(java.lang.Object@None)`` or ``foo(java.lang.Object[:]@None)``.
 
 Type enforcement appears in three different places within JPype.  These are
 whenever a Java method is called, whenever a Java field is set, and whenever
@@ -2240,6 +2239,47 @@ provided arguments, the method dispatch will produce a ``TypeError``. This is
 the exact same outcome that Python uses when enforcing type safety within a
 function. If a type doesn't match, a ``TypeError`` will be produced.
 
+JPype looks for a method in the three steps of Java. First it takes only methods
+that need no boxing, then those that need it, and last those with a variable
+number of arguments. The first step that finds a method ends the search.
+
+When two instance methods match, the types of their parameters decide, as in
+Java, and not the classes that declare them. If a class has ``foo(Number)``
+and its subclass adds ``foo(Object)``, calling ``foo`` with a
+``java.lang.Integer`` on an object of the subclass runs ``foo(Number)``.
+JPype does not make Java's choice in every case. The class still counts if only
+one of two methods has a parameter of a type variable. A Python list, and any
+other object without a type in Java, is matched by what it converts to. JPype
+also converts more than Java does, for example an ``int`` to a ``Long`` or a
+Python string to a ``String``, so it may run a method where Java finds none, or
+finds the call ambiguous. To compare with
+Java, a Python ``int``, ``float``, ``bool`` or ``str`` has the type of the same
+literal, so that an ``int`` outside 32 bits is a ``long``, and a numpy scalar has
+the type of its size. Cast the argument to choose the overload yourself.
+
+There are two exceptions to the steps. ``foo(Object)`` goes before
+``foo(Object...)`` for ``None``, which Java would pass as a null array. And an
+``int`` that a ``float`` or ``double`` would round goes to another method if one
+takes all arguments as they are, although Java would round it.
+
+With more than one overload, a method that takes all arguments as they are goes
+before one that would change a value. If each method would change one, the call
+may still run, for example with a Python ``float`` rounded to a ``float`` of
+Java. A method then goes before another one if it changes only some of the
+arguments that the other one changes. So JPype converts a numpy array with
+``2**40`` to ``int...`` only if no other overload matches the array. As any
+numpy array also matches an ``int``, ``IntStream.of(array)`` raises a
+``TypeError``. An ``array.array`` or a ``memoryview`` does not match an ``int``,
+so there its values are cut, as they are by a method without overloads.
+``np.bool_`` becomes a ``Boolean`` for a parameter of type ``Object``.
+
+A static method takes part in a call on an object like an instance method, as in
+Java. With ``foo(Object)`` and ``static foo(CharSequence)``, ``x.foo("a")`` runs
+the static one. In a call on the class, ``X.foo(x)`` can mean the instance method
+``foo()`` called on ``x``, as in Python, or a static ``foo(X)``. If there is a
+static method that takes ``x``, then JPype runs that one, as Java does. Use
+``x.foo()`` to call the instance method.
+
 Dispatch Example
 ----------------
 
@@ -2250,21 +2290,56 @@ println methods! So for the following code:
 
 .. code-block:: python
 
-   java.lang.System.out.println(1)
+   java.lang.System.out.println(None)
 
-JPype will automatically choose the ``println(long)`` method, because the
-Python ``int`` matches exactly with the Java ``long``, while all the other
-numerical types are only "implicit" matches. However, if that is not the
-version you wanted to call, you must cast it. In this case, we will use a
-primitive type to construct the correct type. Changing the line thus:
+JPype raises a ``TypeError`` that lists the methods it could call, as Java does
+not compile this call either. ``None`` can be the ``String`` or the ``char[]`` of
+two of the methods. You must cast the value to the type you want. Changing the
+line thus:
 
 .. code-block:: python
 
-   java.lang.System.out.println(JByte(1))  # <--- wrap the 1 in a JByte
+   java.lang.System.out.println(JString @ None)  # <--- a null String
 
-This tells JPype to choose the byte version. When dealing with Java types,
+This tells JPype to choose the ``String`` version. A cast also chooses another
+method than the one that Java takes for the same literal. ``println(1)`` runs the
+``int`` version, and ``println(JLong(1))`` the one for a ``long``. When dealing with Java types,
 JPype follows the standard Java matching rules. Types can implicitly grow to
 larger types but will not shrink without an explicit cast.
+
+Methods with Variable Arity
+---------------------------
+
+A Java method such as ``foo(int... values)`` takes any number of values, or one
+array of them. As in Java, a method that takes the arguments as they are goes
+before one that needs them packed into an array, even if the elements of the
+array would match better. With these two methods
+
+.. code-block:: java
+
+   void foo(long value)
+   void foo(int... values)
+
+the call ``foo(JInt(1))`` calls ``foo(long)``, and ``foo(JInt(1), JInt(2))``
+calls ``foo(int...)``. To call the method with variable arity on purpose, pass
+the array:
+
+.. code-block:: python
+
+   obj.foo(JInt[:]([1]))   # calls foo(int...)
+
+Only conversions that Java has as well put a method first. For this, a Python
+``int``, ``float``, ``bool`` or ``str`` has the type that the same literal has
+in Java, and a numpy scalar has the type of its size, such as ``float`` for
+``np.float32``. An ``int`` or a numpy integer that does not fit in a ``long``, or
+that the ``float`` or ``double`` of the method would round, does not put that
+method first. So ``bar("a")`` calls ``bar(String...)``
+and not ``bar(char)``, although JPype can convert the string to a ``char``. If
+Java could not choose
+among the methods that take the arguments as they are, the method with variable
+arity remains a candidate. So it does beside a method like ``foo(T value)`` of a
+class ``Box<T>``. In a subclass of ``Box<Integer>`` Java takes only an ``Integer``
+there, but JPype sees a method that takes any object.
 
 Caching Optimization for Method Resolution
 ------------------------------------------

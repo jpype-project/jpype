@@ -17,6 +17,7 @@
 #define _JPMETHODDISPATCH_H_
 
 #include <atomic>
+#include <cstdint>
 #include <memory>
 #include "jp_class.h"
 
@@ -31,6 +32,7 @@ public:
 	JPMethodDispatch(JPClass *clazz,
 			const string& name,
 			JPMethodList& overloads,
+			vector<uint64_t>&& precedence,
 			jint modifiers);
 
 	~JPMethodDispatch() override;
@@ -73,16 +75,94 @@ public:
 	}
 
 private:
+	/** Check if one overload is before another in Java's order of their
+	 * parameters, in a call on an object or on the class. */
+	bool isOrdered(JPMethod* method, JPMethod* other, bool callInstance) const;
+
+	/** Check if Java prefers the overload of one match to that of another by
+	 * their parameters. */
+	bool isMoreSpecific(JPJavaFrame& frame, JPMethodMatch& match, JPMethodMatch& otherMatch,
+			bool callInstance) const;
+
 	/** Search for a matching overload.
 	 *
 	 * @param searchInstance is true if the first argument is to be skipped
 	 * when matching with a non-static.
+	 * @param all is true to try the overloads that change a value too.
+	 * @param inRange is true to leave out those with a boxed type that can not
+	 * hold an int, if another one takes it.
+	 * @param worse are overloads to leave out, as another one changes less.
 	 */
-	bool findOverload(JPJavaFrame& frame, JPMethodMatch &bestMatch, JPPyObjectVector& vargs, bool searchInstance, bool raise);
+	bool findOverload(JPJavaFrame& frame, JPMethodMatch &bestMatch, JPPyObjectVector& vargs, bool searchInstance, bool raise,
+			bool all = false, bool inRange = false, const JPMethodList* worse = nullptr);
+
+	/** Choose the overload as Java does, in three steps (JLS 15.12.2): without
+	 * boxing, with it, and with a variable number of arguments.  The first step
+	 * that has a method ends the search, and the most specific one is taken.
+	 *
+	 * @param rounded is set if Java takes a method that would round an int, and
+	 * all others that are left need the packing.
+	 * @return false if Java has no answer, as an argument has no Java type or no
+	 * method takes them all.
+	 */
+	bool findInSteps(JPJavaFrame& frame, JPMethodMatch& bestMatch, JPMethodMatch& match, JPPyObjectVector& arg,
+			bool callInstance, bool& rounded);
+	bool findInSteps(JPJavaFrame& frame, JPMethodMatch& bestMatch, JPMethodMatch& match, JPPyObjectVector& arg,
+			bool callInstance, bool& rounded, bool isStatic);
+
+	/** Get the one method that Java calls for an int that it rounds, if this is
+	 * the only static or the only instance method that takes the arguments. */
+	JPMethod* findOtherKind(JPJavaFrame& frame, JPMethodMatch& match, JPPyObjectVector& arg);
+
+	/** Get the overloads that change more arguments than another one does.
+	 *
+	 * @return none if an overload takes all arguments as they are.
+	 */
+	JPMethodList findMoreChanging(JPJavaFrame& frame, JPMethodMatch& match, JPPyObjectVector& arg, bool callInstance);
+
+	/** Check if an int does not fit in a boxed type of a match, while another
+	 * overload takes it as it is. */
+	bool isRangeAvoidable(JPJavaFrame& frame, JPMethodMatch& match, JPPyObjectVector& arg, bool callInstance);
+
+	/** Check if Java takes the arguments for a method without type variables.
+	 *
+	 * @param match is a working copy.
+	 */
+	bool isJavaCallable(JPJavaFrame& frame, JPMethodMatch& match, JPPyObjectVector& arg, bool callInstance);
+
+	/** Check if this belongs to an interface that overloads a method of
+	 * Object. */
+	bool hasObjectMethod() const;
+
+	/** Check if a method of Object takes the arguments. */
+	bool isObjectCall(JPJavaFrame& frame, JPMethodMatch& match, JPPyObjectVector& arg,
+			bool callInstance);
+
+	/** Check if one overload would make Infinity of a number that another one
+	 * takes as it is.  One that makes a boolean of an int does not.
+	 *
+	 * @param match is a working copy.
+	 */
+	bool isInfinityAvoidable(JPJavaFrame& frame, JPMethodMatch& match, JPPyObjectVector& arg,
+			bool callInstance);
+
+	/** Find the method Java would call without packing any argument into a
+	 * variable arity array.
+	 *
+	 * @param bestMatch is the best match so far, replaced if there is one.
+	 * @param match is a working copy, which records every conversion tried.
+	 * @return false if there is none, or Java could not choose.
+	 */
+	bool findFixedArity(JPJavaFrame& frame, JPMethodMatch& bestMatch, JPMethodMatch& match,
+			JPPyObjectVector& arg, bool callInstance);
 
 	JPClass*      m_Class;
 	string        m_Name;
 	JPMethodList  m_Overloads;
+	// Bits from MethodResolution.getPrecedence, empty if all are clear.  This
+	// belongs to the dispatch, as the overloads are shared between the
+	// dispatches of a class and its subclasses.
+	vector<uint64_t> m_Precedence;
 	jlong         m_Modifiers;
 
 	// Cache of the last resolved overload.  m_CachedHash[i] holds an

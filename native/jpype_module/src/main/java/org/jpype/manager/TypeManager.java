@@ -21,17 +21,22 @@ import java.lang.reflect.Array;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Executable;
 import java.lang.reflect.Field;
+import java.lang.reflect.GenericArrayType;
 import java.lang.reflect.Member;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.lang.reflect.Proxy;
+import java.lang.reflect.Type;
+import java.lang.reflect.TypeVariable;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.nio.Buffer;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Iterator;
 import java.util.LinkedList;
 import java.util.List;
+import java.util.Set;
 import java.util.TreeSet;
 import org.jpype.JPypeContext;
 import org.jpype.JPypeUtilities;
@@ -622,6 +627,7 @@ public class TypeManager
                     desc.classPtr,
                     "<init>",
                     desc.constructors,
+                    MethodResolution.getPrecedence(overloads),
                     ModifierCode.PUBLIC.value | ModifierCode.CTOR.value);
   }
 
@@ -643,20 +649,12 @@ public class TypeManager
     {
       Constructor constructor = (Constructor) ov.executable;
 
-      int i = 0;
-      long[] precedencePtrs = new long[ov.children.size()];
-      for (MethodResolution ch : ov.children)
-      {
-        precedencePtrs[i++] = ch.ptr;
-      }
-
       int modifiers = constructor.getModifiers() & 0xffff;
       modifiers |= ModifierCode.CTOR.value;
       ov.ptr = typeFactory.defineMethod(context,
               desc.classPtr,
               constructor.toString(),
               constructor,
-              precedencePtrs,
               modifiers);
       overloadPtrs[--n] = ov.ptr;
     }
@@ -676,6 +674,8 @@ public class TypeManager
 
     // Get the list of all public, non-overrided methods we will process
     LinkedList<Method> methods = filterOverridden(cls, cls.getMethods());
+    if (cls.isInterface())
+      addObjectOverloads(methods);
 
     // Get the list of public declared methods
     LinkedList<Method> declaredMethods = filterOverridden(cls, cls.getDeclaredMethods());
@@ -697,6 +697,75 @@ public class TypeManager
     for (String name : resolve)
     {
       desc.methodDispatch[i++] = this.createMethodDispatch(desc, name, methods);
+    }
+  }
+
+  /**
+   * Add the public methods of java.lang.Object that an interface overloads.
+   *
+   * Every interface has them (JLS 9.2), but getMethods() leaves them out. A
+   * name for which the interface only declares Object's methods again gets
+   * nothing, as Object's own dispatch serves there.
+   */
+  private static void addObjectOverloads(List<Method> methods)
+  {
+    Set<String> overloaded = new HashSet<>();
+    for (Method method : methods)
+    {
+      if (findObjectMethod(method) == null)
+        overloaded.add(method.getName());
+    }
+    for (Method method : Object.class.getMethods())
+    {
+      if (overloaded.contains(method.getName()))
+        methods.add(method);
+    }
+  }
+
+  /**
+   * Leave out the methods that an interface declares again if Object's own
+   * are among the overloads. Both reach the same method, and Object's takes
+   * any object.
+   *
+   * Do the same with a method that competes with Object's and may take more
+   * than it does in Java, such as equals(T) where T extends Number. It would
+   * run for a Double although T stands for an Integer.
+   *
+   * @param overloads is the list after the wrappers were created.
+   * @param overloadPtrs is the wrappers, in the opposite order.
+   * @return the wrappers to use.
+   */
+  private static long[] withoutObjectRedeclarations(List<MethodResolution> overloads,
+          long[] overloadPtrs)
+  {
+    Set<Integer> counts = new HashSet<>();
+    for (MethodResolution ov : overloads)
+    {
+      if (ov.executable.getDeclaringClass() == Object.class)
+        counts.add(ov.executable.getParameterCount());
+    }
+    if (counts.isEmpty())
+      return overloadPtrs;
+    overloads.removeIf(ov -> ov.executable.getDeclaringClass() != Object.class
+            && (findObjectMethod((Method) ov.executable) != null
+            || (counts.contains(ov.executable.getParameterCount())
+            && !ov.executable.isVarArgs()
+            && isErased((Method) ov.executable))));
+    long[] out = new long[overloads.size()];
+    int n = out.length;
+    for (MethodResolution ov : overloads)
+      out[--n] = ov.ptr;
+    return out;
+  }
+
+  private static Method findObjectMethod(Method method)
+  {
+    try
+    {
+      return Object.class.getMethod(method.getName(), method.getParameterTypes());
+    } catch (NoSuchMethodException ex)
+    {
+      return null;
     }
   }
 
@@ -764,11 +833,14 @@ public class TypeManager
     // Convert overload list to a list of overloads pointers
     List<MethodResolution> overloads = MethodResolution.sortMethods(methods);
     long[] overloadPtrs = this.createMethods(desc, overloads);
+    if (desc.cls.isInterface())
+      overloadPtrs = withoutObjectRedeclarations(overloads, overloadPtrs);
 
     long methodContainer = typeFactory.defineMethodDispatch(context,
             desc.classPtr,
             key,
             overloadPtrs,
+            MethodResolution.getPrecedence(overloads),
             modifiers);
 
     return methodContainer;
@@ -810,14 +882,6 @@ public class TypeManager
         continue;
       }
 
-      // Determine what takes precedence
-      int i = 0;
-      long[] precedencePtrs = new long[ov.children.size()];
-      for (MethodResolution ch : ov.children)
-      {
-        precedencePtrs[i++] = ch.ptr;
-      }
-
       int modifiers = method.getModifiers() & 0xffff;
       if (isBeanMutator(method))
         modifiers |= ModifierCode.BEAN_MUTATOR.value;
@@ -834,12 +898,18 @@ public class TypeManager
       }
       if (isCallerSensitive(target))
         modifiers |= ModifierCode.CALLER_SENSITIVE.value;
+      Method source = findSource(method);
+      if (isErased(source))
+        modifiers |= ModifierCode.ERASED.value;
+      // Any other bridge than that of an override counts like the method that it
+      // stands for.
+      if (source != method || !hasBridged(method, overloads))
+        modifiers &= ~ModifierCode.BRIDGE.value;
 
       ov.ptr = typeFactory.defineMethod(context,
               desc.classPtr,
               method.toString(),
               target,
-              precedencePtrs,
               modifiers);
       overloadPtrs[--n] = ov.ptr;
       desc.methods[desc.methodCounter] = ov.ptr;
@@ -847,6 +917,97 @@ public class TypeManager
       desc.methodCounter++;
     }
     return overloadPtrs;
+  }
+
+  /**
+   * Get the method to ask for the parameters in Java. A bridge that only makes
+   * a method of a class that is not public accessible has no generic signature,
+   * so find the method of the superclass that it stands for.
+   *
+   * @return the method itself if it is no such bridge.
+   */
+  static Method findSource(Method method)
+  {
+    if (!method.isBridge())
+      return method;
+    Class<?> cls = method.getDeclaringClass().getSuperclass();
+    for (; cls != null; cls = cls.getSuperclass())
+    {
+      try
+      {
+        Method source = cls.getDeclaredMethod(method.getName(), method.getParameterTypes());
+        if (source.isBridge())
+          continue;
+        // Only a type variable can be narrower in an override. If the class is
+        // not public, then this can be either kind of bridge.
+        return hasTypeVariable(source) && Modifier.isPublic(cls.getModifiers())
+                ? method : source;
+      } catch (NoSuchMethodException ex)
+      {
+        // A superclass further up has it.
+      } catch (LinkageError ex)
+      {
+        // A class that another method needs is missing.
+        break;
+      }
+    }
+    return method;
+  }
+
+  /**
+   * Check if a method may take more than it does in Java.
+   *
+   * @param source is the result of findSource.
+   */
+  static boolean isErased(Method source)
+  {
+    return source.isBridge() || hasTypeVariable(source);
+  }
+
+  /**
+   * Check if a parameter has the type of a type variable of the class. A
+   * subclass may give it a type, and then Java takes less than the method does.
+   */
+  private static boolean hasTypeVariable(Method method)
+  {
+    try
+    {
+      for (Type type : method.getGenericParameterTypes())
+      {
+        while (type instanceof GenericArrayType)
+          type = ((GenericArrayType) type).getGenericComponentType();
+        if (type instanceof TypeVariable
+                && ((TypeVariable<?>) type).getGenericDeclaration() instanceof Class)
+          return true;
+      }
+      return false;
+    } catch (RuntimeException | LinkageError ex)
+    {
+      // The signature names a class that is missing, or is malformed. The
+      // method itself can still be called.
+      return true;
+    }
+  }
+
+  /**
+   * Check if a bridge method calls one with narrower parameters, which Java
+   * uses in its place. A bridge that only makes the method of a class that is
+   * not public accessible does not.
+   */
+  private static boolean hasBridged(Method bridge, List<MethodResolution> overloads)
+  {
+    Class<?>[] wide = bridge.getParameterTypes();
+    for (MethodResolution ov : overloads)
+    {
+      Class<?>[] narrow = ov.executable.getParameterTypes();
+      boolean found = !((Method) ov.executable).isBridge() && narrow.length == wide.length
+              && !Modifier.isStatic(ov.executable.getModifiers());
+      for (int i = 0; found && i < wide.length; i++)
+        found = wide[i].isAssignableFrom(narrow[i]);
+      if (found)
+        return true;
+    }
+    return false;
   }
 
   static boolean hasCallerSensitive = false;

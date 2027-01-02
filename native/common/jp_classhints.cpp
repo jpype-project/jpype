@@ -65,6 +65,34 @@ jvalue JPMatch::convert()
 	return conversion->convert(*this);
 }
 
+// The functional conversion checks the number of arguments a function
+// accepts, which depends on its code and on its defaults.
+static long functionDefaults(PyObject* func)
+{
+	if (!PyFunction_Check(func))
+		return 0;
+	JPPyObject defaults = JPPyObject::accept(PyObject_GetAttrString(func, "__defaults__"));
+	if (defaults.isNull())
+	{
+		PyErr_Clear();
+		return 0;
+	}
+	return PyTuple_Check(defaults.get()) ? 1 + (long) PyTuple_GET_SIZE(defaults.get()) : 0;
+}
+
+// Get a number for what the choice of an overload depends on in an int: if it
+// fits in an int or a long, and if a float or a double holds all its digits.
+// This is 0 if it does not fit in a long.
+static long getSizeClass(PyObject* obj)
+{
+	int overflow;
+	long long value = PyLong_AsLongLongAndOverflow(obj, &overflow);
+	if (overflow != 0)
+		return 0;
+	return 1 + (value < INT32_MIN || value > INT32_MAX ? 1 : 0)
+			+ (JPMatch::isWhole(value, 24) ? 0 : 2) + (JPMatch::isWhole(value, 53) ? 0 : 4);
+}
+
 JPMethodMatch::JPMethodMatch(JPJavaFrame &frame, JPPyObjectVector& args, bool callInstance)
 	: m_Arguments(args.size()), m_Type(JPMatch::_none), m_IsVarIndirect(false),// m_Overload(nullptr),
 	  m_Offset(0), m_Skip(0)
@@ -91,12 +119,39 @@ JPMethodMatch::JPMethodMatch(JPJavaFrame &frame, JPPyObjectVector& args, bool ca
 			// A single pointer dereference is much faster than PyFunction_GetCode
 			// co_argcount is at a fixed offset in the code object.
 			PyObject* code = ((PyFunctionObject*)arg)->func_code;
-			m_Hash ^= (long)code; 
+			m_Hash ^= (long)code;
+			m_Hash += functionDefaults(arg);
 		}
 		else if (type == &PyMethod_Type)
 		{
 			PyObject* func = ((PyMethodObject*)arg)->im_func;
 			m_Hash ^= (long)func;
+			m_Hash += functionDefaults(func);
+		}
+		// The value of a Java number does not count, and a bool has its own type.
+		else if (PyLong_Check(arg) && type != &PyBool_Type
+				&& (type == &PyLong_Type || m_Arguments[i].getJPClass() == nullptr))
+		{
+			long size = getSizeClass(arg);
+			m_Arguments[i].sizeHashed = size != 0;
+			m_Hash = m_Hash * 31 + size;
+		}
+		// A string or bytes of length one also converts to char.
+		else if ((PyUnicode_Check(arg) && PyUnicode_GetLength(arg) == 1)
+				|| (PyBytes_Check(arg) && PyBytes_Size(arg) == 1))
+		{
+			m_Hash ^= 0x5bd1e995;
+		}
+		// A proxy converts according to its interfaces.  A JProxy has its
+		// own, while a JImplements class shares them, but both are hashed.
+		else if (PyObject_TypeCheck(arg, PyJPProxy_Type))
+		{
+			JPProxy *proxy = ((PyJPProxy*) arg)->m_Proxy;
+			if (proxy != nullptr)
+			{
+				for (JPClass *itf : proxy->getInterfaces())
+					m_Hash = m_Hash * 31 + (long) itf;
+			}
 		}
 	}
 }
@@ -191,6 +246,49 @@ void JPNumberConversion::getInfo(JPClass *cls, JPConversionInfo &info)
 /**
  * Conversion for all user specified conversions.
  */
+// The instance check of a plain class, an abstract base class, or a typing
+// alias such as typing.Sequence is decided by the object's type.  Another
+// __instancecheck__, such as a runtime checkable typing.Protocol's, can look
+// at the object itself.
+static PyObject *getAttr(PyObject *obj, const char *name)
+{
+	if (obj == nullptr)
+		return nullptr;
+	return PyObject_GetAttrString(obj, name);
+}
+
+// An object of a built-in type without an instance dictionary gets its
+// attributes from its type, so even an instance check that reads the object
+// gives the same answer for every object of that type.  A type that
+// overrides attribute lookup (weakref.proxy forwards it to the referent)
+// does not.
+static bool attributesFromType(PyObject *obj)
+{
+	PyTypeObject *type = Py_TYPE(obj);
+	return !(type->tp_flags & Py_TPFLAGS_HEAPTYPE) && type->tp_dictoffset == 0
+			&& type->tp_getattro == PyObject_GenericGetAttr;
+}
+
+static bool instanceCheckReadsObject(PyObject *type)
+{
+	PyObject *meta = (PyObject*) Py_TYPE(type);
+	if (meta == (PyObject*) &PyType_Type)
+		return false;
+	JPPyObject check = JPPyObject::accept(getAttr(meta, "__instancecheck__"));
+	JPPyObject plain = JPPyObject::accept(getAttr((PyObject*) &PyType_Type, "__instancecheck__"));
+	JPPyObject abc = JPPyObject::accept(PyImport_ImportModule("abc"));
+	JPPyObject abcMeta = JPPyObject::accept(getAttr(abc.get(), "ABCMeta"));
+	JPPyObject abcCheck = JPPyObject::accept(getAttr(abcMeta.get(), "__instancecheck__"));
+	JPPyObject typing = JPPyObject::accept(PyImport_ImportModule("typing"));
+	JPPyObject alias = JPPyObject::accept(getAttr(typing.get(), "_BaseGenericAlias"));
+	JPPyObject aliasCheck = JPPyObject::accept(getAttr(alias.get(), "__instancecheck__"));
+	PyErr_Clear();
+	if (check.isNull())
+		return true;
+	PyObject *c = check.get();
+	return c != plain.get() && c != abcCheck.get() && c != aliasCheck.get();
+}
+
 class JPPythonConversion : public JPConversion
 {
 public:
@@ -201,6 +299,11 @@ public:
 	}
 
 	~JPPythonConversion() override = default;
+
+	bool isCustom() const override
+	{
+		return true;
+	}
 
 	jvalue convert(JPMatch &match) override
 	{
@@ -259,6 +362,7 @@ public:
 	JPMatch::Type matches(JPClass *cls, JPMatch &match) override
 	{
 		JP_TRACE_IN("JPAttributeConversion::matches");
+		match.contentDependent = true;
 		JPPyObject attr = JPPyObject::accept(PyObject_GetAttrString(match.object, attribute_.c_str()));
 		if (attr.isNull())
 			return JPMatch::_none;
@@ -298,6 +402,7 @@ public:
 	explicit JPNoneConversion(PyObject *type)
 	{
 		type_ = JPPyObject::use(type);
+		readsObject_ = instanceCheckReadsObject(type);
 	}
 
 	~JPNoneConversion() override
@@ -306,6 +411,8 @@ public:
 	JPMatch::Type matches(JPClass *cls, JPMatch &match) override
 	{
 		JP_TRACE_IN("JPTypeConversion::matches");
+		if (readsObject_ && !attributesFromType(match.object))
+			match.contentDependent = true;
 		if (!PyObject_IsInstance(match.object, type_.get()))
 			return JPMatch::_none;
 		match.closure = cls;
@@ -327,6 +434,7 @@ public:
 
 private:
 	JPPyObject type_;
+	bool readsObject_;
 } ;
 
 class JPTypeConversion : public JPPythonConversion
@@ -337,6 +445,7 @@ public:
 	: JPPythonConversion(method), exact_(exact)
 	{
 		type_ = JPPyObject::use(type);
+		readsObject_ = instanceCheckReadsObject(type);
 	}
 
 	~JPTypeConversion() override
@@ -345,6 +454,8 @@ public:
 	JPMatch::Type matches(JPClass *cls, JPMatch &match) override
 	{
 		JP_TRACE_IN("JPTypeConversion::matches");
+		if (readsObject_ && !attributesFromType(match.object))
+			match.contentDependent = true;
 		if ((exact_ && ((PyObject*) Py_TYPE(match.object)) == type_.get())
 				|| PyObject_IsInstance(match.object, type_.get()))
 		{
@@ -364,6 +475,7 @@ public:
 private:
 	JPPyObject type_;
 	bool exact_;
+	bool readsObject_;
 } ;
 
 void JPClassHints::addTypeConversion(PyObject *type, PyObject *method, bool exact)
@@ -564,6 +676,11 @@ public:
 		    (componentType == JPContext_global->_char || componentType == JPContext_global->_byte))
 			return match.type = JPMatch::_none;
 
+		// A sequence is matched by its first element.  Anything else,
+		// such as a numpy scalar, has no length and never matches.
+		if (PySequence_Check(match.object))
+			match.contentDependent = true;
+
 		// If is isn't a buffer we can skip
 		JPPyBuffer	buffer(match.object, PyBUF_ND | PyBUF_FORMAT);
 		if (!buffer.valid())
@@ -625,6 +742,8 @@ public:
 		JP_TRACE_IN("JPConversionSequence::matches");
 		if ( !PySequence_Check(match.object) || JPPyString::check(match.object))
 			return match.type = JPMatch::_none;
+		// Matched by its elements.
+		match.contentDependent = true;
 		auto *acls = dynamic_cast<JPArrayClass*>( cls);
 		JPClass *componentType = acls->getComponentType();
 		JPPySequence seq = JPPySequence::use(match.object);
@@ -878,7 +997,7 @@ public:
 	JPMatch::Type matches(JPClass *cls, JPMatch &match)  override
 	{
 		JP_TRACE_IN("JPConversionBoxBoolean::matches");
-		if (!PyBool_Check(match.object))
+		if (!PyBool_Check(match.object) && !PyJP_IsInstanceSingle(match.object, (PyTypeObject*) _numpy_bool_type))
 			return match.type = JPMatch::_none;
 		match.conversion = this;
 		match.closure = JPContext_global->_java_lang_Boolean;
@@ -896,6 +1015,11 @@ public:
 class JPConversionBoxLong : public JPConversionBox
 {
 public:
+
+	bool isFromIndex(PyObject* object) const override
+	{
+		return true;
+	}
 
 	JPMatch::Type matches(JPClass *cls, JPMatch &match)  override
 	{
@@ -942,6 +1066,11 @@ public:
 class JPConversionBoxDouble : public JPConversionBox
 {
 public:
+
+	bool isFromIndex(PyObject* object) const override
+	{
+		return Py_TYPE(object)->tp_as_number->nb_float == nullptr;
+	}
 
 	JPMatch::Type matches(JPClass *cls, JPMatch &match) override
 	{
