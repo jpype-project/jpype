@@ -185,7 +185,7 @@ public class HtmlGrammar implements Parser.Grammar
   final static Token[] freeTokens = tokens(
           Token.LT, Token.AMP, Token.SEMI, Token.TEXT);
   final static Token[] elementTokens = tokens(
-          Token.BANG, Token.AMP, Token.LT, Token.SEMI, Token.SLASH,
+          Token.BANG, Token.LT, Token.SLASH,
           Token.GT, Token.QUOTE, Token.SQUOTE, Token.TEXT);
   final static Token[] directiveTokens = tokens(
           Token.DASH, Token.LSB, Token.RSB, Token.LT, Token.GT, Token.QUOTE,
@@ -202,7 +202,7 @@ public class HtmlGrammar implements Parser.Grammar
   final static Rule[] freeRules = rules(
           beginElement, escaped, mergeText);
   final static Rule[] elementRules = rules(
-          mergeText, quote, startElement, endElement, completeElement, escaped, slash);
+          mergeText, quote, startElement, endElement, completeElement, slash);
   final static Rule[] directiveRules = rules(quote,
           new EndDirective(), mergeText);
   final static Rule[] cdataRules = rules(
@@ -256,8 +256,9 @@ public class HtmlGrammar implements Parser.Grammar
       {
         parser.stack.removeLast();
         parser.stack.removeLast();
-        // parser.stack.getLast().token = Token.TEXT;
-        entity.value = "/" + entity.value;
+        // Only /> closes the element. Keep the following token intact
+        // so another slash in an unquoted URL gets its own lookahead.
+        promote(parser.stack.getLast()).append('/');
         parser.stack.add(entity);
       }
       return false;

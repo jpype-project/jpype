@@ -34,6 +34,19 @@ class HtmlTestCase(common.JPypeTestCase):
         self.assertEqual(str(anchor.getAttribute("title")), 'say "hello"')
         self.assertEqual(str(anchor.getAttribute("lang")), "en")
 
+    def testUnquotedLinks(self):
+        html = jpype.JClass("org.jpype.html.Html")
+
+        def parse(value):
+            return html.newParser().parse(
+                f"<div><a href={value} id='link'>text</a><span/></div>")
+
+        for href in ("https://example.org/a", "a;b", "a///b;c", "a&amp;b"):
+            with self.subTest(href=href):
+                expected = parse(f'"{href}"')
+                actual = parse(href)
+                self.assertTrue(actual.isEqualNode(expected))
+
     def testEntities(self):
         html = jpype.JClass("org.jpype.html.Html")
         for k, v in html.ENTITIES.items():
