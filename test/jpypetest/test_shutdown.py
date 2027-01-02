@@ -46,6 +46,21 @@ class ShutdownSignalRestoreTest(unittest.TestCase):
         self.assertFalse(jpype.isJVMStarted())
 
 
+@subrun.TestCase
+class ShutdownAfterFailedInitializerTest(unittest.TestCase):
+
+    def testShutdownAfterFailedInitializer(self):
+        @jpype.onJVMStart
+        def fail():
+            raise RuntimeError("initializer failed")
+
+        with self.assertRaisesRegex(RuntimeError, "initializer failed"):
+            jpype.startJVM(convertStrings=False)
+        self.assertTrue(jpype.isJVMStarted())
+        jpype.shutdownJVM()
+        self.assertFalse(jpype.isJVMStarted())
+
+
 class ShutdownSignalWarningTest(unittest.TestCase):
 
     def testNoWarningAfterShutdown(self):

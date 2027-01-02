@@ -1,0 +1,2 @@
+Fixed an ``AttributeError`` in ``shutdownJVM()`` after an ``@onJVMStart`` callback
+raised an exception during startup.
