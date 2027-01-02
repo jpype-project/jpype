@@ -664,3 +664,21 @@ class VarArgsHierarchyTestCase(common.JPypeTestCase):
         # (O,int,int) vs (O,long...)
         self.assertEqual('fixed(O,int,int)', self._obj.testFixedIntIntVsVarArgsLong(
             self._object(), JInt(1), JInt(2)))
+
+
+class CircleTestCase(common.JPypeTestCase):
+    """ Overloads that are more specific than each other in a circle. """
+
+    def testCalls(self):
+        # The first use of the class never returned.
+        Circle = JClass("jpype.overloads.Circle")
+        More = Circle.More
+        c = JObject(Circle.Plain(), JClass("java.lang.Cloneable"))
+        s = JString("s")
+        b = More.Both()
+        obj = Circle(c)
+        self.assertEqual(
+            [obj.call(c), obj.call(s), obj.call(c, c), obj.call(s, s),
+             obj.made, Circle(s).made, Circle(c, c).made, Circle(s, s).made,
+             More().made, More(b, b).made, More(c, c).made, More(s).made],
+            list(Circle.javaCalls(c, s, b)))

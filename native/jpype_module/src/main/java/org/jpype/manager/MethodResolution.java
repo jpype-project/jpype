@@ -20,8 +20,10 @@ import java.lang.reflect.Modifier;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedList;
 import java.util.List;
+import java.util.Set;
 
 /**
  * Sort out which methods hide other methods.
@@ -59,6 +61,41 @@ public class MethodResolution
   }
 
   /**
+   * Get the methods that are not ordered yet and have to go before this one.
+   */
+  private Set<MethodResolution> getMissing()
+  {
+    Set<MethodResolution> out = new HashSet<>();
+    LinkedList<MethodResolution> todo = new LinkedList<>();
+    todo.add(this);
+    while (!todo.isEmpty())
+    {
+      for (MethodResolution ov : todo.pop().children)
+      {
+        if (!ov.covered && out.add(ov))
+          todo.add(ov);
+      }
+    }
+    return out;
+  }
+
+  /**
+   * Check if this waits only for methods that wait for this one.
+   * <p>
+   * A method that waits for a circle without being a part of it can still get
+   * its place once the circle is ordered.
+   */
+  private boolean isInCircle()
+  {
+    for (MethodResolution ov : getMissing())
+    {
+      if (!ov.getMissing().contains(this))
+        return false;
+    }
+    return true;
+  }
+
+  /**
    * Order methods from least to most specific.
    *
    * @param <T>
@@ -92,21 +129,30 @@ public class MethodResolution
 
     // Execute a graph sort problem so that the most specific are always on the front
     LinkedList<MethodResolution> out = new LinkedList<>();
+    int failed = 0;
     while (!unsorted.isEmpty())
     {
       // Remove the first unsorted element
       MethodResolution front = unsorted.pop();
-      // Check to see if all dependencies are already ordered
-      boolean good = front.isCovered();
+      // Check to see if all dependencies are already ordered.  They can form a
+      // circle, as in f(A), f(A...), f(B), f(B...) where the array A[] is a B
+      // and B[] is an A.  If none of the methods left can go next, then take one
+      // out of a circle.  One with a variable number of arguments goes first, as
+      // Java prefers the others.
+      boolean good = front.isCovered()
+              || (failed > (front.executable.isVarArgs() ? 1 : 2) * unsorted.size()
+              && front.isInCircle());
 
       // If all dependencies are included
       if (good)
       {
         front.covered = true;
         out.add(front);
+        failed = 0;
       } else
       {
         unsorted.add(front);
+        failed++;
       }
     }
     return out;
