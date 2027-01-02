@@ -668,8 +668,22 @@ public:
 		JPJavaFrame frame(*match.frame);
 		jvalue res;
 		auto *acls = (JPArrayClass *) match.closure;
-		auto length = (jsize) PySequence_Length(match.object);
 		JPClass *ccls = acls->getComponentType();
+
+		// A bytearray reaches char[] here, widening each byte to one char,
+		// while Java would pass a byte[] to valueOf(Object).  Warn like the
+		// bytes case (#1586), from convert() so losing overloads do not warn.
+		// JArray(JChar)(bytearray) and slice assignment do not come here.
+		if (ccls == JPContext_global->_char && PyByteArray_Check(match.object))
+		{
+			if (PyErr_WarnEx(_JDeprecationWarning,
+					"Implicit conversion of bytearray to char[] is deprecated "
+					"and will be removed; pass bytearray.decode(<encoding>) "
+					"instead", 1) < 0)
+				JP_PY_CHECK();
+		}
+
+		auto length = (jsize) PySequence_Length(match.object);
 		jarray array = ccls->newArrayOf(frame, (jsize) length);
 		ccls->setArrayRange(frame, array, 0, length, 1, match.object);
 		res.l = frame.keep(array);

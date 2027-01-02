@@ -208,3 +208,37 @@ class ConversionTestCase(common.JPypeTestCase):
             warnings.filterwarnings("ignore", category=DeprecationWarning)
             String.copyValueOf(b"abc")
         self.assertEqual([w.category for w in caught], [jpype.JPypeDeprecationWarning])
+
+    @common.threadUnsafeWarnings
+    def testBytearrayToCharArrayDeprecated(self):
+        """Implicit bytearray -> char[] warns (issue #1898)"""
+        String = jpype.JClass("java.lang.String")
+        with self.assertWarnsRegex(jpype.JPypeDeprecationWarning, "bytearray to char\\[\\]"):
+            self.assertEqual(str(String.valueOf(bytearray(b"a\xff"))), "a\u00ff")
+        with self.assertWarnsRegex(jpype.JPypeDeprecationWarning, "bytearray to char\\[\\]"):
+            self.assertEqual(str(String.copyValueOf(bytearray(b"abc"))), "abc")
+        with self.assertWarnsRegex(jpype.JPypeDeprecationWarning, "bytearray to char\\[\\]"):
+            self.assertEqual(str(String.copyValueOf(bytearray())), "")
+
+    @common.threadUnsafe  # changes the process-wide warning filters
+    def testBytearrayToCharArrayWarningAsError(self):
+        String = jpype.JClass("java.lang.String")
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            with self.assertRaises(jpype.JPypeDeprecationWarning):
+                String.copyValueOf(bytearray(b"abc"))
+
+    @common.threadUnsafe  # changes the process-wide warning filters
+    def testBytearrayToCharArrayExplicitNoWarning(self):
+        """Explicit char[] construction and other sources do not warn"""
+        String = jpype.JClass("java.lang.String")
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            ca = JArray(JChar)(bytearray(b"a\xff"))
+            self.assertEqual(str(String.valueOf(ca)), "a\u00ff")
+            ca[:] = bytearray(b"bc")
+            self.assertEqual(str(String.copyValueOf(ca)), "bc")
+            self.assertEqual(str(String.copyValueOf([97, 98])), "ab")
+            self.assertEqual(str(String.copyValueOf("abc")), "abc")
+            self.assertEqual(str(String(bytearray(b"abc"))), "abc")
+            self.assertEqual(str(String.copyValueOf(bytearray(b"abc").decode())), "abc")

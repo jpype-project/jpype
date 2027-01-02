@@ -1,0 +1,7 @@
+Passing a ``bytearray`` where a Java method takes a ``char[]`` now emits a
+``jpype.JPypeDeprecationWarning``, as ``bytes`` already did.  Each byte was
+silently widened to one char, so ``String.valueOf(bytearray(b"a\xff"))``
+chose ``valueOf(char[])``; decode explicitly with
+``ba.decode(<encoding>)`` and pass the ``str``, or build the array with
+``JArray(JChar)(ba)``.  A later release will stop matching ``bytearray`` to
+``char[]``.
