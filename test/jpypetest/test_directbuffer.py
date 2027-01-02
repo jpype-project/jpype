@@ -15,6 +15,7 @@
 #   See NOTICE file for details.
 #
 # *****************************************************************************
+import ctypes
 import _jpype
 import jpype
 import _jpype
@@ -173,3 +174,41 @@ class JBufferTestCase(common.JPypeTestCase):
     @common.requireNumpy
     def testMemoryViewDoubleNP(self):
         self.checkNP(self.cls.asDoubleBuffer, JDouble, 8)
+
+
+class RefusedBufferTestCase(common.JPypeTestCase):
+    """ A refused buffer request leaves view->obj NULL, as the C API asks. """
+
+    def assertRefused(self, obj, flags):
+        class Py_buffer(ctypes.Structure):
+            _fields_ = [("buf", ctypes.c_void_p), ("obj", ctypes.c_void_p),
+                        ("rest", ctypes.c_char * 256)]
+        get = ctypes.pythonapi["PyObject_GetBuffer"]
+        get.argtypes = [ctypes.py_object, ctypes.c_void_p, ctypes.c_int]
+        # The caller's struct need not be initialized, so start with junk.
+        view = Py_buffer(obj=0x5a5a)
+        with self.assertRaises(BufferError):
+            get(obj, ctypes.byref(view), flags)
+        self.assertIsNone(view.obj)
+
+    def testObjectArray(self):
+        self.assertRefused(JArray(JObject)(2), 0)
+
+    def testArray(self):
+        # PyBUF_WRITABLE
+        self.assertRefused(JArray(JInt, 2)([[1, 2], [3, 4]]), 0x1)
+        # Not rectangular
+        self.assertRefused(JArray(JInt, 2)([[1], [2, 3]]), 0)
+
+    def testPrimitiveArray(self):
+        # PyBUF_WRITABLE
+        self.assertRefused(JArray(JInt)(4), 0x1)
+        # A slice can not be given without PyBUF_STRIDES
+        self.assertRefused(JArray(JInt)(4)[::2], 0)
+
+    def testBuffer(self):
+        ByteBuffer = jpype.JClass("java.nio.ByteBuffer")
+        # Not direct
+        self.assertRefused(ByteBuffer.allocate(4), 0)
+        # PyBUF_WRITABLE
+        self.assertRefused(ByteBuffer.allocateDirect(4).asReadOnlyBuffer(), 0x1)
