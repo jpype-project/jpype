@@ -395,16 +395,29 @@ JPMethod::Invocation JPMethod::getInvocation(JPJavaFrame &frame, JPMethodMatch& 
 	return phase;
 }
 
-bool JPMethod::isMoreSpecificInvocation(JPJavaFrame &frame, JPMethod* other)
+JPClass* JPMethod::getComparedType(size_t i, bool none) const
+{
+	JPClass* type = m_ParameterTypes[i];
+	if (!none || !isVarArgs() || i + 1 != m_ParameterTypes.size())
+		return type;
+	JPClass* component = dynamic_cast<JPArrayClass*>( type)->getComponentType();
+	return component->isPrimitive() ? type : component;
+}
+
+bool JPMethod::isMoreSpecificInvocation(JPJavaFrame &frame, JPMethod* other, bool none)
 {
 	size_t skip = isInstance() ? 1 : 0;
 	size_t otherSkip = other->isInstance() ? 1 : 0;
+	bool same = true;
 	for (size_t i = skip; i < m_ParameterTypes.size(); ++i)
 	{
-		if (getConversion(frame, m_ParameterTypes[i], other->m_ParameterTypes[i - skip + otherSkip]) != _strict)
+		JPClass* type = getComparedType(i, none);
+		JPClass* otherType = other->getComparedType(i - skip + otherSkip, none);
+		same = same && type == otherType;
+		if (getConversion(frame, type, otherType) != _strict)
 			return false;
 	}
-	return true;
+	return !(none && same && isVarArgs() && !other->isVarArgs());
 }
 
 bool JPMethod::isMoreSpecificPacked(JPJavaFrame &frame, JPMethod* other, size_t count)

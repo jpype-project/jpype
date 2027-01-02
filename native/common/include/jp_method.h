@@ -80,8 +80,13 @@ public:
 	Invocation getInvocation(JPJavaFrame &frame, JPMethodMatch& match);
 
 	/** Check that every parameter of this method could be passed on to
-	 * another method with as many. */
-	bool isMoreSpecificInvocation(JPJavaFrame &frame, JPMethod* other);
+	 * another method with as many.
+	 *
+	 * @param none is true if the last argument is None.  It is a null array for
+	 * a T..., but counts as one T here, and of two methods with the same types
+	 * the one without the array is more specific.
+	 */
+	bool isMoreSpecificInvocation(JPJavaFrame &frame, JPMethod* other, bool none = false);
 
 	/** The same for two methods that pack their last arguments into an array.
 	 *
@@ -228,6 +233,10 @@ private:
 	bool isFloatRounded(JPMethodMatch& match);
 	bool isArrayChanged(JPMethodMatch& match, bool& floating);
 	bool isBooleanToNumber(JPMethodMatch& match);
+
+	/** Get a parameter type for the comparison with another method, which is T
+	 * for a T... that takes None.  None is not one of a primitive type. */
+	JPClass* getComparedType(size_t i, bool none) const;
 
 	JPMethod(const JPMethod& o);
 

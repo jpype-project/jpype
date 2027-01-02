@@ -580,12 +580,13 @@ bool JPMethodDispatch::findInSteps(JPJavaFrame& frame, JPMethodMatch& bestMatch,
 		return false;
 
 	size_t count = arg.size() - (callInstance || !isStatic ? 1 : 0);
+	bool none = arg.size() > 0 && arg[arg.size() - 1] == Py_None;
 	for (auto & current : candidates)
 	{
 		if (!std::all_of(candidates.begin(), candidates.end(), [&](JPMethod* other)
 				{
 					return current == other || (step == 3 ? current->isMoreSpecificPacked(frame, other, count)
-							: current->isMoreSpecificInvocation(frame, other));
+							: current->isMoreSpecificInvocation(frame, other, none));
 				}))
 			continue;
 		current->matches(frame, match, callInstance, arg);
@@ -765,11 +766,12 @@ bool JPMethodDispatch::findFixedArity(JPJavaFrame& frame, JPMethodMatch& bestMat
 	}
 
 	// Of these take the most specific one (JLS 15.12.2.5).
+	bool none = arg.size() > 0 && arg[arg.size() - 1] == Py_None;
 	for (auto & current : candidates)
 	{
 		bool specific = true;
 		for (auto & other : candidates)
-			specific = specific && (current == other || current->isMoreSpecificInvocation(frame, other));
+			specific = specific && (current == other || current->isMoreSpecificInvocation(frame, other, none));
 		if (!specific)
 			continue;
 		current->matches(frame, match, callInstance, arg);
