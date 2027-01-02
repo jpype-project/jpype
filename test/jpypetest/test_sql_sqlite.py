@@ -156,6 +156,64 @@ class ConnectionTestCase(common.JPypeTestCase):
             self.assertEqual(cx._setters, dbapi2.SETTERS_BY_TYPE)
             self.assertEqual(cx.setters, dbapi2.SETTERS_BY_TYPE)
 
+    def test_setters_by_meta_insert(self):
+        # sqlite-jdbc gives no parameter type before a value is bound, so the
+        # type of the value decides.
+        with dbapi2.connect(db_name, setters=dbapi2.SETTERS_BY_META) as cx, cx.cursor() as cu:
+            cu.execute("create table t(a int, b varchar(10))")
+            cu.execute("insert into t values(?, ?)", [1, "x"])
+            self.assertEqual(cu.rowcount, 1)
+            self.assertEqual(cu.execute("select * from t").fetchall(), [[1, "x"]])
+
+    def test_setters_by_meta_executemany(self):
+        # The setter chosen by the type of the first row's value must not be
+        # reused for the later rows.
+        with dbapi2.connect(db_name, setters=dbapi2.SETTERS_BY_META) as cx, cx.cursor() as cu:
+            cu.execute("create table t(a)")
+            cu.executemany("insert into t values(?)", [[None], [datetime.date(2020, 1, 2)]])
+            rows = cu.execute("select a is null from t order by rowid").fetchall()
+            self.assertEqual(rows, [[1], [0]])
+
+    def _insertByMeta(self, rows):
+        with dbapi2.connect(db_name, setters=dbapi2.SETTERS_BY_META) as cx, cx.cursor() as cu:
+            cu.execute("create table t(a)")
+            cu.executemany("insert into t values(?)", rows)
+            return cu.execute("select typeof(a) from t order by rowid").fetchall()
+
+    def test_setters_by_meta_executemany_dates(self):
+        # From the second row on, sqlite-jdbc reports the type of the value
+        # bound before, which must not be used.
+        rows = [[datetime.date(2020, 1, 2)], [datetime.date(2020, 1, 3)],
+                [datetime.date(2020, 1, 4)]]
+        self.assertEqual(self._insertByMeta(rows), [["integer"]] * 3)
+
+    def test_setters_by_meta_executemany_datetimes(self):
+        rows = [[datetime.datetime(2020, 1, 2, 3, 4, 5)],
+                [datetime.datetime(2020, 1, 3, 3, 4, 5)],
+                [datetime.datetime(2020, 1, 4, 3, 4, 5)]]
+        self.assertEqual(self._insertByMeta(rows), [["integer"]] * 3)
+
+    def test_setters_by_meta_executemany_bytes(self):
+        rows = [[b"ab"], [b"cd"], [b"ef"]]
+        self.assertEqual(self._insertByMeta(rows), [["blob"]] * 3)
+
+    def test_setters_by_meta_executemany_null_then_dates(self):
+        rows = [[None], [datetime.date(2020, 1, 2)], [datetime.date(2020, 1, 3)]]
+        self.assertEqual(self._insertByMeta(rows), [["null"], ["integer"], ["integer"]])
+
+    def test_setters_by_meta_executemany_mixed(self):
+        rows = [[1], [None], [datetime.date(2020, 1, 2)], [datetime.date(2020, 1, 3)]]
+        self.assertEqual(self._insertByMeta(rows),
+                         [["integer"], ["null"], ["integer"], ["integer"]])
+
+    def test_setters_by_meta_types_not_changed(self):
+        # The types list given by the caller must not be filled in.
+        types = [None]
+        with dbapi2.connect(db_name, setters=dbapi2.SETTERS_BY_META) as cx, cx.cursor() as cu:
+            cu.execute("create table t(a)")
+            cu.execute("insert into t values(?)", [1], types=types)
+        self.assertEqual(types, [None])
+
     def test_adapters(self):
         with dbapi2.connect(db_name) as cx:
             self.assertEqual(cx.adapters, dbapi2._default_adapters)

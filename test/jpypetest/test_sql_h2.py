@@ -689,6 +689,26 @@ class CursorTestCase(common.JPypeTestCase):
             if nxt:
                 self.assertEqual(cu.fetchone(), booze)
 
+    def test_nextset_closed(self):
+        with dbapi2.connect(db_name) as cx:
+            cu = cx.cursor()
+            cu.execute("select 1")
+            cu.close()
+            with self.assertRaisesRegex(dbapi2.ProgrammingError, "Cursor is closed"):
+                cu.nextset()
+
+    def test_nextset_before_execute(self):
+        with dbapi2.connect(db_name) as cx, cx.cursor() as cu:
+            with self.assertRaisesRegex(dbapi2.ProgrammingError, "execute"):
+                cu.nextset()
+
+    def test_nextset_after_insert(self):
+        with dbapi2.connect(db_name) as cx, cx.cursor() as cu:
+            cu.execute("create table booze (name varchar(20))")
+            cu.execute("insert into booze(name) values (?)", ["Wiskey"])
+            with self.assertRaisesRegex(dbapi2.ProgrammingError, "execute"):
+                cu.nextset()
+
     def test_lastrowid(self):
         with dbapi2.connect(db_name) as cx, cx.cursor() as cu:
             cu.execute("create table booze(id identity auto_increment not null, name varchar(255), PRIMARY KEY (id))")
@@ -1297,6 +1317,25 @@ class TypeTestCase(common.JPypeTestCase):
             f2 = cu.execute("select * from test2").fetchone()
             self.assertEqual(bytes(f2[0]), b"hello")
 
+    def testNClobSetter(self):
+        # NClob extends Clob; it must be bound with setNClob, not setClob.
+        with dbapi2.connect(db_name) as cx, cx.cursor() as cu:
+            n = cx.connection.createNClob()
+            n.setString(1, "hello nclob")
+            self.assertIs(dbapi2.SETTERS_BY_TYPE(cx, None, 0, type(n)), dbapi2.NCLOB)
+            self.assertIs(dbapi2.SETTERS_BY_TYPE(cx, None, 0, java.sql.NClob), dbapi2.NCLOB)
+            cu.execute("create table test(v nclob)")
+            cu.execute("insert into test(v) values(?)", [n])
+            self.assertEqual(cu.execute("select * from test").fetchone(), ["hello nclob"])
+
+    def testSettersByMetaUsesMetadata(self):
+        # H2 reports the column types, so they decide, not the values.
+        with dbapi2.connect(db_name, setters=dbapi2.SETTERS_BY_META) as cx, cx.cursor() as cu:
+            cu.execute("create table test(a integer, b varchar(10))")
+            cu.executemany("insert into test values(?, ?)", [["1", 2], ["3", 4]])
+            self.assertEqual(cu._parameterTypes, [dbapi2.INTEGER, dbapi2.STRING])
+            self.assertEqual(cu.execute("select * from test").fetchall(), [[1, "2"], [3, "4"]])
+
     def testReinsertFetchedClob(self):
         with dbapi2.connect(db_name) as cx, cx.cursor() as cu:
             cu.execute("create table test(v clob)")
@@ -1434,6 +1473,11 @@ class ThreadingTestCase(common.JPypeTestCase):
             cu.execute("create table test(name VARCHAR(10))")
             cu.execute("insert into test(name) values('a')")
             self._testThread(cu, cu.fetchmany, (), dbapi2.ProgrammingError)
+
+    def test_nextset(self):
+        with dbapi2.connect(db_name) as cx, cx.cursor() as cu:
+            cu.execute("select 1")
+            self._testThread(cu, cu.nextset, (), dbapi2.ProgrammingError)
 
     def test_fetchall(self):
         with dbapi2.connect(db_name) as cx, cx.cursor() as cu:

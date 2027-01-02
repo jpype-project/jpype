@@ -78,6 +78,69 @@ class ConnectionTypeinfoTestCase(common.JPypeTestCase):
         with self.assertRaises(dbapi2.DatabaseError):
             cx.typeinfo
 
+    def test_typeinfo_struct_distinct_datalink_ref_cursor(self):
+        # Standard JDBC type codes that a driver may list must map to a type.
+        cx = object.__new__(dbapi2.Connection)
+        cx._closed = False
+        cx._jcx = mock.MagicMock()
+        cx._jcx.isClosed.return_value = False
+
+        rows = [("MYSTRUCT", 2002), ("MYDISTINCT", 2001),
+                ("MYDATALINK", 70), ("MYREFCURSOR", 2012)]
+        rs = mock.MagicMock()
+        rs.next.side_effect = [True] * len(rows) + [False]
+        rs.getString.side_effect = [r[0] for r in rows]
+        rs.getInt.side_effect = [r[1] for r in rows]
+
+        type_info_cm = mock.MagicMock()
+        type_info_cm.__enter__.return_value = rs
+        type_info_cm.__exit__.return_value = False
+        cx._jcx.getMetaData.return_value.getTypeInfo.return_value = type_info_cm
+
+        ti = cx.typeinfo
+        self.assertEqual(set(ti), {"MYSTRUCT", "MYDISTINCT", "MYDATALINK", "MYREFCURSOR"})
+        self.assertIs(ti["MYSTRUCT"], dbapi2.STRUCT)
+        self.assertIs(ti["MYDISTINCT"], dbapi2.DISTINCT)
+        self.assertIs(ti["MYDATALINK"], dbapi2.DATALINK)
+        self.assertIs(ti["MYREFCURSOR"], dbapi2.REF_CURSOR)
+
+
+class UserJDBCTypeTestCase(common.JPypeTestCase):
+
+    class _Meta:
+        def __init__(self, code):
+            self.code = code
+
+        def getColumnType(self, i):
+            return self.code
+
+        def getColumnTypeName(self, i):
+            return "MYTYPE"
+
+        def getParameterType(self, i):
+            return self.code
+
+    def setUp(self):
+        common.JPypeTestCase.setUp(self)
+        self.tp = dbapi2.JDBCType("MYTYPE", 1111111, "getString", "setString")
+
+    def tearDown(self):
+        dbapi2._registry.pop(1111111, None)
+        dbapi2._registry.pop("MYTYPE", None)
+        dbapi2._types.remove(self.tp)
+
+    def test_getters_by_type(self):
+        # A type created with JDBCType must be usable with the default getter.
+        self.assertIs(dbapi2.GETTERS_BY_TYPE(None, self._Meta(1111111), 0), self.tp)
+
+    def test_setters_by_meta(self):
+        self.assertIs(dbapi2.SETTERS_BY_META(None, self._Meta(1111111), 0, str), self.tp)
+
+    def test_setters_by_meta_unknown_code(self):
+        # A code that is not registered gives no usable type, so the type of
+        # the value decides.
+        self.assertIs(dbapi2.SETTERS_BY_META(None, self._Meta(-999999), 0, str), dbapi2.STRING)
+
 
 class CursorExecuteManyRepeatTestCase(common.JPypeTestCase):
 
