@@ -1,0 +1,1 @@
+Fixed missing Javadoc in Python docstrings when comments contained repeated self-closing tags such as ``<br/>``.

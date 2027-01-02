@@ -131,6 +131,20 @@ class HtmlParserTestCase(common.JPypeTestCase):
                 self.assertEqual(str(doc.getDocumentElement().getTextContent()),
                                  text, "pad %d" % pad)
 
+    def testSelfClosingVoidElements(self):
+        for tag in ("br", "BR ", 'img alt="icon"'):
+            with self.subTest(tag=tag):
+                text = "<x>one%s two%s three%s four%s end</x>"
+                plain = self.parse(text % (("<%s>" % tag,) * 4))
+                closed = self.parse(text % (("<%s/>" % tag,) * 4))
+                self.assertTrue(plain.getDocumentElement().isEqualNode(
+                    closed.getDocumentElement()))
+
+    def testSelfClosingNonVoidElement(self):
+        doc = self.parse("<x><span/><b>text</b></x>")
+        b = doc.getElementsByTagName("b").item(0)
+        self.assertEqual(str(b.getParentNode().getNodeName()), "x")
+
     def testStrayCloseTag(self):
         # A close tag for an element that is not open is ignored.
         doc = self.parse("<html><body><div>a</span>b</div></body></html>")
