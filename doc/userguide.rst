@@ -5561,10 +5561,11 @@ faults.  Rather that crashing randomly, JPype automatically attaches any
 thread that invokes a Java method.  These threads are attached automatically as
 daemon threads so that will not prevent the JVM from shutting down properly
 upon request.  If a thread must be attached as a non-daemon, call
-``java.lang.Thread.attach()`` from within the thread context before invoking
-any Java methods (or call ``java.lang.Thread.detach()`` first if the thread is
-already attached).  Once this is done the JVM will not shut down until that
-thread is completed or detached.
+``java.lang.Thread.detach()`` and then ``java.lang.Thread.attach()`` from
+within the thread context (calling ``detach()`` is safe even if the thread is
+not attached, and avoids an implicit daemon attach when ``java.lang.Thread``
+is looked up for the first time).  Once this is done the JVM will not shut
+down until that thread is completed or detached.
 
 There is a function called ``java.lang.Thread.isAttached()`` which will check
 if a thread is attached.  As threads automatically attach to Java, the only
