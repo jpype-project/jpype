@@ -1,0 +1,1 @@
+``testUnsupportedClassVersionMessage`` no longer fails when JPype is installed in a folder with a non-ASCII name.
