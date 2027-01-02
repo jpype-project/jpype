@@ -1,0 +1,1 @@
+Preserve consecutive slashes and semicolons in unquoted HTML attributes when parsing Javadoc.
