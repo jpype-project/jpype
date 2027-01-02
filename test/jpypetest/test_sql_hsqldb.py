@@ -1339,6 +1339,25 @@ class TypeTestCase(common.JPypeTestCase):
                 cu.execute("insert into test(NAME) values(?)", [object()], types=[dbapi2.DATE])
 
 
+class SettersByMetaTestCase(common.JPypeTestCase):
+    def setUp(self):
+        common.JPypeTestCase.setUp(self)
+        if common.fast:
+            raise common.unittest.SkipTest("fast")
+
+    def testUsesMetadata(self):
+        # HSQLDB reports the column types, so they decide, not the values.
+        with dbapi2.connect(db_name, setters=dbapi2.SETTERS_BY_META) as cx, cx.cursor() as cu:
+            cu.execute("create table settersbymeta(a integer, b varchar(10))")
+            try:
+                cu.executemany("insert into settersbymeta values(?, ?)", [["1", 2], ["3", 4]])
+                self.assertEqual(cu._parameterTypes, [dbapi2.INTEGER, dbapi2.STRING])
+                self.assertEqual(cu.execute("select * from settersbymeta").fetchall(),
+                                 [[1, "2"], [3, "4"]])
+            finally:
+                cu.execute("drop table settersbymeta")
+
+
 class ThreadingTestCase(common.JPypeTestCase):
     def setUp(self):
         common.JPypeTestCase.setUp(self)

@@ -356,11 +356,15 @@ STRING   NCHAR                    getString           setString      str
 STRING   VARCHAR                  getString           setString      str
 -------- ------------------------ ------------------- -------------- ----------------- ---------------
 --       ARRAY                    getObject           --             --                getArray
+--       DATALINK                 getObject           --             --                getURL
+--       DISTINCT                 getObject           --             --                getObject
 --       OBJECT                   getObject           --             --                getObject
 --       NULL                     getObject           --             --                getObject
 --       REF                      getObject           --             --                getRef
+--       REF_CURSOR               getObject           --             --                getObject
 --       ROWID                    getObject           --             --                getRowId
 --       RESULTSET                getObject           --             --                getObject
+--       STRUCT                   getObject           --             --                getObject
 --       TIME_WITH_TIMEZONE       getObject           --             --                getTime
 --       TIMESTAMP_WITH_TIMEZONE  getObject           --             --                getTimestamp
 -------- ------------------------ ------------------- -------------- ----------------- ---------------

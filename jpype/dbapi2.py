@@ -17,15 +17,17 @@ from . import types as _jtypes
 # This a generic implementation of PEP-249
 __all__ = ['ARRAY', 'ASCII_STREAM', 'BIGINT', 'BINARY', 'BINARY_STREAM', 'BIT',
            'BLOB', 'BOOLEAN', 'Binary', 'CHAR', 'CHARACTER_STREAM', 'CLOB',
-           'Connection', 'Cursor', 'DATE', 'DATETIME', 'DECIMAL', 'DOUBLE',
+           'Connection', 'Cursor', 'DATALINK', 'DATE', 'DATETIME', 'DECIMAL',
+           'DISTINCT', 'DOUBLE',
            'DataError', 'DatabaseError', 'Date', 'DateFromTicks', 'Error',
            'FLOAT', 'GETTERS_BY_NAME', 'GETTERS_BY_TYPE', 'INTEGER',
            'IntegrityError', 'InterfaceError', 'InternalError', 'JDBCType',
            'LONGNVARCHAR', 'LONGVARBINARY', 'LONGVARCHAR', 'NCHAR',
            'NCHARACTER_STREAM', 'NCLOB', 'NULL', 'NUMBER', 'NUMERIC', 'NVARCHAR',
            'NotSupportedError', 'OBJECT', 'OTHER', 'OperationalError',
-           'ProgrammingError', 'REAL', 'REF', 'RESULTSET', 'ROWID',
+           'ProgrammingError', 'REAL', 'REF', 'REF_CURSOR', 'RESULTSET', 'ROWID',
            'SETTERS_BY_META', 'SETTERS_BY_TYPE', 'SMALLINT', 'SQLXML', 'STRING',
+           'STRUCT',
            'TEXT', 'TIME', 'TIMESTAMP', 'TIMESTAMP_WITH_TIMEZONE',
            'TIME_WITH_TIMEZONE', 'TINYINT', 'Time', 'TimeFromTicks', 'Timestamp',
            'TimestampFromTicks', 'TRANSACTION_NONE', 'TRANSACTION_READ_COMMITTED',
@@ -169,10 +171,6 @@ class _JDBCTypePrimitive(JDBCType):
 
 
 # From https://www.cis.upenn.edu/~bcpierce/courses/629/jdkdocs/guide/jdbc/getstart/mapping.doc.html
-# DATALINK = JDBCType('DATALINK',70)
-# DISTINCT= JDBCType('DISTINCT',2001)
-# REF_CURSOR = JDBCType('REF_CURSOR',2012)
-# STRUCT = JDBCType('STRUCT',2002)
 ARRAY = JDBCType('ARRAY', 2003, 'getArray', 'setArray')
 BIGINT = _JDBCTypePrimitive('BIGINT', -5, 'getLong', 'setLong')
 BIT = JDBCType('BIT', -7, 'getBoolean', 'setBoolean')
@@ -180,7 +178,9 @@ BLOB = JDBCType('BLOB', 2004, 'getBlob', 'setBlob')
 BOOLEAN = _JDBCTypePrimitive('BOOLEAN', 16, 'getBoolean', 'setBoolean')
 CHAR = JDBCType('CHAR', 1, 'getString', 'setString')
 CLOB = JDBCType('CLOB', 2005, 'getClob', 'setClob')
+DATALINK = JDBCType('DATALINK', 70, 'getURL', 'setURL')
 DATE = JDBCType('DATE', 91, 'getDate', 'setDate')
+DISTINCT = JDBCType('DISTINCT', 2001)
 DOUBLE = _JDBCTypePrimitive('DOUBLE', 8, 'getDouble', 'setDouble')
 INTEGER = _JDBCTypePrimitive('INTEGER', 4, 'getInt', 'setInt')
 OBJECT = JDBCType('OBJECT', 2000)
@@ -195,10 +195,12 @@ NVARCHAR = JDBCType('NVARCHAR', -9, 'getClob', 'setClob')
 OTHER = JDBCType('OTHER', 1111)
 REAL = _JDBCTypePrimitive('REAL', 7, 'getFloat', 'setFloat')
 REF = JDBCType('REF', 2006, 'getRef', 'setRef')
+REF_CURSOR = JDBCType('REF_CURSOR', 2012)
 ROWID = JDBCType('ROWID', -8, 'getRowId', 'setRowId')
 RESULTSET = JDBCType('RESULTSET', -10, 'getObject', 'setObject')
 SMALLINT = _JDBCTypePrimitive('SMALLINT', 5, 'getShort', 'setShort')
 SQLXML = JDBCType('SQLXML', 2009, 'getSQLXML', 'setSQLXML')
+STRUCT = JDBCType('STRUCT', 2002)
 TIME = JDBCType('TIME', 92, 'getTime', 'setTime')
 TIME_WITH_TIMEZONE = JDBCType('TIME_WITH_TIMEZONE', 2013, 'getTime', 'setTime')
 TIMESTAMP = JDBCType('TIMESTAMP', 93, 'getTimestamp', 'setTimestamp')
@@ -264,6 +266,8 @@ def _offsetDateTimeToPy(v):
 # and converter
 _default_map = {ARRAY: OBJECT, OBJECT: OBJECT, NULL: OBJECT,
                 REF: OBJECT, ROWID: OBJECT, RESULTSET: OBJECT,
+                DATALINK: OBJECT, DISTINCT: OBJECT, REF_CURSOR: OBJECT,
+                STRUCT: OBJECT,
                 TIME_WITH_TIMEZONE: OBJECT, TIMESTAMP_WITH_TIMEZONE: OBJECT,
                 NVARCHAR: STRING, CHAR: STRING,
                 NCHAR: STRING, VARCHAR: STRING, BINARY: BINARY,
@@ -296,12 +300,34 @@ def SETTERS_BY_META(cx, meta, col, ptype):
     On some databases this option is useless as they do not track parameter
     types.  This method can be cached for faster performance when the are lots
     of parameters.  Usually types can only be determined accurately on inserts
-    into defined columns.
+    into defined columns.  If the metadata gives no usable type for a
+    parameter, the type of the value is used as with ``SETTERS_BY_TYPE``.
     """
-    return _default_map[_registry[meta.getParameterType(col + 1)]]
+    s = _setterFromMeta(meta, col)
+    if s is None:
+        return SETTERS_BY_TYPE(cx, meta, col, ptype)
+    return s
+
+
+def _setterFromMeta(meta, col):
+    """ (internal) Get the setter type from the parameter metadata, or None
+    if the driver gives no usable type. """
+    try:
+        # sqlite-jdbc raises here until a value has been bound, and then
+        # gives NULL for the parameters not yet bound.
+        code = meta.getParameterType(col + 1)
+    except _SQLException:
+        return None
+    tp = _registry.get(code, None)
+    if tp is None or tp is NULL:
+        return None
+    return _default_map.get(tp, tp)
 
 
 SETTERS_BY_META._cachable = True  # type: ignore[attr-defined]
+
+# (internal) Marks a parameter whose setter is chosen by the type of each value.
+_BY_VALUE = object()
 
 
 def SETTERS_BY_TYPE(cx, meta, col, ptype):
@@ -339,7 +365,7 @@ def GETTERS_BY_TYPE(cx, meta, idx):
         # Other may be found by name
         name = str(meta.getColumnTypeName(idx + 1)).upper()
         return _registry.get(name, tp)
-    return _default_map[tp]
+    return _default_map.get(tp, tp)
 
 
 def GETTERS_BY_NAME(cx, meta, idx):
@@ -817,7 +843,8 @@ class Cursor(object):
         if len(param_tuple) != count:
             raise ProgrammingError(
                 "incorrect number of parameters (%d!=%d)" % (count, len(param_tuple)))
-        types = self._parameterTypes or [None] * count
+        # A copy, so that a types list given by the caller is not changed.
+        types = list(self._parameterTypes or [None] * count)
 
         for i, p in enumerate(param_tuple):
             # Find and apply the adapter
@@ -828,8 +855,18 @@ class Cursor(object):
             # Get or create setter
             s = types[i]
             if s is None:
-                s = cx._setters(cx, meta, i, type(p))
+                if cx._setters is SETTERS_BY_META:
+                    # Once the metadata gives no type for a column, choose by
+                    # the value for the rest of the statement: sqlite-jdbc
+                    # reports the type of the previous row's value instead.
+                    s = _setterFromMeta(meta, i)
+                    if s is None:
+                        s = _BY_VALUE
+                else:
+                    s = cx._setters(cx, meta, i, type(p))
                 types[i] = s
+            if s is _BY_VALUE:
+                s = SETTERS_BY_TYPE(cx, meta, i, type(p))
             if s is None:
                 raise _UnsupportedTypeError(
                     "no setter found for '%s'" % type(p).__name__)
@@ -1350,6 +1387,7 @@ class Cursor(object):
         An Error (or subclass) exception is raised if the previous call to
         ``.execute*()`` did not produce any result set or no call was issued yet.
         """
+        self._check_executed()
         self._resultSet.close()
         if self._statement.getMoreResults():  # pragma: no cover
             self._onResultSet(self._statement.getResultSet())
@@ -1533,6 +1571,7 @@ def _populateTypes():
     _default_setters[bytes] = BINARY
     _default_setters[bytearray] = BINARY
     _default_setters[type(None)] = OBJECT
+    _default_setters[java.sql.NClob] = NCLOB
     _default_setters[java.sql.Clob] = CLOB
     _default_setters[java.sql.Blob] = BLOB
     _default_setters[datetime.datetime] = TIMESTAMP
@@ -1546,8 +1585,9 @@ def _populateTypes():
     # in practice; SETTERS_BY_TYPE falls back to this list to catch them.
     _default_setters_by_interface.append((java.sql.Array, ARRAY))
     _default_setters_by_interface.append((java.sql.Blob, BLOB))
-    _default_setters_by_interface.append((java.sql.Clob, CLOB))
+    # NClob extends Clob, so it must be checked first.
     _default_setters_by_interface.append((java.sql.NClob, NCLOB))
+    _default_setters_by_interface.append((java.sql.Clob, CLOB))
     _default_setters_by_interface.append((java.sql.SQLXML, SQLXML))
     _default_setters_by_interface.append((java.sql.Ref, REF))
     _default_setters_by_interface.append((java.sql.RowId, ROWID))

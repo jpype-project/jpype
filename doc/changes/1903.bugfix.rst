@@ -1,0 +1,11 @@
+Fixed four faults of the types in ``jpype.dbapi2``.  A type created with
+``JDBCType`` no longer gives ``KeyError`` with ``GETTERS_BY_TYPE`` or
+``SETTERS_BY_META``.  ``Connection.typeinfo`` no longer fails for a driver
+that lists ``DISTINCT``, ``STRUCT``, ``DATALINK`` or ``REF_CURSOR``; these are
+now defined as types.  An ``NClob`` parameter is bound with ``setNClob``
+rather than ``setClob``.  When the driver gives no type for a parameter, as
+SQLite does, ``SETTERS_BY_META`` now chooses the setter by the type of each
+value for the rest of the statement, instead of failing.
+``Cursor.nextset()`` now raises ``ProgrammingError`` on a closed cursor,
+before ``execute()``, after a statement without a result set, or from another
+thread.
