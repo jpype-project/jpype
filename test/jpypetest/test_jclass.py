@@ -327,6 +327,43 @@ class JClassFinalTestCase(common.JPypeTestCase):
             class Sub(jpype.JClass("java.lang.Integer"), internal=True):
                 pass
 
+    def testExtendClassInstance(self):
+        # A java.lang.Class object is not a type; it must not be read as one.
+        value = jpype.JClass("java.lang.Integer").class_
+        with self.assertRaisesRegex(TypeError, "no constructors"):
+            class Sub(value, internal=True):
+                pass
+
+    def testPrepareBadArguments(self):
+        # A direct call of __prepare__ reports bad arguments as TypeError.
+        Number = jpype.JClass("java.lang.Number")
+        meta = type(Number)
+        with self.assertRaisesRegex(TypeError, "exactly 2 arguments"):
+            meta.__prepare__()
+        with self.assertRaisesRegex(TypeError, "Bases must be a tuple"):
+            meta.__prepare__("X", [Number], internal=True)
+
+    def testRejectedSubclassNotListed(self):
+        # A class statement JPype rejects must not leave a half-built type in
+        # its base's __subclasses__().  Without the GIL, CPython frees types
+        # only at the next collection, so the check has to come before the
+        # type exists.
+        cases = {
+            "final base": ("java.lang.Integer", {"internal": True},
+                           "Cannot extend final class"),
+            "not internal": ("java.lang.Number", {},
+                             "cannot be extended in Python"),
+        }
+        for case, (name, kwargs, message) in cases.items():
+            with self.subTest(case=case):
+                base = jpype.JClass(name)
+                with self.assertRaisesRegex(TypeError, message):
+                    class Rejected(base, **kwargs):
+                        pass
+                self.assertEqual(
+                    [sub for sub in base.__subclasses__()
+                     if sub.__name__ == "Rejected"], [])
+
     def testExtendNonFinalClass(self):
         # A non-final class is still a valid base.
         Base = jpype.JClass("java.lang.Number")
